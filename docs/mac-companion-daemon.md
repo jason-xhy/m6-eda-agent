@@ -15,7 +15,7 @@ python3 -m mac_companion.daemon --interval 30
 - Without `--once`, the process polls at the configured interval until Ctrl-C/SIGTERM.
 - Default interval is 30 seconds; allowed range 10–3600.
 - Maximum tasks per poll is bounded (default 10, maximum 50).
-- Local state is stored under `~/Library/Application Support/M6 EDA Agent/daemon-a`.
+- Local state reuses `~/Library/Application Support/M6 EDA Agent/cloud-probe` so the foreground daemon shares the one-shot probe ledger and does not replay A-DOCTOR-001/A-DOCTOR-002.
 
 ## Trust boundary
 

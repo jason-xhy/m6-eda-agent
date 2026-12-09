@@ -152,7 +152,8 @@ def main() -> int:
     parser.add_argument("--interval", type=int, default=30)
     parser.add_argument("--max-tasks", type=int, default=10)
     args = parser.parse_args()
-    state = Path.home() / "Library" / "Application Support" / "M6 EDA Agent" / "daemon-a"
+    # Share the one-shot cloud-probe ledger so previously completed tasks are not replayed.
+    state = Path.home() / "Library" / "Application Support" / "M6 EDA Agent" / "cloud-probe"
     if args.once:
         try:
             print(json.dumps(poll_once(state, max_tasks=args.max_tasks), sort_keys=True))
