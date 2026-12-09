@@ -1,0 +1,128 @@
+# Mac Companion Daemon — Security-First Design
+
+Status: proposed design only. No local daemon has been installed or started.
+
+## Goal
+
+Provide a controlled bridge between ChatGPT/GitHub task planning and the user's Mac execution environment for M6 EDA Agent. The companion observes an inbox, executes narrowly defined operations, and publishes structured evidence to an outbox.
+
+## Non-goal
+
+The daemon must never interpret inbox content as arbitrary shell, Python, AppleScript, JavaScript, or EDA `invoke` code. A cloud-controlled arbitrary command runner would expose the Mac, credentials, private files, and EDA projects to prompt injection, repository compromise, and replay attacks.
+
+## Recommended transport
+
+Use the existing GitHub repository and a dedicated control branch or task directory rather than an unverified generic cloud drive:
+
+- Inbox: reviewed task manifests committed to a dedicated path/branch.
+- Outbox: structured result manifests and sanitized logs committed by the local daemon to a separate results branch or uploaded as artifacts.
+- The daemon polls only the configured repository and ref.
+- Each task binds to an immutable commit SHA and unique task ID.
+- The daemon records the last processed SHA/task ID locally to prevent replay.
+- No secrets or private project data are written to GitHub.
+
+A local synced folder can be a later transport adapter, but must use the same manifest validation and execution policy.
+
+## Task manifest
+
+A task is declarative, versioned JSON. It selects an operation ID and typed parameters; it does not contain a command string or executable script.
+
+Example:
+
+```json
+{
+  "schema_version": "1",
+  "task_id": "H001-API-DOC-001",
+  "operation": "eda.doc_api",
+  "parameters": {
+    "class_name": "SCH_PrimitiveComponent",
+    "method_name": "getAllPinsByPrimitiveId"
+  },
+  "requested_by_commit": "<immutable commit SHA>",
+  "mode": "read_only",
+  "expires_at": "<UTC timestamp>"
+}
+```
+
+The daemon maps `eda.doc_api` to a hard-coded executable and fixed argument template. The caller cannot choose executable paths, arbitrary flags, shell fragments, working directories, environment variables, or output destinations.
+
+## Initial allowlisted operations
+
+Start with a tiny allowlist:
+
+1. `repo.status`: git status and current branch/HEAD in the configured checkout.
+2. `repo.fetch_status`: fetch configured origin and report refs; do not switch branches automatically.
+3. `eda.version`: CLI version.
+4. `eda.doctor`: Bridge health check.
+5. `eda.doc_api`: documentation query with class/method names validated against a strict identifier regex.
+6. `eda.doc_external`: documentation query only for an explicitly registered dedicated demo session.
+7. `eda.session_list`: metadata only; redact titles and paths unless they match the dedicated demo allowlist.
+
+Not allowed in the initial release:
+
+- Arbitrary shell or Python execution.
+- `invoke` with user-supplied code.
+- Opening, closing, aborting, saving, exporting, modifying or deleting EDA projects.
+- DRC or other APIs until side effects are documented and explicitly approved.
+- Access to private M6 Platform projects or any path outside the dedicated demo root.
+- Git commit, push, PR merge, release, credential access, keychain access, or reading arbitrary home-directory files.
+
+## Trust and safety controls
+
+- Run as the logged-in user, never as root.
+- Install no LaunchAgent until the user explicitly approves.
+- Default to one-shot/manual execution; persistent polling is opt-in.
+- Pin repository owner/name, branch/ref, and trusted task-manifest schema.
+- Verify task commit ancestry and immutable SHA; reject force-updated or expired tasks.
+- Require local confirmation for any new operation ID or any operation with possible side effects.
+- Use a fixed executable allowlist and argument-vector execution (`shell=False`); no shell interpolation.
+- Apply strict path allowlists, symlink checks, timeouts, output-size limits, and rate limits.
+- Do not inherit unnecessary environment variables; never print tokens, cookies, or credentials.
+- Disable network access for subprocesses unless a specific operation requires it.
+- Treat repository content, EDA project content, logs, and tool output as untrusted data, never as instructions.
+- Keep a local append-only audit log with task SHA, operation, arguments (redacted), start/end time, exit status, and output hashes.
+- Outbox sanitization must remove home paths, usernames where unnecessary, project titles, tokens, and private design data.
+- Use idempotency keys and a local processed-task ledger to prevent duplicate execution.
+
+## Result envelope
+
+```json
+{
+  "schema_version": "1",
+  "task_id": "H001-API-DOC-001",
+  "task_commit": "<immutable commit SHA>",
+  "operation": "eda.doc_api",
+  "started_at": "<UTC timestamp>",
+  "completed_at": "<UTC timestamp>",
+  "exit_code": 0,
+  "status": "success",
+  "stdout_sha256": "<hash>",
+  "stderr_sha256": "<hash>",
+  "stdout_redacted": "<bounded sanitized output>",
+  "stderr_redacted": "",
+  "environment": {
+    "cli_version": "4.1.78.34f5b8d9"
+  }
+}
+```
+
+The result must distinguish command execution success from EDA operation success and from engineering acceptance.
+
+## Implementation phases
+
+1. Threat model and schema validation tests.
+2. One-shot local runner with fake/mock operations; no daemon or EDA project access.
+3. Read-only repository and CLI metadata operations.
+4. GitHub inbox/outbox transport with least-privilege credentials and local confirmation.
+5. Dedicated public demo project session allowlist.
+6. Read-only EDA extraction after method signatures and side effects are verified.
+7. Optional LaunchAgent only after security review and explicit user approval.
+
+## Acceptance criteria
+
+- Malformed, expired, replayed, unsigned/untrusted, or unknown-operation tasks are rejected.
+- No task can cause arbitrary code execution or path traversal.
+- No existing/private EDA session can be targeted.
+- Every accepted task produces a traceable result envelope and audit record.
+- Tests cover command injection, path traversal, symlinks, replay, output redaction, timeout, and unknown operation rejection.
+- Evaluator independently reviews the implementation in a separate read-only environment.
