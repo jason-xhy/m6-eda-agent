@@ -50,28 +50,78 @@ def _atomic_json(path: Path, value: dict) -> None:
             os.unlink(tmp)
 
 
-def _claim_task(ledger: Path, task_id: str, task_digest: str) -> None:
-    """Atomically claim an ID. Unique constraint prevents concurrent/replayed execution."""
+def _ensure_ledger(db) -> None:
+    db.execute("""CREATE TABLE IF NOT EXISTS tasks (
+        task_id TEXT PRIMARY KEY,
+        task_digest TEXT NOT NULL,
+        status TEXT NOT NULL,
+        claimed_at TEXT NOT NULL,
+        result_path TEXT,
+        result_sha256 TEXT
+    )""")
+    columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
+    if "result_path" not in columns:
+        db.execute("ALTER TABLE tasks ADD COLUMN result_path TEXT")
+    if "result_sha256" not in columns:
+        db.execute("ALTER TABLE tasks ADD COLUMN result_sha256 TEXT")
+
+
+def _claim_task(ledger: Path, task_id: str, task_digest: str) -> dict:
+    """Atomically claim a task or return an executed result awaiting publication."""
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(ledger, timeout=10)) as db, db:
         db.execute("PRAGMA journal_mode=WAL")
-        db.execute("""CREATE TABLE IF NOT EXISTS tasks (
-            task_id TEXT PRIMARY KEY,
-            task_digest TEXT NOT NULL,
-            status TEXT NOT NULL,
-            claimed_at TEXT NOT NULL
-        )""")
-        try:
-            db.execute(
-                "INSERT INTO tasks(task_id, task_digest, status, claimed_at) VALUES (?, ?, 'claimed', ?)",
-                (task_id, task_digest, datetime.now(timezone.utc).isoformat()),
-            )
-        except sqlite3.IntegrityError as exc:
-            raise TaskError("task already claimed or processed") from exc
+        _ensure_ledger(db)
+        row = db.execute(
+            "SELECT task_digest, status, result_path, result_sha256 FROM tasks WHERE task_id=?",
+            (task_id,),
+        ).fetchone()
+        if row:
+            old_digest, status, result_path, result_sha256 = row
+            if old_digest != task_digest:
+                raise TaskError("task ID reused with a different manifest")
+            if status == "executed" and result_path and result_sha256:
+                return {"status": "executed", "result_path": result_path,
+                        "result_sha256": result_sha256}
+            if status in {"published", "completed"}:
+                raise TaskError("task already claimed or processed")
+            raise TaskError("task already claimed; local recovery required")
+        db.execute(
+            "INSERT INTO tasks (task_id, task_digest, status, claimed_at) "
+            "VALUES (?, ?, 'claimed', ?)",
+            (task_id, task_digest, datetime.now(timezone.utc).isoformat()),
+        )
+        return {"status": "claimed"}
+
+
+def _mark_task_executed(ledger: Path, task_id: str, result_path: Path,
+                        result_sha256: str) -> None:
+    if not result_path.is_absolute() or not re.fullmatch(r"[0-9a-f]{64}", result_sha256):
+        raise TaskError("invalid executed result reference")
+    with closing(sqlite3.connect(ledger, timeout=10)) as db, db:
+        cursor = db.execute(
+            "UPDATE tasks SET status='executed', result_path=?, result_sha256=? "
+            "WHERE task_id=? AND status='claimed'",
+            (str(result_path), result_sha256, task_id),
+        )
+        if cursor.rowcount != 1:
+            raise TaskError("task ledger state changed before execution record")
+
+
+def _mark_task_published(ledger: Path, task_id: str) -> None:
+    with closing(sqlite3.connect(ledger, timeout=10)) as db, db:
+        cursor = db.execute(
+            "UPDATE tasks SET status='published' WHERE task_id=? AND status='executed'",
+            (task_id,),
+        )
+        if cursor.rowcount != 1:
+            raise TaskError("task ledger state changed before publication record")
 
 
 def _complete_task(ledger: Path, task_id: str) -> None:
+    """Legacy helper retained for the local one-shot runner tests."""
     with closing(sqlite3.connect(ledger, timeout=10)) as db, db:
+        _ensure_ledger(db)
         db.execute("UPDATE tasks SET status='completed' WHERE task_id=?", (task_id,))
 
 

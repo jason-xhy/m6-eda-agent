@@ -16,7 +16,9 @@ import subprocess
 from pathlib import Path
 
 from mac_companion.protocol import parse_task, TaskError, TASK_ID, SHA
-from mac_companion.runner import _atomic_json, _claim_task, _complete_task
+from mac_companion.runner import (
+    _atomic_json, _claim_task, _mark_task_executed, _mark_task_published, _sha,
+)
 from mac_companion.tools import bridge_flags, bridge_health, run_readonly_operation
 
 REPO = "jason-xhy/m6-eda-agent-control"
@@ -130,29 +132,78 @@ def safe_result(task_id: str, commit: str, digest: str, result: dict, operation:
     return data
 
 
+def _load_executed_result(state: Path, claim: dict, task_id: str, task_digest: str) -> dict:
+    root = state.resolve()
+    path = Path(claim["result_path"])
+    resolved = path.resolve()
+    if not path.is_absolute() or root not in resolved.parents:
+        raise ProbeError("local executed result path escaped state directory")
+    raw = resolved.read_bytes()
+    if _sha(raw) != claim["result_sha256"]:
+        raise ProbeError("local executed result digest mismatch")
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ProbeError("local executed result is invalid JSON") from exc
+    if (not isinstance(result, dict) or result.get("task_id") != task_id
+            or result.get("task_digest") != task_digest):
+        raise ProbeError("local executed result does not match task")
+    return result
+
+
+def _publish_result(task_id: str, payload: bytes, github_call=github) -> None:
+    verify_control(github_call)
+    path = f"outbox/a/{task_id}.json"
+    content = base64.b64encode(payload).decode()
+    body = {
+        "message": f"record approved read-only EDA task {task_id}",
+        "content": content,
+        "branch": BRANCH,
+    }
+    try:
+        response = github_call("PUT", f"repos/{REPO}/contents/{path}", body)
+        if not isinstance(response, dict) or not isinstance(response.get("commit"), dict):
+            raise ProbeError("result upload acknowledgement missing")
+        return
+    except ProbeError as upload_error:
+        # A lost HTTP response can occur after GitHub accepted the write.
+        # Treat an existing byte-identical result as success; never overwrite conflicts.
+        try:
+            existing = github_call(
+                "GET", f"repos/{REPO}/contents/{path}?ref={quote(BRANCH, safe='')}"
+            )
+        except Exception:
+            raise upload_error
+        try:
+            existing_raw = base64.b64decode("".join(existing["content"].split()), validate=True)
+        except Exception as exc:
+            raise ProbeError("existing outbox result cannot be verified") from exc
+        if existing_raw != payload:
+            raise ProbeError("outbox already contains a conflicting result")
+        return
+
+
 def run_once(task_id: str, commit: str, digest: str, state: Path,
              *, github_call=github, run=run_readonly_operation):
     task, actual = read_approved_task(task_id, commit, digest, github_call)
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     ledger = state / "ledger.sqlite3"
-    _claim_task(ledger, task_id, actual)
-    try:
-        result = run(task["operation"], task["parameters"])
-    except OSError:
-        result = {"status": "local_error"}
-    safe = safe_result(task_id, commit, digest, result, task["operation"])
+    claim = _claim_task(ledger, task_id, actual)
     local = state / f"{task_id}.json"
-    _atomic_json(local, safe)
-    _complete_task(ledger, task_id)
-    # No raw stdout, stderr, paths, private project data, or arbitrary strings.
-    verify_control(github_call)
-    content = base64.b64encode((json.dumps(safe, sort_keys=True) + "\n").encode()).decode()
-    response = github_call("PUT", f"repos/{REPO}/contents/outbox/a/{task_id}.json", {
-        "message": f"record approved read-only EDA task {task_id}",
-        "content": content, "branch": BRANCH,
-    })
-    if not isinstance(response, dict) or not isinstance(response.get("commit"), dict):
-        raise ProbeError("result upload acknowledgement missing; inspect private outbox")
+    if claim["status"] == "executed":
+        safe = _load_executed_result(state, claim, task_id, actual)
+    else:
+        try:
+            result = run(task["operation"], task["parameters"])
+        except OSError:
+            result = {"status": "local_error"}
+        safe = safe_result(task_id, commit, digest, result, task["operation"])
+        _atomic_json(local, safe)
+        raw_result = local.read_bytes()
+        _mark_task_executed(ledger, task_id, local, _sha(raw_result))
+    raw_result = local.read_bytes()
+    _publish_result(task_id, raw_result, github_call)
+    _mark_task_published(ledger, task_id)
     return safe
 
 

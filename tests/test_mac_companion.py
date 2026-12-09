@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 
 from mac_companion.protocol import parse_task, TaskError
-from mac_companion.runner import execute_manifest, _claim_task, _complete_task
+from mac_companion.runner import execute_manifest, _claim_task, _complete_task, _mark_task_executed, _mark_task_published
 
 
 def manifest(**overrides):
@@ -173,3 +173,31 @@ class RunnerTests(unittest.TestCase):
             self.assertTrue(all(db.closed for db in connections))
             with closing(original_connect(ledger)) as db:
                 self.assertEqual(db.execute("SELECT status FROM tasks").fetchone()[0], "completed")
+
+    def test_legacy_ledger_schema_is_migrated_and_replay_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / "ledger.sqlite"
+            with closing(sqlite3.connect(ledger)) as db, db:
+                db.execute("CREATE TABLE tasks (task_id TEXT PRIMARY KEY, task_digest TEXT NOT NULL, status TEXT NOT NULL, claimed_at TEXT NOT NULL)")
+            claim = _claim_task(ledger, "H001-API-002", "a" * 64)
+            self.assertEqual(claim["status"], "claimed")
+            with closing(sqlite3.connect(ledger)) as db:
+                columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
+            self.assertIn("result_path", columns)
+            self.assertIn("result_sha256", columns)
+
+    def test_executed_task_can_resume_publication_without_reexecution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger = root / "ledger.sqlite"
+            result_path = root / "result.json"
+            result_path.write_text('{"task_id":"H001-API-003"}')
+            from mac_companion.runner import _sha
+            _claim_task(ledger, "H001-API-003", "b" * 64)
+            _mark_task_executed(ledger, "H001-API-003", result_path, _sha(result_path.read_bytes()))
+            claim = _claim_task(ledger, "H001-API-003", "b" * 64)
+            self.assertEqual(claim["status"], "executed")
+            self.assertEqual(Path(claim["result_path"]), result_path)
+            _mark_task_published(ledger, "H001-API-003")
+            with self.assertRaises(TaskError):
+                _claim_task(ledger, "H001-API-003", "b" * 64)

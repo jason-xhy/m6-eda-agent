@@ -150,3 +150,25 @@ class CloudProbeTests(unittest.TestCase):
         self.assertIsNone(result["elapsed_ms"])
         self.assertIsNone(result["timeout_seconds"])
         self.assertIsNone(result["ssh_session"])
+
+    def test_failed_upload_resumes_from_saved_result_without_rerunning_cli(self):
+        self.setup_task()
+        run = Mock(return_value={"status": "success", "exit_code": 0,
+                                 "stdout_redacted": "read-only help"})
+        attempts = {"put": 0}
+
+        def flaky_github(method, endpoint, body=None):
+            if method == "PUT":
+                attempts["put"] += 1
+                if attempts["put"] == 1:
+                    raise ProbeError("temporary upload failure")
+            return self.github(method, endpoint, body)
+
+        with self.assertRaisesRegex(ProbeError, "temporary upload"):
+            run_once(self.task_id, self.commit, self.digest, self.state,
+                     github_call=flaky_github, run=run)
+        result = run_once(self.task_id, self.commit, self.digest, self.state,
+                          github_call=flaky_github, run=run)
+        self.assertEqual(result["execution_status"], "success")
+        run.assert_called_once()
+        self.assertEqual(attempts["put"], 2)
