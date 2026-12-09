@@ -16,18 +16,18 @@ def main() -> int:
         print("M6_CONTROL_REPOSITORY is required; use a dedicated private control repository.", file=sys.stderr)
         return 2
 
-    config = GitHubInboxConfig(
-        control_repository=control_repository,
-        trusted_actor=os.environ.get("M6_GITHUB_ACTOR", "jason-xhy"),
-        control_branch=os.environ.get("M6_CONTROL_BRANCH", "main"),
-        task_repository=os.environ.get("M6_TASK_REPOSITORY", "jason-xhy/m6-eda-agent"),
-    )
-    db_path = Path(os.environ.get(
-        "M6_ORCHESTRATOR_DB",
-        "~/Library/Application Support/M6 EDA Agent/orchestrator.sqlite3",
-    )).expanduser()
-
     try:
+        config = GitHubInboxConfig(
+            control_repository=control_repository,
+            trusted_actor=os.environ.get("M6_GITHUB_ACTOR", "jason-xhy"),
+            control_branch=os.environ.get("M6_CONTROL_BRANCH", "main"),
+            task_repository=os.environ.get("M6_TASK_REPOSITORY", "jason-xhy/m6-eda-agent"),
+        )
+        db_path = Path(os.environ.get(
+            "M6_ORCHESTRATOR_DB",
+            "~/Library/Application Support/M6 EDA Agent/orchestrator.sqlite3",
+        )).expanduser()
+
         pending = GitHubContentsInbox(config).fetch_pending()
         accepted = []
         duplicates = []
