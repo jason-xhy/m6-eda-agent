@@ -13,6 +13,7 @@
 
 ## 文档
 
+- [AI Engineering Factory 通用核心产品章程](docs/factory-core-charter.md)
 - [开发约定](AGENTS.md)
 - [路线图](ROADMAP.md)
 - [验收草案](docs/acceptance.md)
