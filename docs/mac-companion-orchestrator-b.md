@@ -208,6 +208,10 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - It pins the initial repository and branch allowlist, restricts tools to a local allowlist, accepts read-only mode only, bounds runtime/tool-call budgets, checks expiry, rejects duplicate JSON keys, and returns a manifest SHA-256 digest.
 - The caller must authenticate the source commit before calling the parser. The parser does not verify signatures or GitHub identity.
 - GitHub Actions run `48323457550` completed successfully: 87 tests passed in 0.203 seconds at the task-validator milestone.
-- Latest registry CI run `48324218282` completed successfully: 94 tests passed in 0.309 seconds.
-- The SQLite metadata registry is implemented, but no B polling daemon, ChatGPT UI automation, API conversation creation, A MCP server, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
+- Registry CI run `48324218282` completed successfully: 94 tests passed in 0.309 seconds.
+- The user confirmed all Mac-local D004 test commands passed on 2026-12-09; exact console output/count was not retained in the conversation.
+- MCP server CI run `48332901924`: base suite passed 101 tests (one optional-SDK test skipped in the dependency-free job); the MCP contract job installed `requirements-mcp.txt` and passed 7 tests.
+- The SQLite metadata registry is implemented.
+- A read-only MCP server source is implemented in `mac_companion/mcp_server.py`; it exposes only `companion.health` and `companion.eda.doc_api`, binds to loopback, and uses the official MCP Python SDK v2. See `docs/mac-companion-mcp.md`.
+- No B polling daemon, ChatGPT UI automation, API conversation creation, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
 - No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.
