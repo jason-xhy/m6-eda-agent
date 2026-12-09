@@ -196,3 +196,16 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - Cloud outbox is sanitized and traceable.
 - No task session can modify A's updater, its own trust roots, private EDA projects, or GitHub protected branches.
 - No merge or release occurs automatically.
+
+
+## 12. Implementation status — 2026-12-09
+
+- D004 architecture and threat boundaries are documented in this file.
+- Initial task-manifest validator is implemented in `mac_orchestrator/task.py`.
+- Tests are in `tests/test_mac_orchestrator.py`.
+- Validator supports the explicit `chatgpt_ui` and `openai_api` backend labels, but does not create either kind of session.
+- It pins the initial repository and branch allowlist, restricts tools to a local allowlist, accepts read-only mode only, bounds runtime/tool-call budgets, checks expiry, rejects duplicate JSON keys, and returns a manifest SHA-256 digest.
+- The caller must authenticate the source commit before calling the parser. The parser does not verify signatures or GitHub identity.
+- GitHub Actions run `48323457550` completed successfully: 87 tests passed in 0.203 seconds.
+- No B daemon, SQLite task registry, ChatGPT UI automation, API conversation creation, A MCP server, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
+- No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.
