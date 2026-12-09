@@ -12,6 +12,7 @@ from mac_companion.tools import companion_health, companion_eda_doc_api
 
 mcp = MCPServer(
     "M6 Mac Companion",
+    version="0.1.0",
     instructions=(
         "Read-only local EDA companion. Available tools inspect CLI health and "
         "query installed API documentation. They do not open, read, modify, save, "
