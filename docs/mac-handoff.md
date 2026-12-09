@@ -10,3 +10,6 @@
 
 ## Agent 层
 m6eda.agent.run 已提供有限步数、工具白名单、审查结果及模型文本分离的回调协议。先接入真实 CLI 转换器，再使用官方 SDK 实现 provider 回调，记录模型版本及实际调用。不得将模拟 provider 当作真实模型验证。三案例依次验证属性异常、位号差异、审批后副本改版与恢复。
+
+## 模型适配与案例预演
+provider.make_provider 接受注入的兼容客户端及模型名；真实 SDK/模型调用待验证。cases.rehearse 提供三个合成案例的机器可读结果，不代表真实工程验收。详见 docs/model-adapter.md。
