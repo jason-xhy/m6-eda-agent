@@ -38,55 +38,78 @@ This is a separate capability from D003 self-update. D003 maintains the Companio
 
 D003's separate updater/supervisor remains responsible for A's self-update. B and task sessions cannot replace A, alter updater trust roots, or activate an update without the D003 approval and signature gates.
 
-## 3. Two session backends — do not confuse them
+## 3. Mandatory session-creation policy: ChatGPT UI only
 
-### Backend 1: ChatGPT UI conversation (matches the requested visible ChatGPT experience)
+The user requires that creating a ChatGPT task session must not use API model tokens or API billing. Daemon B therefore uses the already-authenticated ChatGPT client through visible local UI automation only.
 
-B uses visible UI automation against the user's already-authenticated ChatGPT web or desktop session:
+**Prohibited in D004 v1:**
+- OpenAI Conversations API or Responses API for task-session creation or model inference.
+- API keys, API bearer tokens, API credits, API model calls, or automatic fallback to an API backend.
+- Undocumented/private ChatGPT endpoints, browser-cookie extraction, session-token extraction, internal web-app APIs, or direct database manipulation.
 
-1. Open a new ChatGPT conversation using the normal UI.
-2. Enter a task-specific bootstrap prompt containing the task ID, objective, acceptance criteria, and constraints.
-3. The task session uses the previously installed M6 Companion custom MCP app to communicate with A.
-4. B monitors the UI session and records the task/session mapping and result.
+The task schema accepts only the value "chatgpt_ui". Any other backend, including "openai_api", is rejected by the validator and registry.
 
-Important constraints:
+### 3.1 What is genuinely zero-usage
 
-- Current public OpenAI documentation describes creating API Conversations, but does not document a public endpoint for creating a consumer ChatGPT web/desktop conversation. Therefore this backend is UI automation, not a supported ChatGPT conversation-creation API.
-- Use normal visible UI interactions only. Do not call undocumented private ChatGPT endpoints, read browser cookies, extract tokens, or reuse internal web-app APIs.
-- UI automation is inherently more fragile: layout changes, login expiry, MFA, browser focus, dialogs, and ChatGPT usage limits can interrupt it.
-- B must stop and report if the account is logged out, the app is unavailable, or the expected new-chat UI cannot be verified. It must not try to bypass authentication or usage limits.
-- This mode uses the user's ChatGPT account and its applicable plan/usage limits.
+These local UI actions do not submit a model request and therefore do not consume ChatGPT inference quota:
 
-### Backend 2: OpenAI API conversation (headless automation alternative)
+- Bring the already logged-in ChatGPT app/browser window to the foreground.
+- Verify that the client is in Chat mode, not Work or Codex.
+- Create a blank chat using the visible New Chat control or a shortcut discovered from the current UI.
+- Read UI labels through macOS Accessibility APIs.
+- Use OCR/screen capture as a fallback to identify the New Chat control.
+- Use local clipboard and mouse/keyboard events to prepare the task prompt in the composer without submitting it.
 
-OpenAI documents a Conversations API:
+Creating a blank conversation is a local UI action, not a model inference. The client may not assign a stable conversation ID until the first message is submitted; B must record a session locator only if it can observe one through the normal UI.
 
-- `POST /v1/conversations` creates an API conversation object and returns a `conv_...` ID.
-- Subsequent `POST /v1/responses` calls can attach to that conversation using the `conversation` parameter; input and output items are stored in that API conversation.
-- The Responses API supports MCP tools. A local/private MCP server can be reached with a Secure MCP Tunnel using `tunnel_id`, without exposing A's MCP server to the public internet.
+### 3.2 What still consumes ChatGPT quota
 
-This is an **OpenAI API conversation**, not a new conversation displayed in the user's ChatGPT sidebar. It is the more reliable backend for fully unattended orchestration, but requires an API organization/key and is billed under API usage rules, separate from the ChatGPT subscription. Any eligible linked API credit benefit must be checked and explicitly activated; do not assume ChatGPT subscription usage automatically covers API calls.
+Submitting the task bootstrap prompt, receiving model reasoning, and invoking MCP tools through a ChatGPT model session are ChatGPT usage. UI automation avoids API tokens and API billing, but it does not make model inference free or exempt from ChatGPT plan limits.
+
+If the user's requirement means zero ChatGPT usage quota for the entire task, a ChatGPT-powered task session cannot satisfy it: a model cannot reason or call tools without an inference request. In that stricter case B may create a blank chat at zero inference cost, but must leave the task queued and not submit it. A separate deterministic/local agent could execute non-AI operations, but it would not be a ChatGPT task session.
+
+B must never claim that sending a prompt or running a model session is quota-free.
+
+### 3.3 UI automation strategy
+
+Use this priority order:
+
+1. **macOS Accessibility API (AXUIElement)** to identify the ChatGPT process, window, mode selector, New Chat control, composer, and visible conversation title. Prefer semantic UI elements over pixel coordinates.
+2. **Keyboard shortcut** only after discovering and verifying the actual shortcut in the installed ChatGPT client/menu for that version. Do not hard-code an assumed shortcut.
+3. **OCR + screenshot + mouse events** as a fallback when Accessibility labels are unavailable. Require a confidence threshold and verify the resulting screen state after every action.
+
+For the ChatGPT Mac app and browser, B must:
+
+- Run in the logged-in user's GUI session, not as root or a headless LaunchDaemon.
+- Confirm the frontmost application and active account state.
+- Confirm Chat mode is selected before creating or using the task session.
+- Use the normal New Chat UI, then paste only the task-specific bootstrap prompt (not the entire prior conversation).
+- Before submitting, verify task ID, objective, acceptance criteria, and allowed tool names in the composer.
+- Submit only when ChatGPT quota is available and the task policy authorizes model usage.
+- Verify that a new conversation actually appears; do not infer success merely because a click or keystroke was sent.
+- Stop safely on login expiry, MFA, quota warnings, UI mismatch, unexpected dialog, missing MCP app, or uncertain focus. Never bypass authentication, CAPTCHAs, plan limits, or usage warnings.
+- Avoid reading browser cookies, app databases, private session storage, or hidden application APIs.
+
+UI automation requires the user to grant macOS Accessibility permission. OCR/screenshot fallback may additionally require Screen Recording permission. These permissions must be explained and explicitly approved before installation.
+
+## 4. Connecting the ChatGPT UI session to A
+
+A exposes its narrow read-only MCP service on loopback. For remote ChatGPT access, configure the official Secure MCP Tunnel/custom MCP app flow once:
+
+1. A runs the local MCP HTTP service bound only to 127.0.0.1.
+2. OpenAI Secure MCP Tunnel forwards the service over outbound connectivity; do not expose A's port publicly.
+3. Configure and install the M6 Companion custom MCP app in the user's ChatGPT workspace using the supported UI.
+4. In each new ChatGPT task conversation, verify that the installed M6 Companion app is available.
+5. B sends only the task-specific bootstrap prompt. The ChatGPT session can then call the allowed A MCP tools.
+
+Tunnel provisioning may require Platform configuration and credentials, but it is not an API model-inference call. Any required tunnel credential remains local and is never inserted into the task prompt, repository, or logs.
+
+The current A server exposes only companion.health and companion.eda.doc_api. Tool annotations are hints, not authorization; A's server-side allowlist is authoritative. Do not add write-capable tools until a separate approval design is reviewed.
 
 Official references:
-- Conversations API create: https://developers.openai.com/api/reference/resources/conversations/methods/create
-- Responses API create and `conversation` parameter: https://developers.openai.com/api/reference/resources/responses/methods/create
-- MCP servers and Secure MCP Tunnel: https://developers.openai.com/api/docs/guides/tools-connectors-mcp
+- ChatGPT custom MCP server setup: https://developers.openai.com/api/docs/guides/custom-mcp-server
 - Secure MCP Tunnel: https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
-- ChatGPT custom MCP server setup, including Tunnel: https://developers.openai.com/api/docs/guides/custom-mcp-server
-- Separate ChatGPT and API billing: https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform
-
-## 4. Connecting a ChatGPT UI session to A
-
-For the UI backend, provision the A MCP server once using the official ChatGPT custom MCP app flow:
-
-1. A runs a local MCP HTTP service bound only to loopback/private interface.
-2. OpenAI Secure MCP Tunnel provides outbound-only connectivity; do not expose A's local port directly to the public internet.
-3. In ChatGPT web, add a custom MCP server and select Tunnel; configure authentication and install the resulting app.
-4. Each new task conversation invokes only the installed M6 Companion app/tools that are permitted for that task.
-
-ChatGPT custom MCP apps can expose read and write tools. Therefore A must publish a minimal per-task tool set and enforce permissions server-side. The model's tool selection is not an authorization boundary.
-
-For API backend, B supplies the tunnel ID in the Responses API MCP tool definition. Require approval by default; allow only explicit task-specific tool names. Never use `require_approval: never` for write-capable tools.
+- MCP Python SDK v2: https://py.sdk.modelcontextprotocol.io/
 
 ## 5. Cloud task manifest
 
@@ -129,7 +152,7 @@ CLOUD_TASK_CREATED
   -> AUTHENTICATE_AND_VALIDATE
   -> RESERVE_TASK_ID_AND_BUDGET
   -> CREATE_TASK_CONTEXT
-  -> CREATE_CHATGPT_UI_SESSION or API_CONVERSATION
+  -> CREATE_BLANK_CHATGPT_UI_SESSION (zero inference usage)
   -> VERIFY_A_MCP_CONNECTION
   -> SESSION_EXECUTES_THROUGH_A
   -> A_RETURNS_STRUCTURED_EVIDENCE
@@ -214,4 +237,4 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - The SQLite metadata registry is implemented.
 - A read-only MCP server source is implemented in `mac_companion/mcp_server.py`; it exposes only `companion.health` and `companion.eda.doc_api`, binds to loopback, and uses the official MCP Python SDK v2. See `docs/mac-companion-mcp.md`.
 - No B polling daemon, ChatGPT UI automation, API conversation creation, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
-- No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.
+- No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.\n- User policy clarification: session creation must use local ChatGPT UI automation and must not incur API token usage. Blank-chat creation is zero-inference; submitting a prompt and model execution still consume normal ChatGPT Chat quota. If the user requires zero quota for inference as well, the task must remain queued rather than being submitted.
