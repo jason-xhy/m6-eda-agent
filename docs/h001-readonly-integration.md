@@ -1,6 +1,6 @@
 # H001 — Real EDA Read-only Integration
 
-Status: discovery in progress. This document records operator-supplied terminal evidence from 2026-12-09; it is not an independent reproduction.
+Status: API signature discovery completed for the listed methods; isolated public demo project and real data extraction remain pending. This document records operator-supplied terminal evidence; it is not an independent reproduction.
 
 ## Repository boundary
 
@@ -14,8 +14,10 @@ Status: discovery in progress. This document records operator-supplied terminal 
 
 Operator-reported on 2026-12-09:
 
-- EasyEDA Pro CLI: `4.1.78.34f5b8d9`.
-- `doctor`: endpoint connected, bridge version matches, result channel available.
+- Previous EasyEDA Pro CLI: `4.1.78.34f5b8d9` (superseded after user-upgraded client).
+- Current EasyEDA Pro CLI: `4.1.128.eafc08c8`.
+- After launching the installed app from `/Applications`, `doctor` returned endpoint `JLCEDAPro3cd6246e`, `connected=true`, `bridgeVersion=4.1.128.eafc08c8`, `versionMatch=true`, `resultChannel=true`, `durationMs=8`.
+- Earlier doctor calls in SSH and before the installed GUI app was launched returned timeout or `connected=false`; do not assume the earlier root cause is fully established.
 - Existing editor sessions included a private project title. Do not call APIs against those sessions or close/abort them.
 - CLI confirms `.eprj3` folder projects are bidirectionally synchronized with the editor. Disk edits reload automatically and editor saves land on disk automatically. Therefore never edit project files directly while the editor owns the project.
 
@@ -23,20 +25,21 @@ Operator-reported on 2026-12-09:
 
 The following names and signatures were returned by local `doc api`:
 
-| API | Verified information | Caveat |
+| API | Verified signature / return | Caveat |
 |---|---|---|
-| `DMT_Project.getCurrentProjectInfo()` | no parameters; async; returns `IDMT_ProjectItem` or undefined | Reads whichever current document has last focus; avoid existing sessions |
-| `SCH_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId)` | required string; async; returns `Array<ISCH_PrimitiveComponentPin>` | Beta |
-| `SCH_PrimitiveComponent.getAll()` | listed in class index | Full method signature not yet queried |
-| `SCH_PrimitiveComponent.getAllPrimitiveId()` | listed in class index | Full method signature not yet queried |
-| `PCB_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId)` | listed in class index | Full method signature not yet queried; returns pads according to class description |
-| `PCB_PrimitiveComponent.getAll()` | listed in class index | Full method signature not yet queried |
-| `PCB_PrimitivePad.getAll()` | listed in class index | Full method signature not yet queried |
-| `SCH_ManufactureData.getNetlistFile(fileName?, netlistType?)` | async; returns `File | undefined`; suggested local save via `SYS_FileSystem.saveFile` | Beta; save operation is a write and is not yet approved |
-| `SCH_Netlist.getNetlist(type?)` | async; returns string | Deprecated; docs recommend `SCH_ManufactureData.getNetlistFile` |
-| `PCB_Net.getAllNetsName()` | no parameters; async; returns `Array<string>` | Public; names alone do not prove connectivity |
-| `SCH_Drc.check(strict,userInterface,includeVerboseError)` | three required arguments | Beta; not yet executed |
-| `PCB_Drc.check(strict,userInterface,includeVerboseError)` | three required arguments | Beta; not yet executed |
+| `SCH_PrimitiveComponent.getAll(componentType?, allSchematicPages?)` | Optional `ESCH_PrimitiveComponentType`, optional boolean; returns `Array<ISCH_PrimitiveComponent>` | Beta. `allSchematicPages=true` includes only already loaded pages; it does not load unopened pages. |
+| `SCH_PrimitiveComponent.getAllPrimitiveId(componentType?, allSchematicPages?)` | Same optional filters; returns `Array<string>` | Beta; same loaded-page limitation. |
+| `SCH_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId)` | Required string; returns `Array<ISCH_PrimitiveComponentPin>` | Beta; docs say missing component can return `undefined`, so treat as optional. |
+| `PCB_PrimitiveComponent.getAll(layer?, primitiveLock?)` | Optional component layer and lock filter; returns `Array<IPCB_PrimitiveComponent>` | Beta. |
+| `PCB_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId)` | Required string; returns `Array<IPCB_PrimitiveComponentPad>` | Beta; returns Pad objects only, not embedded footprint primitives such as FILL. |
+| `PCB_PrimitivePad.getAll(layer?, net?, primitiveLock?, padType?)` | Optional layer, net name, lock filter and pad type; returns `Array<IPCB_PrimitivePad>` | Beta; excludes embedded footprint primitives (example: some USB-C FILL objects). |
+| `PCB_Net.getAllNetsName()` | No parameters; returns `Array<string>` | Public; network names alone do not prove component-pad connectivity. |
+| `DMT_Project.getCurrentProjectInfo()` | No parameters; async; returns `IDMT_ProjectItem` or undefined | Reads the project associated with the currently focused schematic/PCB/panel. Must only be called after the isolated demo is explicitly active. |
+| `DMT_Project.createProject(projectFriendlyName, projectName?, teamUuid?, folderUuid?, description?, collaborationMode?, fileFormat?)` | Beta; returns project UUID or undefined. `fileFormat` accepts `eprj2` / `eprj3`. | Mutating operation. Creates a project but does not initialize schematic/PCB/board/home documents. `fileFormat` only applies in semi-offline/full-offline mode; verify actual generated extension. Not yet called. |
+| `SCH_ManufactureData.getNetlistFile(fileName?, netlistType?)` | Async; returns `File | undefined`; docs suggest local save via `SYS_FileSystem.saveFile` | Beta; export/save is a write and requires a separate explicit approval. |
+| `SCH_Netlist.getNetlist(type?)` | Async; returns string | Deprecated; docs recommend `SCH_ManufactureData.getNetlistFile`. |
+| `SCH_Drc.check(strict,userInterface,includeVerboseError)` | Three required arguments | Beta; not executed. |
+| `PCB_Drc.check(strict,userInterface,includeVerboseError)` | Three required arguments | Beta; not executed. |
 
 The guessed classes `SCH_SourcePrimitiveComponent`, `SCH_SourcePin`, `PCB_SourcePrimitiveComponent`, and `SCH_SourceDocument` were rejected by this CLI build. Do not use these names.
 
@@ -46,9 +49,9 @@ The guessed classes `SCH_SourcePrimitiveComponent`, `SCH_SourcePin`, `PCB_Source
 
 ## Evidence still required
 
-1. Create a separate public synthetic `.eprj3` project and record its path, creation method, and initial file inventory.
+1. Confirm how the installed client is running (online/offline) and whether `DMT_Project.createProject` can create a local `.eprj3` in that mode. Create a separate disposable public synthetic project only after confirming destination and ownership; record its path, creation method, and initial file inventory.
 2. Open only that demo project in a dedicated session; record session ID and project path.
-3. Query full signatures for component/pad enumeration and document/source APIs.
+3. Query getter/interface schemas for `ISCH_PrimitiveComponent`, `ISCH_PrimitiveComponentPin`, `IPCB_PrimitiveComponent`, `IPCB_PrimitiveComponentPad`, `IPCB_PrimitivePad`, and `IDMT_ProjectItem`; determine stable state getters for designator, UUID, pin number, pad number, parent component, and net mapping.
 4. Determine whether API calls are pure reads and whether they require active document focus.
 5. Extract raw component, pin/pad, net and project metadata without modifying the project.
 6. For file export, explicitly approve and document the local output path before calling `SYS_FileSystem.saveFile`.
@@ -67,3 +70,22 @@ The guessed classes `SCH_SourcePrimitiveComponent`, `SCH_SourcePin`, `PCB_Source
 - Record each stage with CLI version, exact command/API, session/project identity, raw output, exit status, hashes, and converter version.
 - Evaluator must use a separate fresh read-only checkout and must not modify source.
 - No merge or release is authorized by this task.
+
+
+## Updated API discovery evidence — EasyEDA Pro 4.1.128.eafc08c8
+
+Operator supplied the complete output of `doc api` queries for the methods above. The CLI command completed and returned the full signatures. All calls were documentation queries only; no EDA API method was invoked and no project was created or read.
+
+Important extraction constraints from the new signatures:
+
+- Schematic enumeration defaults to the current loaded page. Passing `allSchematicPages=true` does not auto-open pages; the API only returns components from pages already loaded.
+- Schematic component type filters include part, sheet, netflag, netport, non-electrical symbol, short-circuit flag, off-page connector, differential-pair flag, and CBB symbol. For component-only extraction use the documented `COMPONENT` enum value rather than silently mixing markers and drawings.
+- PCB component enumeration supports layer and primitive-lock filters.
+- PCB component pin enumeration actually returns `IPCB_PrimitiveComponentPad` objects, not a generic pin interface; embedded footprint graphics are excluded.
+- PCB global pad enumeration also excludes embedded footprint primitives. Therefore it cannot be treated as a complete footprint-geometry inventory.
+- `PCB_Net.getAllNetsName()` returns names only. Connectivity validation needs pad-level net assignment and schematic pin/net relationships; a matching net-name list alone is insufficient.
+- `DMT_Project.getCurrentProjectInfo()` is focus-sensitive. It must not be run until the isolated demo is confirmed as the active document.
+- `DMT_Project.createProject` is Beta and mutating. It creates an empty project tree without initializing schematic/PCB/board/home documents. Its `fileFormat` argument is only effective in semi-offline or full-offline mode. No project creation was performed by the documentation query.
+- The currently verified Bridge version is `4.1.128.eafc08c8`; API payload schemas and getter methods still need to be queried against that version before converter implementation.
+
+Next operator probe should inspect only CLI help/session metadata and interface docs; do not invoke `createProject`, `getCurrentProjectInfo`, `getAll`, or any project-scoped API until a dedicated demo session has been created and selected. Do not reveal private project titles or paths in shared logs.
