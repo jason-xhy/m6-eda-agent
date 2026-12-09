@@ -42,6 +42,10 @@ class OrchestratorTaskTests(unittest.TestCase):
         with self.assertRaises(OrchestratorTaskError):
             parse_cloud_task(manifest(session_backend="browserless_shell"))
 
+    def test_rejects_non_string_backend(self):
+        with self.assertRaises(OrchestratorTaskError):
+            parse_cloud_task(manifest(session_backend=[]))
+
     def test_rejects_untrusted_repository(self):
         with self.assertRaisesRegex(OrchestratorTaskError, "repository"):
             parse_cloud_task(manifest(repository="attacker/other-repo"))
