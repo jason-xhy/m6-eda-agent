@@ -22,6 +22,10 @@ class OrchestratorRegistryTests(unittest.TestCase):
         self.assertFalse(claim_task(self.db, task_id=self.task_id,
                                     manifest_sha256=self.digest, backend="chatgpt_ui"))
 
+    def test_reject_non_string_backend(self):
+        with self.assertRaises(OrchestratorTaskError):
+            claim_task(self.db, task_id=self.task_id, manifest_sha256=self.digest, backend=[])
+
     def test_reject_task_id_reuse(self):
         claim_task(self.db, task_id=self.task_id, manifest_sha256=self.digest, backend="chatgpt_ui")
         with self.assertRaisesRegex(OrchestratorTaskError, "reused"):
