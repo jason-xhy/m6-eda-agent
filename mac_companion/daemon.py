@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import logging
+import os
 import re
 import signal
 import threading
@@ -22,6 +23,7 @@ from mac_companion.cloud_probe import (
     recover_executed_result,
 )
 from mac_companion.runner import _ledger_states
+from mac_companion.supervisor import record_worker_heartbeat
 
 _TASK_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,79}\.json$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -153,22 +155,35 @@ def poll_once(state: Path, *, github_call=github, max_tasks: int = 10) -> dict:
 
 
 def run_forever(state: Path, *, interval: int = 30, max_tasks: int = 10,
-                stop: threading.Event | None = None, poll=poll_once) -> None:
+                stop: threading.Event | None = None, poll=poll_once,
+                supervisor_db: Path | None = None) -> None:
     if type(interval) is not int or not 10 <= interval <= 3600:
         raise ValueError("interval must be between 10 and 3600 seconds")
     event = stop or threading.Event()
-    while not event.is_set():
-        try:
-            summary = poll(state, max_tasks=max_tasks)
-            _LOG.info(
-                "poll complete discovered=%d published=%d duplicates=%d blocked=%d",
-                summary.get("discovered", 0), len(summary.get("published", [])),
-                len(summary.get("duplicates", [])), len(summary.get("blocked", [])),
-            )
-        except Exception as exc:
-            # Do not log exception text; it may contain paths or remote content.
-            _LOG.error("poll blocked error_type=%s", type(exc).__name__)
-        event.wait(interval)
+    def observed(phase):
+        if supervisor_db is not None:
+            try:
+                record_worker_heartbeat(supervisor_db, worker="daemon-a", phase=phase)
+            except Exception as exc:
+                _LOG.error("heartbeat unavailable error_type=%s", type(exc).__name__)
+
+    try:
+        while not event.is_set():
+            observed("polling")
+            try:
+                summary = poll(state, max_tasks=max_tasks)
+                _LOG.info(
+                    "poll complete discovered=%d published=%d duplicates=%d blocked=%d",
+                    summary.get("discovered", 0), len(summary.get("published", [])),
+                    len(summary.get("duplicates", [])), len(summary.get("blocked", [])),
+                )
+                observed("idle" if summary.get("status") == "ok" else "degraded")
+            except Exception as exc:
+                _LOG.error("poll blocked error_type=%s", type(exc).__name__)
+                observed("degraded")
+            event.wait(interval)
+    finally:
+        observed("stopped")
 
 
 def main() -> int:
@@ -177,6 +192,8 @@ def main() -> int:
     parser.add_argument("--once", action="store_true", help="poll once and exit")
     parser.add_argument("--interval", type=int, default=30)
     parser.add_argument("--max-tasks", type=int, default=10)
+    parser.add_argument("--supervisor-db", type=Path, default=None,
+                        help="optional shared local F003 heartbeat database")
     args = parser.parse_args()
     # Share the one-shot cloud-probe ledger so previously completed tasks are not replayed.
     state = Path.home() / "Library" / "Application Support" / "M6 EDA Agent" / "cloud-probe"
@@ -190,7 +207,11 @@ def main() -> int:
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    run_forever(state, interval=args.interval, max_tasks=args.max_tasks, stop=stop)
+    db = args.supervisor_db
+    if db is None and os.environ.get("M6_SUPERVISOR_DB"):
+        db = Path(os.environ["M6_SUPERVISOR_DB"]).expanduser()
+    run_forever(state, interval=args.interval, max_tasks=args.max_tasks, stop=stop,
+                supervisor_db=db.expanduser() if db is not None else None)
     return 0
 
 

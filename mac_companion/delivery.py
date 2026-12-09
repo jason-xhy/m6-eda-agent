@@ -287,3 +287,11 @@ def get_delivery(path: Path, message_id: str) -> dict | None:
     keys = ("message_id", "transport", "payload_sha256", "status", "attempts",
             "next_attempt_at", "lease_until", "receipt", "last_error_code")
     return dict(zip(keys, row))
+
+
+def delivery_summary(path: Path) -> dict:
+    """Return only counts, never message contents or conversation references."""
+    with closing(_connect(path)) as db:
+        counts = dict(db.execute("SELECT status, count(*) FROM deliveries GROUP BY status"))
+    return {status: counts.get(status, 0) for status in
+            ("pending", "sending", "retry_wait", "delivered", "failed", "unknown")}

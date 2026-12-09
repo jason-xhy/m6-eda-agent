@@ -102,3 +102,23 @@ The D004 one-shot inbox poll now has integration tests proving it writes validat
 
 
 At commit `7b01ab754ef14b9dd062b6f09066c8ec73bb7e91`, GitHub Actions run `48433527969` passed all three jobs. The main suite collected 216 tests (204 passed, 12 optional-dependency skips), including the D004 inbox-to-F003 supervisor integration tests.
+
+
+## Mac-owned scheduling and timeout watchdog
+
+Architecture decision (2026-12-10): the Mac owns the authoritative F003 state machine; A and B coordinate through its transactional APIs and the existing F002 delivery ledger. The cloud exchanges declarative tasks and verified event/result receipts, not a shared writable SQLite file. The existing hourly ChatGPT automation is transitional; do not disable it until local scheduling and B's live submission/reconciliation have been verified. Avoid overlapping model work; the local watchdog itself never submits a model request.
+
+The foreground `mac_companion.watchdog` now has an independent scan loop (default 30 seconds, no network or model requests). Each tick expires F003 running leases and F002 sending leases in their original state stores. It never replays a task or resends an ambiguous message. It records a sanitized, atomic local snapshot containing counts, newly expired counts, worker observations, and progress-delay counts. These are two local transactional stores, not an atomic distributed transaction; rerunning a tick is safe after a partial failure.
+
+Default thresholds are 180 seconds for worker observation freshness and 900 seconds for progress stagnation; existing task/message leases keep their own deadlines. A heartbeat is separate from progress: a running task can have a live lease but no recent claim/checkpoint. A stale observation is not proof a process died, especially if a poll blocks on network or the Mac sleeps. No automatic process kill or restart is performed.
+
+A's foreground loop can explicitly opt into the same F003 database via `--supervisor-db` or the local `M6_SUPERVISOR_DB` environment variable. It records polling/idle/degraded/stopped phases; B remains unobserved until its actual worker is integrated. A watchdog snapshot is not a verified cloud acknowledgement, and no status publisher is implemented in this step.
+
+Local smoke test, from the existing repo checkout:
+
+    python3 -m unittest tests.test_mac_companion_watchdog -v
+    python3 -m mac_companion.watchdog --once
+
+Use the same private state directory for both processes. Existing default F003 path is ~/Library/Application Support/M6 EDA Agent/supervisor.sqlite3. F002 defaults to delivery.sqlite3 in that directory; if a different database is configured, use the same M6_DELIVERY_DB in all relevant processes. The state directory must already be private or be created privately by the program. Do not silently chmod shared directories or move existing ledgers.
+
+For a bounded foreground trial, start A with --supervisor-db pointing at the actual F003 DB and run the watchdog with --interval 30 in a separate GUI Terminal. No LaunchAgent is installed. The eventual separate, approved launchd configuration should supervise the Mac services, handle login/sleep/restart, and avoid simultaneous Builder claims. B message sending, session correlation, shared task-level A integration and cloud snapshot synchronization still require implementation and independent review.

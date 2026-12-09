@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sqlite3
 import stat
@@ -36,8 +37,8 @@ class SupervisorError(ValueError):
 def _stamp(value: float | None = None) -> float:
     if value is None:
         return datetime.now(timezone.utc).timestamp()
-    if type(value) not in (int, float):
-        raise SupervisorError("timestamp must be numeric")
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        raise SupervisorError("timestamp must be finite and nonnegative")
     return float(value)
 
 
@@ -114,6 +115,11 @@ def _connect(path: Path) -> sqlite3.Connection:
             evidence_json TEXT NOT NULL,
             evidence_sha256 TEXT NOT NULL,
             created_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS worker_heartbeats (
+            worker TEXT PRIMARY KEY,
+            phase TEXT NOT NULL,
+            observed_at REAL NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_tasks_schedule
             ON tasks(status, priority DESC, created_at);
@@ -271,6 +277,95 @@ def approve_task(path: Path, *, task_id: str, approver_id: str,
         return get_task(path, task_id)
 
 
+def _expire_running(db: sqlite3.Connection, stamp: float) -> list[str]:
+    """Caller owns a write transaction. Preserve expired owner in the audit event."""
+    rows = db.execute(
+        """SELECT task_id, builder_id, workspace_id, attempt_count, lease_until
+           FROM tasks WHERE status='running' AND lease_until<=?
+           ORDER BY task_id""", (stamp,),
+    ).fetchall()
+    for task_id, builder_id, workspace_id, attempt, lease_until in rows:
+        db.execute(
+            """UPDATE tasks SET status='interrupted', builder_id=NULL,
+               workspace_id=NULL, lease_until=NULL, last_error_code='LEASE_EXPIRED',
+               updated_at=? WHERE task_id=? AND status='running'""",
+            (stamp, task_id),
+        )
+        _event(db, task_id, "supervisor", "lease_expired", {
+            "builder_id": builder_id, "workspace_id": workspace_id,
+            "attempt": attempt, "lease_until": lease_until,
+        }, stamp)
+    return [row[0] for row in rows]
+
+
+def recover_expired_tasks(path: Path, *, now: float | None = None) -> list[str]:
+    """Expire execution leases even when there are no new tasks or claims."""
+    stamp = _stamp(now)
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        expired = _expire_running(db, stamp)
+        _refresh_readiness(db, stamp)
+        return expired
+
+
+def record_worker_heartbeat(path: Path, *, worker: str, phase: str,
+                            now: float | None = None) -> None:
+    """Record a trusted local worker's observation, not proof of exclusive ownership."""
+    if worker not in ("daemon-a", "daemon-b"):
+        raise SupervisorError("unknown worker")
+    if phase not in ("polling", "idle", "degraded", "stopped", "intake_complete"):
+        raise SupervisorError("unknown worker phase")
+    stamp = _stamp(now)
+    with closing(_connect(path)) as db, db:
+        db.execute(
+            """INSERT INTO worker_heartbeats(worker, phase, observed_at) VALUES (?, ?, ?)
+               ON CONFLICT(worker) DO UPDATE SET phase=excluded.phase,
+               observed_at=excluded.observed_at
+               WHERE excluded.observed_at>=worker_heartbeats.observed_at""",
+            (worker, phase, stamp),
+        )
+
+
+def runtime_summary(path: Path, *, now: float | None = None,
+                    heartbeat_timeout: int = 180, progress_timeout: int = 900) -> dict:
+    """Counts only: no project contents, actor IDs, prompts, or filesystem paths."""
+    for value in (heartbeat_timeout, progress_timeout):
+        if type(value) is not int or not 10 <= value <= 86_400:
+            raise SupervisorError("runtime timeout out of range")
+    stamp = _stamp(now)
+    with closing(_connect(path)) as db:
+        db.execute("BEGIN")
+        counts = dict(db.execute("SELECT status, count(*) FROM tasks GROUP BY status"))
+        workers = dict((name, (phase, observed)) for name, phase, observed in
+                       db.execute("SELECT worker, phase, observed_at FROM worker_heartbeats"))
+        stalled = db.execute(
+            """SELECT count(*) FROM tasks t WHERE t.status='running' AND
+               COALESCE((SELECT max(e.created_at) FROM events e
+                         WHERE e.task_id=t.task_id AND e.event_type IN
+                         ('claimed','checkpoint_saved')), t.updated_at)<=?""",
+            (stamp-progress_timeout,),
+        ).fetchone()[0]
+        overdue = dict(db.execute(
+            """SELECT status, count(*) FROM tasks
+               WHERE status IN ('ready','awaiting_evaluation') AND updated_at<=?
+               GROUP BY status""", (stamp-progress_timeout,),
+        ))
+    result = {}
+    for worker in ("daemon-a", "daemon-b"):
+        if worker not in workers:
+            result[worker] = {"phase": "unobserved", "freshness": "unknown"}
+            continue
+        phase, observed = workers[worker]
+        age = stamp-observed
+        freshness = ("clock_anomaly" if age < 0 else "stale" if age >= heartbeat_timeout
+                     else "recent")
+        result[worker] = {"phase": phase, "freshness": freshness}
+    return {"task_counts": {k: counts.get(k, 0) for k in sorted(_STATES)},
+            "workers": result, "running_without_progress": stalled,
+            "overdue_ready": overdue.get("ready", 0),
+            "overdue_evaluation": overdue.get("awaiting_evaluation", 0)}
+
+
 def claim_next(path: Path, *, builder_id: str, workspace_id: str,
                now: float | None = None, lease_seconds: int = 300) -> dict | None:
     """Claim one ready task. Expired running tasks become interrupted, not replayed."""
@@ -282,18 +377,7 @@ def claim_next(path: Path, *, builder_id: str, workspace_id: str,
     stamp = _stamp(now)
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        expired = db.execute(
-            """SELECT task_id FROM tasks WHERE status='running' AND lease_until<=?""",
-            (stamp,),
-        ).fetchall()
-        for (task_id,) in expired:
-            db.execute(
-                """UPDATE tasks SET status='interrupted', builder_id=NULL,
-                   workspace_id=NULL, lease_until=NULL, last_error_code='LEASE_EXPIRED',
-                   updated_at=? WHERE task_id=?""",
-                (stamp, task_id),
-            )
-            _event(db, task_id, "supervisor", "lease_expired", {}, stamp)
+        _expire_running(db, stamp)
         _refresh_readiness(db, stamp)
         row = db.execute(
             """SELECT task_id FROM tasks WHERE status='ready'
