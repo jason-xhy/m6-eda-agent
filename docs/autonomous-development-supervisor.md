@@ -86,3 +86,10 @@ Exact duplicate imports are idempotent. Reusing a task ID with changed content i
 
 
 At commit `30b08a5c635021970430568452dcd0e69bc55c7a`, GitHub Actions run `48432888782` passed all three jobs. The main suite collected 208 tests (196 passed, 12 optional-dependency skips). This includes five tests for importing D004 tasks into F003 and rejecting changed-content task-ID reuse.
+
+
+## ChatGPT UI dispatch queue preparation
+
+`mac_orchestrator/chat_dispatch.py` renders a bounded task prompt from a ready F003 task and durably enqueues it on the F002 `chatgpt.ui` transport. It forwards only the declared repository, branch, allowed capability IDs, objective, acceptance criteria, and constraints; it does not forward arbitrary executable payload fields. It explicitly states Chat-only/no-API, read-only scope, no self-approval, and failure handling.
+
+The queue uses a stable hash-derived message ID, so repeating preparation does not create duplicate messages. This module only prepares the message; it does not create a ChatGPT conversation, interact with the composer, or click Send. The actual B UI sender and visible-message acknowledgement/reconciliation remain unimplemented.
