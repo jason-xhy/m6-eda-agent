@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from mac_orchestrator.github_inbox import GitHubContentsInbox, GitHubInboxConfig, InboxError
-from mac_orchestrator.registry import claim_task
+from mac_orchestrator.supervisor_intake import import_cloud_task
 
 
 def main() -> int:
@@ -24,25 +24,26 @@ def main() -> int:
             task_repository=os.environ.get("M6_TASK_REPOSITORY", "jason-xhy/m6-eda-agent"),
         )
         db_path = Path(os.environ.get(
-            "M6_ORCHESTRATOR_DB",
-            "~/Library/Application Support/M6 EDA Agent/orchestrator.sqlite3",
+            "M6_SUPERVISOR_DB",
+            "~/Library/Application Support/M6 EDA Agent/supervisor.sqlite3",
         )).expanduser()
 
         pending = GitHubContentsInbox(config).fetch_pending()
         accepted = []
         duplicates = []
         for item in pending:
-            created = claim_task(
+            supervisor_task, created = import_cloud_task(
                 db_path,
-                task_id=item.task["task_id"],
+                task=item.task,
                 manifest_sha256=item.manifest_sha256,
-                backend=item.task["session_backend"],
+                source_commit_sha=item.source_commit_sha,
             )
             summary = {
                 "task_id": item.task["task_id"],
                 "backend": item.task["session_backend"],
                 "manifest_sha256": item.manifest_sha256,
                 "source_commit_sha": item.source_commit_sha,
+                "supervisor_status": supervisor_task["status"],
             }
             (accepted if created else duplicates).append(summary)
     except (InboxError, OSError, ValueError) as exc:
