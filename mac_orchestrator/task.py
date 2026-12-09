@@ -16,7 +16,6 @@ ALLOWED_BACKENDS = {"chatgpt_ui", "openai_api"}
 ALLOWED_TOOLS = {
     "companion.health",
     "companion.eda.doc_api",
-    "companion.eda.read_demo_project",
 }
 
 
