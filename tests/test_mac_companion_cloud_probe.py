@@ -45,7 +45,9 @@ class CloudProbeTests(unittest.TestCase):
                     "encoding": "base64", "size": len(self.raw),
                     "content": base64.b64encode(self.raw).decode()}
         if endpoint == f"repos/{REPO}/commits/{self.commit}":
-            return {"sha": self.commit, "parents": [{"sha": self.parent}]}
+            return {"sha": self.commit, "author": {"login": "jason-xhy"},
+                    "committer": {"login": "jason-xhy"},
+                    "parents": [{"sha": self.parent}]}
         if method == "PUT":
             self.uploads.append((endpoint, body))
             return {"commit": {"sha": "c" * 40}}
