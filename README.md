@@ -35,3 +35,7 @@ python -m m6eda plan examples/synthetic-demo.json --side schematic --ref R1 --fo
 python -m unittest discover -s tests -v
 ```
 审查输出 JSON；退出码 0 表示命令执行成功，不表示无发现。输入错误返回 2。改版计划仅供审批，simulate 模块只修改内存副本，不执行 EDA 写入。真实 CLI 接入仍待验证。
+
+## 扩展离线预演
+
+`python -m scripts.rehearse` 执行三个合成案例。`m6eda.connectivity.compare_nets` 比较规范化网络分组；`m6eda.report.render` 返回经过 HTML 转义的离线审查报告。均不代表真实 EDA 验收。
