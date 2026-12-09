@@ -194,3 +194,16 @@ Operator-supplied process snapshot after the Mach rendezvous error:
 This is consistent with a stale/orphaned Electron crash handler and absence of a visible EDA main process at the time of the snapshot. It is not proven to be the same process as the earlier doctor error (PID 76603); the process IDs differ and the crashpad process had a five-day elapsed time. App Translocation suggests the observed helper originated from a translocated app copy, but does not alone prove which app launch produced the doctor error.
 
 Next safe test: launch the installed `/Applications/嘉立创EDA(专业版).app` normally from Finder/Spotlight, without opening, closing, or modifying any project. Wait for the editor window to finish loading, then inspect exact process names/PIDs and run `LCEDA-Pro doctor` again. If the app automatically restores a project/session, leave it untouched. Do not kill the stale crashpad process, restart services, alter code signing, disable Gatekeeper/sandbox, or edit app bundle contents.
+
+
+## Fifth real EDA doctor diagnostic — Bridge connected
+
+Operator-supplied GUI Terminal output after launching the installed app from `/Applications`:
+
+- Installed executable: `/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro`, PID 80013.
+- CLI doctor returned `ok: true`, `connected: true`, `bridgeVersion: 4.1.78.34f5b8d9`, `versionMatch: true`, `resultChannel: true`, `durationMs: 82`.
+- The process snapshot also showed an older `Orca.app` tree under AppTranslocation, with several helper processes and a separate `chrome_crashpad_handler`; a separate installed `LCEDA-Pro` process was present. The snapshot alone does not prove the translocated Orca tree caused the earlier rendezvous error.
+- Bridge connectivity is now confirmed for this doctor invocation. The earlier disconnected result was transient/context-dependent. The exact root cause has not been isolated; the safe observed recovery was launching the installed app from `/Applications` and then running doctor.
+- Do not kill the older Orca/Crashpad processes or alter app translocation/signing/sandbox settings based solely on this snapshot. Leave all existing sessions and projects untouched.
+
+This is a real CLI/Bridge health check only. It does not yet prove real project data extraction, schematic/PCB connectivity consistency, or engineering acceptance.
