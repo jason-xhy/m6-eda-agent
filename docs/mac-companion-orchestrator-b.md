@@ -59,7 +59,7 @@ A blank chat is a local UI action, not model inference. The client may not assig
 
 Submitting the task bootstrap prompt, receiving model reasoning, and invoking MCP tools through a ChatGPT model session are ChatGPT usage. UI automation avoids API tokens and API billing, but it does **not** make model inference free or exempt from ChatGPT plan limits.
 
-If the requirement means zero ChatGPT usage quota for the entire task, a ChatGPT-powered task session cannot satisfy it: a model cannot reason or call tools without an inference request. In that stricter case B may create a blank chat at zero inference cost, but must leave the task queued and not submit it. A deterministic/local agent may execute non-AI operations, but it is not a ChatGPT task session.
+**User decision confirmed on 2026-12-09:** zero OpenAI API model tokens and zero API charges are mandatory for D004 session creation and task inference. Normal ChatGPT Chat-mode inference usage is expressly permitted for authorized tasks. B may submit the verified task prompt through the normal ChatGPT UI after local policy and UI safety checks pass. This decision does not authorize installation of background services, new privileges, unrelated task execution, or any paid API fallback. If an optional integration introduces API charges, it must remain disabled unless separately approved.
 
 B must never claim that sending a prompt or running a model session is quota-free. If Chat mode quota is unavailable, the task remains queued. There is no fallback to API, Work, or Codex.
 
@@ -238,8 +238,8 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - D004 GitHub inbox adapter and one-shot poller are implemented as source, but have not been run on the user's Mac. They require a dedicated private control repository and local GitHub CLI authentication.
 - ChatGPT UI automation design is specified: Accessibility API first, verified keyboard shortcut second, OCR/mouse fallback third. No UI automation code has yet been enabled.
 - UI-only policy CI run 48337073992: 109 base tests passed (two optional-SDK skips); MCP contract job passed 8 tests.
-- Read-only UI probe CI run 48337667076: 113 base tests passed (two optional-SDK skips); MCP contract job passed 8 tests.
+- Read-only UI probe CI run 48337667076: 113 base tests collected (111 passed, two optional-SDK skips); MCP contract job passed 8 tests.
 - A read-only macOS ChatGPT UI probe is implemented in `mac_orchestrator/ui_probe.py`; it inspects process/menu metadata only and does not create a chat or submit a prompt.
 - No B polling daemon, interactive ChatGPT UI automation, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
 - No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.
-- User policy: session creation must use local ChatGPT UI automation and must not incur API token usage. Blank-chat creation is zero-inference; submitting a prompt and model execution still consume normal ChatGPT Chat quota. If the user requires zero quota for inference as well, the task must remain queued rather than being submitted.
+- User decision (2026-12-09): use local ChatGPT UI automation only, with zero API model tokens and zero API charges; normal ChatGPT Chat-mode inference usage is permitted for authorized tasks. No fallback to paid API, Work, or Codex. Stop and queue tasks when an applicable ChatGPT usage limit or authentication/UI blocker is encountered.
