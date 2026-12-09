@@ -109,7 +109,8 @@ class GitHubContentsInbox:
         repo = self._api_get(f"repos/{cfg.control_repository}")
         if not isinstance(repo, dict) or repo.get("private") is not True:
             raise InboxError("control repository must be private")
-        if repo.get("full_name", "").lower() != cfg.control_repository.lower():
+        full_name = repo.get("full_name")
+        if not isinstance(full_name, str) or full_name.lower() != cfg.control_repository.lower():
             raise InboxError("control repository identity mismatch")
 
         branch = self._api_get(
@@ -174,8 +175,7 @@ class GitHubContentsInbox:
             source_sha = source.get("sha")
             author = source.get("author") or {}
             committer = source.get("committer") or {}
-            commit_data = source.get("commit") or {}
-            parents = commit_data.get("parents") or []
+            parents = source.get("parents") or []
             if not isinstance(source_sha, str) or not _SHA.fullmatch(source_sha):
                 raise InboxError("invalid task source commit")
             if author.get("login") != cfg.trusted_actor or committer.get("login") != cfg.trusted_actor:
