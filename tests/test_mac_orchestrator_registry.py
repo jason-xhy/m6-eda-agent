@@ -32,7 +32,7 @@ class OrchestratorRegistryTests(unittest.TestCase):
             claim_task(self.db, task_id=self.task_id, manifest_sha256="b" * 64, backend="chatgpt_ui")
 
     def test_state_transitions_and_session_binding(self):
-        claim_task(self.db, task_id=self.task_id, manifest_sha256=self.digest, backend="openai_api")
+        claim_task(self.db, task_id=self.task_id, manifest_sha256=self.digest, backend="chatgpt_ui")
         transition_task(self.db, task_id=self.task_id, status="creating_session")
         result = transition_task(self.db, task_id=self.task_id, status="session_running",
                                  session_ref="conv_123")
