@@ -83,3 +83,6 @@ At commit `6c8c59c3d6c5f818d2e8ff7ac2424b8e6a00bd46`, GitHub Actions run `484324
 `mac_orchestrator/poll_once.py` now imports authenticated, schema-validated D004 manifests into the generic F003 supervisor database (override with `M6_SUPERVISOR_DB`; default is the user's Application Support directory). The mapping preserves repository/branch, ChatGPT UI backend, read-only mode, allowed capability IDs, source commit, manifest digest, runtime/tool-call bounds, objective and acceptance criteria.
 
 Exact duplicate imports are idempotent. Reusing a task ID with changed content is rejected. The existing B SQLite registry is no longer the canonical task store for this poll path; F003 is. This intake still creates no ChatGPT session and sends no prompt. The UI session lifecycle remains a separate pending integration.
+
+
+At commit `30b08a5c635021970430568452dcd0e69bc55c7a`, GitHub Actions run `48432888782` passed all three jobs. The main suite collected 208 tests (196 passed, 12 optional-dependency skips). This includes five tests for importing D004 tasks into F003 and rejecting changed-content task-ID reuse.
