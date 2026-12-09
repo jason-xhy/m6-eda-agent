@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from mac_companion.delivery import claim_next, get_delivery
-from mac_companion.supervisor import SupervisorError, create_task
+from mac_companion.supervisor import SupervisorError, create_task, get_task
 from mac_orchestrator.chat_dispatch import build_chat_prompt, enqueue_ready_task
 
 
@@ -31,6 +31,7 @@ class ChatDispatchTests(unittest.TestCase):
             constraints={"no_project_writes": True},
             required_capabilities=["companion.health", "companion.eda.doc_api"],
         )
+        self.task = get_task(self.supervisor_db, "M6-CHAT-001", include_payload=True)
 
     def test_build_prompt_contains_scope_and_no_api_policy(self):
         prompt = build_chat_prompt(self.task)
