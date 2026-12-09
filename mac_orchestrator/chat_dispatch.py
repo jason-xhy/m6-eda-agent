@@ -6,6 +6,7 @@ consume the queue and apply ambiguity-safe delivery reconciliation.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -79,7 +80,7 @@ def enqueue_ready_task(supervisor_db: Path, delivery_db: Path, *,
     if task["requires_approval"] and not task["approved_by"]:
         raise SupervisorError("task approval is required before ChatGPT dispatch")
     prompt = build_chat_prompt(task)
-    message_id = f"factory:{task_id}"
+    message_id = "factory:" + hashlib.sha256(task_id.encode("utf-8")).hexdigest()
     created = enqueue(
         delivery_db,
         message_id=message_id,
@@ -101,5 +102,5 @@ def enqueue_ready_task(supervisor_db: Path, delivery_db: Path, *,
         "queued": True,
         "created": created,
         "api_call": False,
-        "prompt_sha256": __import__("hashlib").sha256(prompt.encode("utf-8")).hexdigest(),
+        "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
     }
