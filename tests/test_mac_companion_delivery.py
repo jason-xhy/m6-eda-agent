@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -130,7 +131,7 @@ class DeliveryQueueTests(unittest.TestCase):
 
     def test_stored_payload_tampering_fails_closed(self):
         self.enqueue_one()
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("UPDATE deliveries SET payload_json=? WHERE message_id=?",
                        ('{"prompt":"tampered"}', "chat-task-001"))
         with self.assertRaisesRegex(DeliveryError, "digest mismatch"):
