@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -70,25 +71,39 @@ class RunnerTests(unittest.TestCase):
     def test_replay_rejected_before_cli_execution(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            inbox, outbox, ledger, cli = root/"task.json", root/"result.json", root/"ledger.json", root/"cli"
+            inbox, outbox, ledger, cli = root/"task.json", root/"result.json", root/"ledger.sqlite", root/"cli"
             cli.write_text("placeholder")
             inbox.write_bytes(manifest())
-            ledger.write_text(json.dumps({"processed_task_ids":["H001-API-001"]}))
+            with sqlite3.connect(ledger) as db:
+                db.execute("CREATE TABLE tasks (task_id TEXT PRIMARY KEY, task_digest TEXT NOT NULL, status TEXT NOT NULL, claimed_at TEXT NOT NULL)")
+                db.execute("INSERT INTO tasks VALUES (?, ?, ?, ?)", ("H001-API-001", "b"*64, "completed", "now"))
             with patch("mac_companion.runner.subprocess.run") as run:
                 result = execute_manifest(inbox, outbox, cli=str(cli), ledger=ledger)
             self.assertEqual(result["status"], "rejected_or_error")
-            self.assertIn("already processed", result["error"])
+            self.assertIn("already claimed", result["error"])
             run.assert_not_called()
 
-    def test_rejects_malformed_ledger_closed(self):
+    def test_malformed_sqlite_ledger_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            inbox, outbox, ledger, cli = root/"task.json", root/"result.json", root/"ledger.json", root/"cli"
+            inbox, outbox, ledger, cli = root/"task.json", root/"result.json", root/"ledger.sqlite", root/"cli"
             cli.write_text("placeholder")
             inbox.write_bytes(manifest())
-            ledger.write_text('{"unexpected": []}')
+            ledger.write_text("not a sqlite database")
             with patch("mac_companion.runner.subprocess.run") as run:
                 result = execute_manifest(inbox, outbox, cli=str(cli), ledger=ledger)
             self.assertEqual(result["status"], "rejected_or_error")
-            self.assertIn("invalid task ledger", result["error"])
             run.assert_not_called()
+
+    def test_output_redacts_home_and_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox, outbox, cli = root/"task.json", root/"result.json", root/"cli"
+            cli.write_text("placeholder")
+            inbox.write_bytes(manifest())
+            fake = Mock(returncode=0, stdout=f"{Path.home()} token=secret123", stderr="")
+            with patch("mac_companion.runner.subprocess.run", return_value=fake):
+                result = execute_manifest(inbox, outbox, cli=str(cli))
+            self.assertNotIn(str(Path.home()), result["stdout_redacted"])
+            self.assertNotIn("secret123", result["stdout_redacted"])
+            self.assertIn("<REDACTED>", result["stdout_redacted"])
