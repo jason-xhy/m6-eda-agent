@@ -187,3 +187,20 @@ class SupervisorTests(unittest.TestCase):
                     acceptance_criteria=["tests"])
         self.assertEqual([x["task_id"] for x in list_tasks(self.db, project_id="public-demo")],
                          ["EDA-ONE"])
+
+    def test_expired_task_at_attempt_limit_cannot_be_resumed(self):
+        self.create("EDA-EXHAUSTED", max_attempts=1)
+        task = claim_next(self.db, builder_id="builder", workspace_id="wt",
+                          now=100, lease_seconds=30)
+        self.assertIsNone(claim_next(self.db, builder_id="builder-2",
+                                     workspace_id="wt-2", now=130))
+        with self.assertRaisesRegex(SupervisorError, "attempt limit"):
+            reconcile_interrupted(self.db, task_id=task["task_id"],
+                                  decision="resume", actor_id="human-approver", now=131)
+
+    def test_invalid_actor_types_fail_with_domain_error(self):
+        self.create("EDA-ACTOR")
+        with self.assertRaisesRegex(SupervisorError, "builder or workspace"):
+            claim_next(self.db, builder_id=None, workspace_id="wt")
+        with self.assertRaisesRegex(SupervisorError, "approver"):
+            approve_task(self.db, task_id="EDA-ACTOR", approver_id=None)
