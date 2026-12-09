@@ -19,6 +19,7 @@ from urllib.parse import quote
 
 from mac_companion.cloud_probe import (
     REPO, BRANCH, ACTOR, ProbeError, github, verify_control, run_once,
+    recover_executed_result,
 )
 from mac_companion.runner import _ledger_states
 
@@ -98,14 +99,29 @@ def discover_pending(github_call=github, *, max_tasks: int = 10,
 
 
 def poll_once(state: Path, *, github_call=github, max_tasks: int = 10) -> dict:
+    if type(max_tasks) is not int or not 1 <= max_tasks <= 50:
+        raise ValueError("max_tasks must be between 1 and 50")
     ledger = state / "ledger.sqlite3"
     states = _ledger_states(ledger)
     skip_ids = {task_id for task_id, status in states.items()
-                if status in {"published", "completed", "claimed"}}
-    pins = discover_pending(github_call, max_tasks=max_tasks, skip_task_ids=skip_ids)
+                if status in {"published", "completed", "claimed", "executed"}}
     published, duplicates = [], []
     blocked = [{"task_id": task_id, "error_type": "TaskRecoveryRequired"}
                for task_id, status in states.items() if status == "claimed"]
+    # Drain bounded local outbox work independently of cloud inbox availability.
+    recovery_ids = sorted(task_id for task_id, status in states.items()
+                          if status == "executed")[:max_tasks]
+    for task_id in recovery_ids:
+        try:
+            result = recover_executed_result(state, task_id, github_call=github_call)
+            if result is not None:
+                published.append({"task_id": task_id, "operation": result["operation"],
+                                  "execution_status": result["execution_status"]})
+        except Exception as exc:
+            blocked.append({"task_id": task_id, "error_type": type(exc).__name__})
+    remaining = max_tasks - len(recovery_ids)
+    pins = (discover_pending(github_call, max_tasks=remaining, skip_task_ids=skip_ids)
+            if remaining else [])
     for pin in pins:
         try:
             result = run_once(

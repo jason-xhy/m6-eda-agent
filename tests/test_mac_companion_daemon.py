@@ -113,3 +113,29 @@ class DaemonTests(unittest.TestCase):
             result = poll_once(state, github_call=self.github)
             self.assertEqual(result["published"], [])
             self.assertEqual(result["discovered"], 1)
+
+    def test_poll_recovers_saved_result_without_inbox_manifest(self):
+        from mac_companion.cloud_probe import safe_result
+        from mac_companion.runner import _claim_task, _mark_task_executed, _atomic_json, _sha, _ledger_states
+        with TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            ledger = state / "ledger.sqlite3"
+            digest = hashlib.sha256(self.raw).hexdigest()
+            _claim_task(ledger, self.task_id, digest)
+            path = state / f"{self.task_id}.json"
+            _atomic_json(path, safe_result(self.task_id, TASK_COMMIT, digest,
+                                          {"status": "success", "exit_code": 0},
+                                          "eda.invoke_help"))
+            _mark_task_executed(ledger, self.task_id, path, _sha(path.read_bytes()))
+            def missing_inbox(method, endpoint, body=None):
+                if "/contents/inbox/a?ref=" in endpoint:
+                    return []
+                if "/inbox/" in endpoint or "/commits/" in endpoint:
+                    raise AssertionError("must not refetch the executed task")
+                return self.github(method, endpoint, body)
+            with unittest.mock.patch("mac_companion.daemon.run_once") as run:
+                result = poll_once(state, github_call=missing_inbox, max_tasks=1)
+            run.assert_not_called()
+            self.assertEqual(result["published"][0]["task_id"], self.task_id)
+            self.assertEqual(_ledger_states(ledger)[self.task_id], "published")
+            self.assertEqual(len(self.uploads), 1)

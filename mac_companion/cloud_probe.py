@@ -19,7 +19,8 @@ from urllib.parse import quote
 
 from mac_companion.protocol import parse_task, TaskError, TASK_ID, SHA
 from mac_companion.runner import (
-    _atomic_json, _claim_task, _mark_task_executed, _mark_task_published, _sha,
+    _atomic_json, _claim_task, _mark_task_executed, _mark_task_published,
+    _read_executed_claim, _sha,
 )
 from mac_companion.tools import bridge_flags, bridge_health, run_readonly_operation
 
@@ -168,23 +169,32 @@ def safe_result(task_id: str, commit: str, digest: str, result: dict, operation:
     return data
 
 
-def _load_executed_result(state: Path, claim: dict, task_id: str, task_digest: str) -> dict:
+def _load_executed_result(state: Path, claim: dict, task_id: str,
+                          task_digest: str) -> tuple[dict, bytes]:
+    """Validate and return exactly the bytes that will be published."""
     root = state.resolve()
+    if not isinstance(claim.get("result_path"), str):
+        raise ProbeError("missing local executed result path")
     path = Path(claim["result_path"])
-    resolved = path.resolve()
-    if not path.is_absolute() or root not in resolved.parents:
-        raise ProbeError("local executed result path escaped state directory")
-    raw = resolved.read_bytes()
-    if _sha(raw) != claim["result_sha256"]:
-        raise ProbeError("local executed result digest mismatch")
+    expected = root / f"{task_id}.json"
+    if path != expected or path.is_symlink() or path.resolve() != expected or not path.is_file():
+        raise ProbeError("local executed result path is not the expected regular file")
+    with path.open("rb") as stream:
+        raw = stream.read(131_073)
+    if len(raw) > 131_072 or _sha(raw) != claim["result_sha256"]:
+        raise ProbeError("local executed result digest or size mismatch")
     try:
         result = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except (ValueError, UnicodeError) as exc:
         raise ProbeError("local executed result is invalid JSON") from exc
-    if (not isinstance(result, dict) or result.get("task_id") != task_id
-            or result.get("task_digest") != task_digest):
+    if (not isinstance(result, dict) or result.get("schema_version") != "1"
+            or result.get("task_id") != task_id
+            or result.get("task_digest") != task_digest
+            or not isinstance(result.get("task_commit"), str)
+            or not SHA.fullmatch(result["task_commit"])
+            or result.get("operation") not in ALLOWED_OPERATIONS):
         raise ProbeError("local executed result does not match task")
-    return result
+    return result, raw
 
 
 def _publish_result(task_id: str, payload: bytes, github_call=github) -> None:
@@ -219,28 +229,74 @@ def _publish_result(task_id: str, payload: bytes, github_call=github) -> None:
         return
 
 
+def recover_executed_result(state: Path, task_id: str, *,
+                            github_call=github, expected_commit: str | None = None,
+                            expected_digest: str | None = None) -> dict | None:
+    """Republish a locally recorded result; never fetch or execute a new task.
+
+    Expiry governs new execution, not delivery of evidence already saved.
+    The pinned private outbox and actor are still verified on every publication.
+    """
+    if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id):
+        raise ProbeError("invalid recovery task ID")
+    ledger = state / "ledger.sqlite3"
+    claim = _read_executed_claim(ledger, task_id)
+    if claim is None:
+        return None
+    digest = claim["task_digest"]
+    if not isinstance(digest, str) or not HEX64.fullmatch(digest):
+        raise ProbeError("invalid local task digest")
+    if expected_digest is not None and digest != expected_digest:
+        raise ProbeError("recovery task digest mismatch")
+    result, raw = _load_executed_result(state, claim, task_id, digest)
+    if expected_commit is not None and result["task_commit"] != expected_commit:
+        raise ProbeError("recovery task commit mismatch")
+    _publish_result(task_id, raw, github_call)
+    _mark_task_published(ledger, task_id)
+    return result
+
+
 def run_once(task_id: str, commit: str, digest: str, state: Path,
              *, github_call=github, run=run_readonly_operation):
+    if (not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id)
+            or not isinstance(commit, str) or not SHA.fullmatch(commit)
+            or not isinstance(digest, str) or not HEX64.fullmatch(digest)):
+        raise ProbeError("invalid locally approved task pin")
+    existing = recover_executed_result(
+        state, task_id, github_call=github_call,
+        expected_commit=commit, expected_digest=digest,
+    )
+    if existing is not None:
+        return existing
     task, actual = read_approved_task(task_id, commit, digest, github_call)
+    state = state.resolve()
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     ledger = state / "ledger.sqlite3"
     claim = _claim_task(ledger, task_id, actual)
-    local = state / f"{task_id}.json"
     if claim["status"] == "executed":
-        safe = _load_executed_result(state, claim, task_id, actual)
-    else:
-        try:
-            result = run(task["operation"], task["parameters"])
-        except OSError:
-            result = {"status": "local_error"}
-        safe = safe_result(task_id, commit, digest, result, task["operation"])
-        _atomic_json(local, safe)
-        raw_result = local.read_bytes()
-        _mark_task_executed(ledger, task_id, local, _sha(raw_result))
+        result = recover_executed_result(
+            state, task_id, github_call=github_call,
+            expected_commit=commit, expected_digest=actual,
+        )
+        if result is None:
+            raise ProbeError("execution record changed during recovery")
+        return result
+    local = state / f"{task_id}.json"
+    try:
+        result = run(task["operation"], task["parameters"])
+    except OSError:
+        result = {"status": "local_error"}
+    safe = safe_result(task_id, commit, digest, result, task["operation"])
+    _atomic_json(local, safe)
     raw_result = local.read_bytes()
-    _publish_result(task_id, raw_result, github_call)
-    _mark_task_published(ledger, task_id)
-    return safe
+    _mark_task_executed(ledger, task_id, local, _sha(raw_result))
+    published = recover_executed_result(
+        state, task_id, github_call=github_call,
+        expected_commit=commit, expected_digest=actual,
+    )
+    if published is None:
+        raise ProbeError("execution record unavailable for publication")
+    return published
 
 
 def main():

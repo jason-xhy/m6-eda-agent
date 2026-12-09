@@ -7,7 +7,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from mac_companion.cloud_probe import REPO, ProbeError, read_approved_task, run_once, safe_result
+from mac_companion.cloud_probe import (
+    REPO, ProbeError, read_approved_task, run_once, safe_result, recover_executed_result,
+)
 from mac_companion.protocol import TaskError
 
 
@@ -224,3 +226,63 @@ class CloudProbeTests(unittest.TestCase):
             github("PUT", "repos/example/result", {"content": "x"})
         run.assert_called_once()
         sleep.assert_not_called()
+
+    def test_saved_result_recovers_without_refetching_expired_or_removed_manifest(self):
+        self.setup_task()
+        run = Mock(return_value={"status": "success", "exit_code": 0})
+        def outage(method, endpoint, body=None):
+            if method == "PUT":
+                raise ProbeError("temporary outage")
+            return self.github(method, endpoint, body)
+        with self.assertRaisesRegex(ProbeError, "temporary outage"):
+            run_once(self.task_id, self.commit, self.digest, self.state,
+                     github_call=outage, run=run)
+        def outbox_only(method, endpoint, body=None):
+            if "/inbox/" in endpoint or "/commits/" in endpoint:
+                raise AssertionError("must not fetch old manifest")
+            return self.github(method, endpoint, body)
+        recovered = run_once(self.task_id, self.commit, self.digest, self.state,
+                             github_call=outbox_only, run=run)
+        run.assert_called_once()
+        self.assertEqual(recovered["task_commit"], self.commit)
+        self.assertEqual(len(self.uploads), 1)
+
+    def test_recovery_refuses_wrong_pin_and_corrupted_result(self):
+        self.setup_task()
+        run = Mock(return_value={"status": "success", "exit_code": 0})
+        def outage(method, endpoint, body=None):
+            if method == "PUT":
+                raise ProbeError("temporary outage")
+            return self.github(method, endpoint, body)
+        with self.assertRaises(ProbeError):
+            run_once(self.task_id, self.commit, self.digest, self.state,
+                     github_call=outage, run=run)
+        with self.assertRaisesRegex(ProbeError, "commit mismatch"):
+            recover_executed_result(self.state, self.task_id, github_call=self.github,
+                                    expected_commit="f" * 40)
+        with self.assertRaisesRegex(ProbeError, "digest mismatch"):
+            recover_executed_result(self.state, self.task_id, github_call=self.github,
+                                    expected_digest="f" * 64)
+        (self.state / f"{self.task_id}.json").write_text("{}")
+        with self.assertRaisesRegex(ProbeError, "digest or size mismatch"):
+            recover_executed_result(self.state, self.task_id, github_call=self.github)
+        self.assertEqual(self.uploads, [])
+        run.assert_called_once()
+
+    def test_lost_acknowledgement_reconciles_byte_identical_result(self):
+        self.setup_task()
+        run = Mock(return_value={"status": "success", "exit_code": 0})
+        saved = {}
+        def lost_ack(method, endpoint, body=None):
+            if method == "PUT":
+                saved["content"] = body["content"]
+                raise ProbeError("response lost")
+            if "/outbox/" in endpoint:
+                return saved
+            return self.github(method, endpoint, body)
+        result = run_once(self.task_id, self.commit, self.digest, self.state,
+                          github_call=lost_ack, run=run)
+        self.assertEqual(result["execution_status"], "success")
+        run.assert_called_once()
+        self.assertIsNone(recover_executed_result(self.state, self.task_id,
+                                                  github_call=lost_ack))

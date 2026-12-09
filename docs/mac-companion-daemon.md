@@ -73,3 +73,8 @@ Once the foreground daemon is started, it will discover and publish these tasks 
 - The queue is not yet wired into Daemon B's ChatGPT UI message submission. The UI sender must never automatically resubmit after an ambiguous click/timeout; it must reconcile the visible conversation first.
 - CI run `48428373310` passed at commit `2d8d0a3ced876a919b11010dd1fc421276245120`: base suite 187 collected (175 passed, 12 skipped), MCP contract passed, updater contract passed.
 - No LaunchAgent is installed and no daemon is running persistently.
+
+
+## Outbox recovery independent of task expiry
+
+An already executed, locally recorded task result is now recovered from the SQLite ledger and its exact task-specific result file, with SHA-256, size, task ID, original commit and allowlisted operation checks. The publisher uses the same verified bytes, rather than reading an unchecked second copy. The private repository and actor are verified again at publication. An expired or removed inbox manifest no longer blocks delivery of previously saved evidence; it does not permit any new EDA execution. Inbox deletion is not a cancellation protocol for completed work. The poller processes a bounded batch of saved results before new work and never re-executes an executed or claimed task. Corrupt results and mismatched pins remain blocked. The regression tests simulate lost acknowledgement, unavailable original manifest, and damaged local result. No Mac deployment or independent evaluation is implied.

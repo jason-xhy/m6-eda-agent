@@ -103,6 +103,21 @@ def _ledger_states(ledger: Path) -> dict[str, str]:
         return dict(db.execute("SELECT task_id, status FROM tasks").fetchall())
 
 
+def _read_executed_claim(ledger: Path, task_id: str) -> dict | None:
+    """Read an existing local execution record without claiming a new task."""
+    if not ledger.exists():
+        return None
+    with closing(sqlite3.connect(ledger, timeout=10)) as db, db:
+        _ensure_ledger(db)
+        row = db.execute(
+            "SELECT task_digest, result_path, result_sha256 FROM tasks "
+            "WHERE task_id=? AND status='executed'", (task_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return dict(zip(("task_digest", "result_path", "result_sha256"), row))
+
+
 def _mark_task_executed(ledger: Path, task_id: str, result_path: Path,
                         result_sha256: str) -> None:
     if not result_path.is_absolute() or not re.fullmatch(r"[0-9a-f]{64}", result_sha256):
