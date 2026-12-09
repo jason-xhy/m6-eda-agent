@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.parse import quote
 
 from mac_companion.protocol import parse_task, TaskError, TASK_ID, SHA
 from mac_companion.runner import (
