@@ -71,3 +71,8 @@ At commit `e7068b5662dcdf9064440a86e5cab36b6cd4a086`, GitHub Actions run `484322
 - Updater contract: passed.
 
 Two defects were found and fixed from CI evidence before this passing run: task payload decoding before digest verification, and propagation of failed evaluations to dependent tasks. This is CI evidence only. The supervisor has not yet been installed, run as a persistent service, or connected to B's ChatGPT sender/A's local executor.
+
+
+## Follow-up hardening and CI
+
+At commit `6c8c59c3d6c5f818d2e8ff7ac2424b8e6a00bd46`, GitHub Actions run `48432458522` passed all three jobs. The main suite collected 203 tests (191 passed, 12 optional-dependency skips). Follow-up hardening validates actor argument types and prevents an interrupted task from being resumed after its maximum attempt count has been exhausted.
