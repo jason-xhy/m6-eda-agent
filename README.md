@@ -20,6 +20,7 @@
 - [开发记录](docs/development-log.md)
 - [H001 真实 EDA 只读接入](docs/h001-readonly-integration.md)
 - [Mac Companion 守护进程安全设计](docs/mac-companion-daemon-design.md)
+- [可靠消息与任务交付 F002](docs/reliable-messaging.md)
 - [Daemon A 私有 Inbox 轮询器](docs/mac-companion-daemon.md)
 - [Mac Companion 本地 MCP 服务](docs/mac-companion-mcp.md)
 - [Mac Companion 自更新协议 D003](docs/mac-companion-self-update.md)
