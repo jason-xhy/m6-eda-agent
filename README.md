@@ -11,8 +11,15 @@
 - 在人工确认后对工程副本进行受控修改，并验证差异、支持失败恢复。
 - 优先验证 OpenAI/Codex，计划适配 xAI（取决于授权及额度）。
 
+## 平台定位
+
+本仓库的 M6 EDA Agent 是第一个应用验证项目。通用平台目标为 [AI Engineering Factory 产品章程](docs/ai-engineering-factory-charter.md)；首个项目无关执行内核见 [Factory Core v1](factory_core/README.md)。Factory Core 与 M6 EDA 业务逻辑分离，当前仍处于早期实现阶段。
+
 ## 文档
 
+- [AI Engineering Factory 产品章程](docs/ai-engineering-factory-charter.md)
+- [Factory Core 迁移计划](docs/factory-core-migration.md)
+- [Factory Core v1](factory_core/README.md)
 - [开发约定](AGENTS.md)
 - [路线图](ROADMAP.md)
 - [验收草案](docs/acceptance.md)
