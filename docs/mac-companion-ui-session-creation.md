@@ -53,3 +53,17 @@ Observe the ChatGPT UI and confirm that a blank chat appears. If macOS prompts f
 5. Bind the newly observed conversation locator to the cloud task ID.
 6. Connect the session to A's installed M6 Companion MCP app.
 7. Implement cancellation, recovery, and end-to-end evidence.
+
+
+## 2026-12-09 CI and operator evidence
+
+The operator's local UI probe succeeded after granting Accessibility permission to the local terminal application. It found the ChatGPT process, one window, the File menu, and the New Chat menu item. ChatGPT was not the frontmost application at probe time. The reported shortcut character was `N`, but the modifier value was `0`; therefore the implementation intentionally uses the semantic File > New Chat menu item rather than assuming a key chord.
+
+The first implementation is committed as `a84fefcc4c0f18a240cbe7d69629f0cb5a94003f`.
+
+GitHub Actions run `48342914054` completed successfully:
+- Base test suite: 126 collected, 124 passed, 2 optional MCP SDK tests skipped.
+- MCP contract suite: 8 passed.
+- Both jobs succeeded.
+
+This is CI evidence only. The helper has not yet been run against the user's actual ChatGPT UI. The first local run must be done in the logged-in GUI Terminal, with Chat mode visibly selected, using both explicit confirmation flags. The result `menu_item_clicked` means the accessibility menu action was invoked; the operator must visually verify that a blank chat appeared. No prompt is sent.
