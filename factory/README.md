@@ -1,0 +1,2 @@
+# Engineering Factory v1
+Separate governance from product runtime. Capability/data/policy/config changes must be separately identified in specifications and reviewed; record their versions and hashes. The pure gate checks declared role separation and evidence binding, not authenticated identity or actual CI. No automated merge, worktree provisioning, branch protection or independent agent execution yet. F001 is a bootstrap PR requiring independent review. Product contest requirements remain unchanged.
