@@ -36,6 +36,15 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(TaskError):
             parse_task(manifest(operation="shell.exec", parameters={"cmd": "touch /tmp/pwned"}))
 
+    def test_rejects_duplicate_json_keys(self):
+        raw = manifest().decode().replace('"mode": "read_only",', '"mode": "read_only", "mode": "write",')
+        with self.assertRaisesRegex(TaskError, "duplicate"):
+            parse_task(raw.encode())
+
+    def test_rejects_non_string_operation(self):
+        with self.assertRaises(TaskError):
+            parse_task(manifest(operation=[]))
+
     def test_rejects_extra_fields(self):
         with self.assertRaises(TaskError):
             parse_task(manifest(extra_command="rm -rf /"))

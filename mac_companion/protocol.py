@@ -16,12 +16,21 @@ class TaskError(ValueError):
     pass
 
 
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise TaskError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
 def parse_task(raw: bytes, *, now: datetime | None = None) -> tuple[dict, str]:
     if not isinstance(raw, bytes) or not raw or len(raw) > 16_384:
         raise TaskError("task size invalid")
     digest = hashlib.sha256(raw).hexdigest()
     try:
-        task = json.loads(raw)
+        task = json.loads(raw, object_pairs_hook=_unique_object)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise TaskError("invalid JSON") from exc
     if not isinstance(task, dict):
@@ -56,6 +65,8 @@ def parse_task(raw: bytes, *, now: datetime | None = None) -> tuple[dict, str]:
 
 
 def validate_operation(operation: object, params: dict) -> None:
+    if not isinstance(operation, str):
+        raise TaskError("operation must be a string")
     if operation in {"eda.version", "eda.doctor", "eda.invoke_help", "eda.functions_help"}:
         if params:
             raise TaskError("operation accepts no parameters")
