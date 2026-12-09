@@ -34,9 +34,9 @@ class OrchestratorTaskTests(unittest.TestCase):
         self.assertEqual(task["session_backend"], "chatgpt_ui")
         self.assertEqual(len(digest), 64)
 
-    def test_accepts_api_backend(self):
-        task, _ = parse_cloud_task(manifest(session_backend="openai_api"))
-        self.assertEqual(task["session_backend"], "openai_api")
+    def test_rejects_api_backend_to_preserve_token_free_ui_policy(self):
+        with self.assertRaisesRegex(OrchestratorTaskError, "API backend is disabled"):
+            parse_cloud_task(manifest(session_backend="openai_api"))
 
     def test_rejects_unknown_backend(self):
         with self.assertRaises(OrchestratorTaskError):
