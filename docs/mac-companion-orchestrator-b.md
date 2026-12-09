@@ -132,13 +132,14 @@ Cloud tasks are declarative data, never executable scripts. Suggested versioned 
   "branch": "eda/h001-readonly-integration",
   "allowed_tools": [
     "companion.health",
-    "companion.eda.doc_api",
-    "companion.eda.read_demo_project"
+    "companion.eda.doc_api"
   ],
   "mode": "read_only",
   "max_runtime_minutes": 30,
   "max_tool_calls": 100,
-  "expires_at": "2026-12-10T00:00:00Z"
+  "created_at": "2026-12-09T23:00:00Z",
+  "expires_at": "2026-12-10T00:00:00Z",
+  "requested_by_commit": "<40-character trusted parent commit SHA>"
 }
 ```
 
@@ -180,8 +181,8 @@ Failure states include `REJECTED`, `WAITING_FOR_USER_AUTH`, `WAITING_FOR_QUOTA`,
 B maintains a local SQLite registry:
 
 - `task_id`, cloud task commit/digest, authenticated requester
-- backend (`chatgpt_ui` or `openai_api`)
-- ChatGPT UI session metadata or API `conversation_id`
+- fixed backend (ChatGPT UI only)
+- ChatGPT UI session locator and observed conversation title/URL when available
 - A worker version and MCP app/tunnel configuration reference (never the tunnel secret)
 - worktree/branch, status, start/end times, cancellation state
 - output artifact references and sanitized result digest
@@ -190,9 +191,10 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 
 ## 9. Quotas, cost, and stop controls
 
-- ChatGPT UI backend is subject to ChatGPT plan limits and UI availability.
-- API backend uses separate API billing and rate limits. B must have explicit per-task and monthly spend caps.
-- No automatic switch to another backend if a quota or billing limit is reached.
+- Creating a blank ChatGPT UI session is a local UI action and uses no model inference quota.
+- Sending the bootstrap prompt and all subsequent model reasoning/tool orchestration consume normal ChatGPT Chat usage.
+- D004 does not use OpenAI API tokens, API model billing, or the Work backend.
+- If ChatGPT Chat quota is unavailable, B leaves the task queued; it never silently switches to API, Work, or Codex.
 - Enforce maximum concurrent sessions, per-task timeouts, tool-call budgets, exponential backoff, and a global stop switch.
 - User can cancel a task from the cloud inbox; B signals the session to stop and A rejects further calls for that task ID.
 
@@ -202,16 +204,17 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 2. Harden A's MCP service and define per-task read-only tool sets.
 3. Establish Secure MCP Tunnel and test one safe tool call manually in ChatGPT.
 4. Implement B's inbox validator, SQLite registry, deduplication, and status outbox (no session automation yet).
-5. Implement API backend proof of concept using Conversations + Responses + `tunnel_id` (headless, separately billed).
-6. Implement ChatGPT UI backend with visible UI automation and the installed M6 Companion app; verify new-chat creation and tool call end to end.
+5. Implement ChatGPT UI automation using Accessibility API, verified shortcuts, and OCR fallback; test blank-chat creation without sending a prompt.
+6. Add an explicit pre-submit gate that checks Chat mode, task content, user policy, and ChatGPT quota state; no API fallback.
 7. Add cancellation, concurrency limits, quota handling, session recovery, and observability.
-8. Independent security evaluation; only then request explicit approval to install/enable B as a LaunchAgent.
+8. Independent security evaluation; only then request explicit approval to install/enable B as a per-user LaunchAgent.
 
 ## 11. Acceptance criteria
 
 - A cloud task creates exactly one isolated task session; duplicate/replayed tasks do not create extra sessions.
 - UI backend creates a new visible ChatGPT conversation through the normal UI, without private endpoints or credential extraction.
-- API backend creates a distinct API conversation and uses the configured Secure MCP Tunnel to reach A.
+- No OpenAI API conversation, API model call, API key, or API token is used by D004 v1.
+- Blank-chat creation is verified without submitting a prompt; prompt submission is explicitly classified as ChatGPT quota-consuming.
 - The session can call only the tools listed for its task; A independently enforces the same or stricter permissions.
 - Session ID/conversation ID maps unambiguously to the cloud task ID.
 - Task cancellation stops new tool calls and records a terminal status.
@@ -227,7 +230,7 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - Initial task-manifest validator is implemented in `mac_orchestrator/task.py`.
 - SQLite task/session registry is implemented in `mac_orchestrator/registry.py`; it claims task IDs atomically, rejects manifest ID reuse, records backend/session references, and enforces lifecycle transitions.
 - Tests are in `tests/test_mac_orchestrator.py` and `tests/test_mac_orchestrator_registry.py`.
-- Validator supports the explicit `chatgpt_ui` and `openai_api` backend labels, but does not create either kind of session.
+- Validator accepts only `chatgpt_ui`; API session creation and API model calls are prohibited by the user's zero-API-token requirement.
 - It pins the initial repository and branch allowlist, restricts tools to a local allowlist, accepts read-only mode only, bounds runtime/tool-call budgets, checks expiry, rejects duplicate JSON keys, and returns a manifest SHA-256 digest.
 - The caller must authenticate the source commit before calling the parser. The parser does not verify signatures or GitHub identity.
 - GitHub Actions run `48323457550` completed successfully: 87 tests passed in 0.203 seconds at the task-validator milestone.
@@ -237,4 +240,5 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - The SQLite metadata registry is implemented.
 - A read-only MCP server source is implemented in `mac_companion/mcp_server.py`; it exposes only `companion.health` and `companion.eda.doc_api`, binds to loopback, and uses the official MCP Python SDK v2. See `docs/mac-companion-mcp.md`.
 - No B polling daemon, ChatGPT UI automation, API conversation creation, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
-- No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.\n- User policy clarification: session creation must use local ChatGPT UI automation and must not incur API token usage. Blank-chat creation is zero-inference; submitting a prompt and model execution still consume normal ChatGPT Chat quota. If the user requires zero quota for inference as well, the task must remain queued rather than being submitted.
+- No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.
+- User policy clarification: session creation must use local ChatGPT UI automation and must not incur API token usage. Blank-chat creation is zero-inference; submitting a prompt and model execution still consume normal ChatGPT Chat quota. If the user requires zero quota for inference as well, the task must remain queued rather than being submitted.\n- User policy clarification: session creation must use local ChatGPT UI automation and must not incur API token usage. Blank-chat creation is zero-inference; submitting a prompt and model execution still consume normal ChatGPT Chat quota. If the user requires zero quota for inference as well, the task must remain queued rather than being submitted.
