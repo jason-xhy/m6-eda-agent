@@ -223,7 +223,7 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - D004 architecture and trust boundaries are documented here.
 - Initial task-manifest validator is implemented in `mac_orchestrator/task.py`.
 - SQLite task/session registry is implemented in `mac_orchestrator/registry.py`.
-- The validator and registry now accept only ChatGPT UI sessions and reject API backends.
+- The validator and registry now accept only ChatGPT UI sessions and reject API backends. The user requires zero API-token/API-billing usage for session creation.
 - Tests are in `tests/test_mac_orchestrator.py` and `tests/test_mac_orchestrator_registry.py`.
 - The task validator pins the initial repository and branch allowlist, restricts tools to a local allowlist, accepts read-only mode only, bounds runtime/tool-call budgets, checks expiry, rejects duplicate JSON keys, and returns a manifest SHA-256 digest.
 - The caller must authenticate the source commit before calling the parser. The parser does not verify signatures or GitHub identity.
@@ -234,6 +234,8 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - MCP server CI run 48332901924: base suite passed 101 tests (two optional-SDK tests skipped in the dependency-free job); MCP contract job installed requirements-mcp.txt and passed 8 tests.
 - A read-only MCP server source is implemented in `mac_companion/mcp_server.py`; it exposes only `companion.health` and `companion.eda.doc_api`, binds to loopback, and uses the official MCP Python SDK v2. See `docs/mac-companion-mcp.md`.
 - D004 GitHub inbox adapter and one-shot poller are implemented as source, but have not been run on the user's Mac. They require a dedicated private control repository and local GitHub CLI authentication.
+- ChatGPT UI automation design is specified: Accessibility API first, verified keyboard shortcut second, OCR/mouse fallback third. No UI automation code has yet been enabled.
+- UI-only policy CI run 48337073992: 109 base tests passed (two optional-SDK skips); MCP contract job passed 8 tests.
 - No B polling daemon, ChatGPT UI automation, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
 - No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.
 - User policy: session creation must use local ChatGPT UI automation and must not incur API token usage. Blank-chat creation is zero-inference; submitting a prompt and model execution still consume normal ChatGPT Chat quota. If the user requires zero quota for inference as well, the task must remain queued rather than being submitted.
