@@ -96,3 +96,6 @@ The queue uses a stable hash-derived message ID, so repeating preparation does n
 
 
 At commit `2c0ff0ec911fb6085d02e96cf56e24a43e268949`, GitHub Actions run `48433311963` passed all three jobs. The main suite collected 213 tests (201 passed, 12 optional-dependency skips), including five ChatGPT dispatch-queue preparation tests.
+
+
+The D004 one-shot inbox poll now has integration tests proving it writes validated tasks into F003, does not create a ChatGPT session, treats an exact repeat as a duplicate, and rejects changed content under an existing task ID.
