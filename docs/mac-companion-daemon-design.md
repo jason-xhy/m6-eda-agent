@@ -152,3 +152,30 @@ Operator confirmed running task `A-DOCTOR-002` from the logged-in Mac GUI Termin
 Comparison with A-DOCTOR-001 (SSH) shows the EDA CLI doctor timed out in the SSH execution context, but completed quickly from the GUI Terminal while reporting that the Bridge was disconnected. This strongly localizes the timeout difference to execution context, while the underlying Bridge-disconnected state remains unexplained. Do not claim the Bridge is healthy based only on CLI exit code 0.
 
 Next diagnostic must inspect the exact local output of `LCEDA-Pro doctor` and the EDA app/Bridge state in the GUI session. Do not open any private project, close existing sessions, restart/kill the EDA app, change firewall/security settings, or increase timeouts without a separate approved plan. The task and SQLite ledger are already completed; do not replay A-DOCTOR-002.
+
+
+## Third real EDA doctor diagnostic — Mach rendezvous evidence
+
+Operator-supplied GUI Terminal output on 2026-12-09:
+
+```json
+{"ok":true,"value":{"endpoint":"JLCEDAPro3cd6246e","connected":false,"bridgeVersion":null,"versionMatch":null,"resultChannel":null},"logs":[],"durationMs":23}
+```
+
+After the JSON response, the process emitted:
+
+```text
+bootstrap_look_up cn.lceda.pro.MachPortRendezvousServer.1: Permission denied (1100)
+No rendezvous client, terminating process (parent died?)
+```
+
+The CLI doctor itself returned a diagnostic in 23 ms; this is not a doctor timeout. Its reported Bridge state is disconnected and the other fields are unknown.
+
+Chromium source documents the rendezvous service-name format as `<BaseBundleID>.MachPortRendezvousServer.<PID>`; the macOS client constructs the lookup name using `getppid()` and calls `bootstrap_look_up`. The server registers the corresponding name using its own `getpid()`. See Chromium source:
+https://chromium.googlesource.com/chromium/src/+/refs/tags/132.0.6834.106/base/apple/mach_port_rendezvous.cc (service name lines 69-72, server registration lines 411-420, client parent-PID lookup lines 641-660).
+
+Therefore the suffix `.1` is consistent with the Chromium process seeing PID 1 as its parent when it constructs the rendezvous lookup. This suggests a parent-process/lifecycle/launch-context problem (for example, the expected browser parent may have exited or the helper may have been detached/reparented), but the log alone does not prove which process launched it or why. The exact product-specific cause remains unconfirmed.
+
+Do not treat this as the earlier macOS Accessibility/TCC denial: that affected `osascript`/System Events. Do not grant broader Accessibility permissions, disable Chromium sandboxing, alter Mach/Seatbelt policy, change code signing, restart/kill EDA, or modify existing sessions based on this log.
+
+Next safe diagnostic: collect a process-name-only snapshot with PID, PPID, state, elapsed time, and executable name; read the app's `CFBundleIdentifier` and `CFBundleExecutable` from its Info.plist. Avoid full command lines, environment variables, project paths/titles, cookies, or credentials. Compare whether the EDA GUI process and Chromium/Electron helper processes are alive and whether the helper's parent PID is still present. No additional EDA API call or project access is required for this inspection.
