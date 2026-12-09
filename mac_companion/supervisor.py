@@ -128,7 +128,7 @@ def _connect(path: Path) -> sqlite3.Connection:
 
 def _event(db: sqlite3.Connection, task_id: str, actor_id: str,
            event_type: str, details: dict, stamp: float) -> None:
-    if not _ACTOR_ID.fullmatch(actor_id):
+    if not isinstance(actor_id, str) or not _ACTOR_ID.fullmatch(actor_id):
         raise SupervisorError("invalid actor_id")
     encoded, digest = _canonical(details, limit=16_384, field="event details")
     db.execute(
@@ -176,7 +176,7 @@ def create_task(path: Path, *, task_id: str, project_id: str, kind: str,
         raise SupervisorError("invalid task_id")
     if not isinstance(project_id, str) or not _PROJECT_ID.fullmatch(project_id):
         raise SupervisorError("invalid project_id")
-    if kind not in _TASK_KINDS:
+    if not isinstance(kind, str) or kind not in _TASK_KINDS:
         raise SupervisorError("unsupported task kind")
     if not isinstance(title, str) or not title.strip() or len(title) > 160:
         raise SupervisorError("invalid title")
@@ -251,7 +251,8 @@ def create_task(path: Path, *, task_id: str, project_id: str, kind: str,
 def approve_task(path: Path, *, task_id: str, approver_id: str,
                  now: float | None = None) -> dict:
     stamp = _stamp(now)
-    if not _ACTOR_ID.fullmatch(approver_id) or approver_id in {"supervisor", "builder", "evaluator"}:
+    if (not isinstance(approver_id, str) or not _ACTOR_ID.fullmatch(approver_id)
+            or approver_id in {"supervisor", "builder", "evaluator"}):
         raise SupervisorError("approver must be an identified human or external approver")
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -273,7 +274,8 @@ def approve_task(path: Path, *, task_id: str, approver_id: str,
 def claim_next(path: Path, *, builder_id: str, workspace_id: str,
                now: float | None = None, lease_seconds: int = 300) -> dict | None:
     """Claim one ready task. Expired running tasks become interrupted, not replayed."""
-    if not _ACTOR_ID.fullmatch(builder_id) or not _ACTOR_ID.fullmatch(workspace_id):
+    if (not isinstance(builder_id, str) or not _ACTOR_ID.fullmatch(builder_id)
+            or not isinstance(workspace_id, str) or not _ACTOR_ID.fullmatch(workspace_id)):
         raise SupervisorError("invalid builder or workspace identifier")
     if type(lease_seconds) is not int or not 30 <= lease_seconds <= 86_400:
         raise SupervisorError("lease_seconds out of range")
@@ -377,9 +379,10 @@ def submit_for_evaluation(path: Path, *, task_id: str, builder_id: str,
 def evaluate_task(path: Path, *, task_id: str, evaluator_id: str,
                   evaluator_workspace_id: str, verdict: str,
                   evidence: dict[str, Any], now: float | None = None) -> dict:
-    if not _ACTOR_ID.fullmatch(evaluator_id) or not _ACTOR_ID.fullmatch(evaluator_workspace_id):
+    if (not isinstance(evaluator_id, str) or not _ACTOR_ID.fullmatch(evaluator_id)
+            or not isinstance(evaluator_workspace_id, str) or not _ACTOR_ID.fullmatch(evaluator_workspace_id)):
         raise SupervisorError("invalid evaluator identity or workspace")
-    if verdict not in {"passed", "changes_requested", "rejected"}:
+    if not isinstance(verdict, str) or verdict not in {"passed", "changes_requested", "rejected"}:
         raise SupervisorError("invalid evaluation verdict")
     encoded, digest = _canonical(evidence, limit=65_536, field="evaluation evidence")
     stamp = _stamp(now)
@@ -433,11 +436,15 @@ def reconcile_interrupted(path: Path, *, task_id: str, decision: str,
     stamp = _stamp(now)
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT status FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+        row = db.execute(
+            "SELECT status, attempt_count, max_attempts FROM tasks WHERE task_id=?", (task_id,)
+        ).fetchone()
         if row is None:
             raise SupervisorError("unknown task_id")
         if row[0] != "interrupted":
             raise SupervisorError("task is not interrupted")
+        if decision == "resume" and row[1] >= row[2]:
+            raise SupervisorError("task has exhausted its attempt limit")
         new_status = {"resume": "queued", "fail": "failed", "cancel": "cancelled"}[decision]
         db.execute(
             """UPDATE tasks SET status=?, last_error_code=NULL, updated_at=?
