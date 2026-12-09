@@ -259,7 +259,7 @@ def resolve_unknown(path: Path, *, message_id: str, delivered: bool,
     if delivered:
         if not isinstance(receipt, str) or not _RECEIPT.fullmatch(receipt):
             raise DeliveryError("a verified receipt is required")
-        new_status, next_at = "delivered", None
+        new_status, next_at = "delivered", stamp
     else:
         if receipt is not None:
             raise DeliveryError("receipt must be absent when delivery is disproved")
