@@ -1,0 +1,12 @@
+{
+  "id": "F001",
+  "title": "Governance foundation",
+  "base": "b9977407015feaa32d698eac98c00970683dae65",
+  "criteria": [
+    "reject self-review",
+    "bind review to candidate and frozen spec",
+    "require CI and human approval",
+    "preserve product tests",
+    "no automatic merge"
+  ]
+}

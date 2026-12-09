@@ -1,0 +1,18 @@
+{
+  "id": "F002",
+  "title": "Deploy independent evaluation",
+  "depends_on": [
+    "F001"
+  ],
+  "status": "blocked",
+  "blockers": [
+    "repository administrator protection",
+    "independent evaluator sandbox"
+  ],
+  "criteria": [
+    "verify protected main",
+    "review exact PR head in independent sandbox",
+    "collect trusted acceptance evidence",
+    "no self approval"
+  ]
+}

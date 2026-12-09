@@ -1,0 +1,19 @@
+{
+  "id": "H001",
+  "title": "Real EDA read-only integration",
+  "status": "ready_for_mac",
+  "base": "b9977407015feaa32d698eac98c00970683dae65",
+  "depends_on": [],
+  "criteria": [
+    "record installed EDA version and actual help",
+    "create public synthetic demo project",
+    "capture real read-only export",
+    "document pin mapping and coverage",
+    "compare normalized audit results"
+  ],
+  "constraints": [
+    "no private project data",
+    "no real writes",
+    "no simulated evidence as actual"
+  ]
+}
