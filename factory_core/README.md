@@ -43,4 +43,4 @@ python3 -m unittest tests.test_factory_core -v
 python3 -m unittest discover -s tests -v
 ```
 
-This is a generic contract/runtime test only; it does not claim real EDA integration or autonomous self-evolution.
+This is a generic contract/runtime test only; it does not claim real EDA integration or autonomous self-evolution. CI run `48355329140` passed 71 tests on 2026-12-09/10.

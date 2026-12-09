@@ -87,10 +87,10 @@ A Factory release is not accepted merely because its unit tests pass. Acceptance
 
 ## 10. Current status honesty
 
-As of 2026-12-09/10:
-- Factory Core contracts/runtime v1 are an initial implementation on `factory/core-v1`.
-- Existing M6 EDA code remains application-specific and largely synthetic until the real EDA adapter is built.
-- Mac Companion has one-shot transport prototypes and a read-only MCP source; persistent daemons are not installed.
-- Self-update manifest validation exists, but signature verification, staged install, activation and rollback are not implemented.
-- Daemon B has a one-shot blank-chat helper; full task prompt orchestration is not implemented.
-- The first real EDA doctor call is verified, and EDA API documentation signatures are collected. No real project extraction has yet been performed.
+As of 2026-12-10:
+- Factory Core contracts/runtime v1 are implemented on `factory/core-v1`; 12 focused contract/runtime tests are included. CI run `48355329140` passed 71 repository tests.
+- Existing M6 EDA code remains application-specific and largely synthetic until the real EDA adapter and real project extraction are built.
+- Daemon A has a foreground private-inbox polling prototype, a read-only MCP source, durable claimed/executed/published ledger states and sanitized result publication. It is not installed or running as a background service.
+- D003 now validates canonical Ed25519-signed update manifests and safely stages bounded archives. Activation, supervisor restart, health-check and rollback are not implemented; no production key is pinned.
+- Daemon B has a one-shot blank-chat helper; task-specific prompt injection, submission gate and full orchestration are not implemented.
+- EasyEDA Pro 4.1.128 Bridge health is verified and API signatures are collected. Two CLI help tasks are queued in the private control repo. No real `.eprj3` project extraction has yet been performed.
