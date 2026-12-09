@@ -222,3 +222,49 @@ class FactoryCoreTests(unittest.TestCase):
         )
         result = FactoryRuntime(registry, policy).execute(task, context, name, {}, approval)
         self.assertEqual(result.error_code, "APPROVAL_BINDING_MISMATCH")
+
+    def test_expired_approval_is_denied(self):
+        name = "demo.project.modify"
+        registry = CapabilityRegistry()
+        registry.register(DemoCapability(name=name, risk=RiskLevel.WORKSPACE_WRITE))
+        project = ProjectDescriptor("demo-write-007", "demo", "revision-9")
+        task = TaskSpec("task-write-007", "Modify a demo project", project,
+                        (name,), ("Verify approved modification",), builder_id="builder-1")
+        context = ExecutionContext(task.task_id, project, "/tmp/factory-workspace", "trace-write-007")
+        approval = ApprovalGrant(
+            "approval-007", task.task_id, project.project_id, "revision-9", name,
+            digest_json({}), "builder-1", "evaluator-1", "approver-1",
+            "2020-01-01T00:00:00+00:00", "2020-01-02T00:00:00+00:00",
+        )
+        policy = ExecutionPolicy(
+            "write-with-approval", frozenset({name}),
+            frozenset({RiskLevel.READ_ONLY, RiskLevel.WORKSPACE_WRITE}),
+            approval_verifier=lambda grant: True,
+        )
+        result = FactoryRuntime(registry, policy).execute(task, context, name, {}, approval)
+        self.assertEqual(result.error_code, "APPROVAL_EXPIRED_OR_NOT_YET_VALID")
+
+    def test_approval_verifier_exception_fails_closed(self):
+        name = "demo.project.modify"
+        registry = CapabilityRegistry()
+        registry.register(DemoCapability(name=name, risk=RiskLevel.WORKSPACE_WRITE))
+        project = ProjectDescriptor("demo-write-008", "demo", "revision-9")
+        task = TaskSpec("task-write-008", "Modify a demo project", project,
+                        (name,), ("Verify approved modification",), builder_id="builder-1")
+        context = ExecutionContext(task.task_id, project, "/tmp/factory-workspace", "trace-write-008")
+        approval = ApprovalGrant(
+            "approval-008", task.task_id, project.project_id, "revision-9", name,
+            digest_json({}), "builder-1", "evaluator-1", "approver-1",
+            "2026-12-09T00:00:00+00:00", "2027-12-09T00:00:00+00:00",
+        )
+        def broken_verifier(_grant):
+            raise RuntimeError("sensitive verifier diagnostic")
+        policy = ExecutionPolicy(
+            "write-with-broken-verifier", frozenset({name}),
+            frozenset({RiskLevel.READ_ONLY, RiskLevel.WORKSPACE_WRITE}),
+            approval_verifier=broken_verifier,
+        )
+        result = FactoryRuntime(registry, policy).execute(task, context, name, {}, approval)
+        self.assertEqual(result.status, "denied")
+        self.assertEqual(result.error_code, "APPROVAL_VERIFIER_ERROR")
+        self.assertNotIn("sensitive", str(result))
