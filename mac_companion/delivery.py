@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import stat
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,9 +35,13 @@ def _now(value: float | None = None) -> float:
 
 
 def _connect(path: Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory_mode = stat.S_IMODE(path.parent.stat().st_mode)
+    if directory_mode & 0o077:
+        raise DeliveryError("delivery state directory must be private (0700)")
     db = sqlite3.connect(path, timeout=10, isolation_level=None)
     try:
+        path.chmod(0o600)
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=FULL")
         db.execute("""CREATE TABLE IF NOT EXISTS deliveries (
