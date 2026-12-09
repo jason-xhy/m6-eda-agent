@@ -492,7 +492,7 @@ def get_task(path: Path, task_id: str, *, include_payload: bool = False) -> dict
             "max_attempts", "checkpoint", "checkpoint_sha256", "last_error_code",
             "created_at", "updated_at")
     values = list(row)
-    for index in (5, 6, 9, 19):
+    for index in (5, 6, 7, 9, 19):
         values[index] = json.loads(values[index]) if values[index] is not None else None
     result = dict(zip(keys, values))
     if not include_payload:
