@@ -8,6 +8,7 @@ import re
 import sqlite3
 import subprocess
 import tempfile
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -52,7 +53,7 @@ def _atomic_json(path: Path, value: dict) -> None:
 def _claim_task(ledger: Path, task_id: str, task_digest: str) -> None:
     """Atomically claim an ID. Unique constraint prevents concurrent/replayed execution."""
     ledger.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(ledger, timeout=10) as db:
+    with closing(sqlite3.connect(ledger, timeout=10)) as db, db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("""CREATE TABLE IF NOT EXISTS tasks (
             task_id TEXT PRIMARY KEY,
@@ -70,7 +71,7 @@ def _claim_task(ledger: Path, task_id: str, task_digest: str) -> None:
 
 
 def _complete_task(ledger: Path, task_id: str) -> None:
-    with sqlite3.connect(ledger, timeout=10) as db:
+    with closing(sqlite3.connect(ledger, timeout=10)) as db, db:
         db.execute("UPDATE tasks SET status='completed' WHERE task_id=?", (task_id,))
 
 

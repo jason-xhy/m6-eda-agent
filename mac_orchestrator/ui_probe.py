@@ -127,19 +127,28 @@ def probe_chatgpt_ui(*, timeout: int = 8) -> dict:
             env={k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL") if k in os.environ},
         )
     except subprocess.TimeoutExpired:
-        return {"status": "timeout", "error": "ChatGPT UI probe timed out"}
+        return {"status": "timeout", "error": "ChatGPT UI probe timed out; check the logged-in GUI session and local permission prompts"}
+    except OSError:
+        return {"status": "unavailable", "error": "Unable to start osascript"}
     if result.returncode != 0:
         message = (result.stderr or "System Events UI inspection failed").strip()
         home = str(Path.home())
         if home and home != "/":
             message = message.replace(home, "<HOME>")
         return {"status": "permission_or_ui_error", "error": message[:500]}
-    return parse_probe_output(result.stdout)
+    data = parse_probe_output(result.stdout or "")
+    if data["status"] not in {"ok", "not_running"}:
+        return {"status": "invalid_output", "error": "System Events did not return a recognized probe status"}
+    if data["status"] == "ok" and (data.get("menu_error") or not data["menus"]):
+        data["status"] = "partial"
+    return data
 
 
 def main() -> int:
-    print(json.dumps(probe_chatgpt_ui(), ensure_ascii=False, sort_keys=True, indent=2))
-    return 0
+    result = probe_chatgpt_ui()
+    result["ssh_session"] = bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2), flush=True)
+    return 0 if result["status"] == "ok" else 2
 
 
 if __name__ == "__main__":

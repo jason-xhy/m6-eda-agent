@@ -1,6 +1,8 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from mac_orchestrator.registry import claim_task, transition_task, get_task
 from mac_orchestrator.task import OrchestratorTaskError
@@ -62,3 +64,19 @@ class OrchestratorRegistryTests(unittest.TestCase):
         row = get_task(self.db, self.task_id)
         self.assertEqual(row["status"], "accepted")
         self.assertIsNone(row["session_ref"])
+
+    def test_registry_closes_connection_on_initialization_failure(self):
+        class TrackedConnection(sqlite3.Connection):
+            closed = False
+
+            def close(self):
+                super().close()
+                self.closed = True
+
+        self.db.parent.mkdir(parents=True)
+        self.db.write_text("not sqlite")
+        db = sqlite3.connect(self.db, factory=TrackedConnection)
+        with patch("mac_orchestrator.registry.sqlite3.connect", return_value=db):
+            with self.assertRaises(sqlite3.DatabaseError):
+                get_task(self.db, self.task_id)
+        self.assertTrue(db.closed)

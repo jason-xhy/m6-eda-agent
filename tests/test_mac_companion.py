@@ -2,12 +2,13 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch, Mock
 
 from mac_companion.protocol import parse_task, TaskError
-from mac_companion.runner import execute_manifest
+from mac_companion.runner import execute_manifest, _claim_task, _complete_task
 
 
 def manifest(**overrides):
@@ -74,7 +75,7 @@ class RunnerTests(unittest.TestCase):
             inbox, outbox, ledger, cli = root/"task.json", root/"result.json", root/"ledger.sqlite", root/"cli"
             cli.write_text("placeholder")
             inbox.write_bytes(manifest())
-            with sqlite3.connect(ledger) as db:
+            with closing(sqlite3.connect(ledger)) as db, db:
                 db.execute("CREATE TABLE tasks (task_id TEXT PRIMARY KEY, task_digest TEXT NOT NULL, status TEXT NOT NULL, claimed_at TEXT NOT NULL)")
                 db.execute("INSERT INTO tasks VALUES (?, ?, ?, ?)", ("H001-API-001", "b"*64, "completed", "now"))
             with patch("mac_companion.runner.subprocess.run") as run:
@@ -107,3 +108,35 @@ class RunnerTests(unittest.TestCase):
             self.assertNotIn(str(Path.home()), result["stdout_redacted"])
             self.assertNotIn("secret123", result["stdout_redacted"])
             self.assertIn("<REDACTED>", result["stdout_redacted"])
+
+    def test_ledger_connections_close_on_success_and_failure(self):
+        class TrackedConnection(sqlite3.Connection):
+            closed = False
+
+            def close(self):
+                super().close()
+                self.closed = True
+
+        original_connect = sqlite3.connect
+        connections = []
+
+        def connect(*args, **kwargs):
+            db = original_connect(*args, factory=TrackedConnection, **kwargs)
+            connections.append(db)
+            return db
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / "ledger.sqlite"
+            broken = Path(tmp) / "broken.sqlite"
+            broken.write_text("not sqlite")
+            with patch("mac_companion.runner.sqlite3.connect", side_effect=connect):
+                _claim_task(ledger, "H001-API-001", "a" * 64)
+                _complete_task(ledger, "H001-API-001")
+                with self.assertRaises(TaskError):
+                    _claim_task(ledger, "H001-API-001", "a" * 64)
+                with self.assertRaises(sqlite3.DatabaseError):
+                    _claim_task(broken, "H001-API-002", "a" * 64)
+            self.assertEqual(len(connections), 4)
+            self.assertTrue(all(db.closed for db in connections))
+            with closing(original_connect(ledger)) as db:
+                self.assertEqual(db.execute("SELECT status FROM tasks").fetchone()[0], "completed")
