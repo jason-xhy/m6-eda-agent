@@ -164,3 +164,14 @@ Still missing:
 6. Fault-injection and independent security review.
 
 Until all six are complete and tested, A cannot claim autonomous self-update. The foreground Daemon A can poll and execute fixed read-only CLI tasks, but it is not installed as a background service and cannot upgrade itself.
+
+
+## CI evidence — 2026-12-09/10
+
+At commit `c5c9b9213c5c0b564fb27eb47914467968bb6b0c`:
+- Main test job: 166 collected, 154 passed, 12 optional dependency tests skipped.
+- MCP contract: 14 passed.
+- Updater contract: 17 passed.
+- All jobs succeeded.
+
+The updater tests generate ephemeral Ed25519 keys inside CI and discard them. No production signing key or trust root was generated, pinned, or stored.

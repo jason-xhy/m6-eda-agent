@@ -37,3 +37,14 @@ python3 -m mac_companion.daemon --interval 30
 - It does not create ChatGPT sessions (Daemon B's responsibility).
 - It does not invoke EDA JavaScript or access any project. The current operations are CLI version/doctor/help/API-doc queries only.
 - Do not run as root. Do not install a LaunchAgent until independent security review and explicit user approval.
+
+
+## CI evidence — 2026-12-09/10
+
+At commit `c5c9b9213c5c0b564fb27eb47914467968bb6b0c`:
+- Main test job: 166 tests collected, 154 passed, 12 optional dependency tests skipped.
+- MCP contract job: 14 tests passed.
+- Updater contract job: 17 tests passed with `cryptography` installed.
+- All three GitHub Actions jobs succeeded.
+
+This does not constitute Mac installation or end-to-end daemon acceptance. The user must still explicitly start the foreground poller; no LaunchAgent is installed.
