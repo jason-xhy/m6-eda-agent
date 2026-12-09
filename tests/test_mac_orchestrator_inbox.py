@@ -67,7 +67,8 @@ class GitHubInboxTests(unittest.TestCase):
                     "sha": SOURCE,
                     "author": {"login": actor},
                     "committer": {"login": actor},
-                    "commit": {"parents": [{"sha": parent}]}
+                    "commit": {},
+                    "parents": [{"sha": parent}]
                 }
             ],
         }
