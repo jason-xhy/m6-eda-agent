@@ -1,6 +1,6 @@
 # F002 — Reliable Messaging and Delivery
 
-Status: reusable local durable delivery queue implemented with tests. It is not yet wired into Daemon A's GitHub transport or Daemon B's ChatGPT UI sender. It cannot repair failures inside the ChatGPT service or guarantee that the platform accepts every message.
+Status: reusable local durable delivery queue implemented; bounded retry for idempotent GitHub GET requests implemented; GitHub PUT retains read-after-write reconciliation. The durable queue is not yet wired into Daemon B's ChatGPT UI sender. It cannot repair failures inside the ChatGPT service or guarantee that the platform accepts every message.
 
 ## 1. Failure classes
 
@@ -65,7 +65,7 @@ The queue stores payloads locally. The caller must use a private state directory
 - Never rerun EDA merely because the result upload failed.
 - Never blindly retry a task in `claimed` state; inspect the durable execution record.
 
-The existing `cloud_probe.py` already implements saved-result recovery and byte-identical outbox reconciliation. The new delivery queue is not yet connected to its HTTP layer; the integration should preserve that behavior.
+The existing `cloud_probe.py` implements saved-result recovery and byte-identical outbox reconciliation. It now retries transient failures/timeouts for idempotent GET requests up to three attempts with bounded backoff. Authentication/permission failures and other permanent errors are not retried. PUT is deliberately attempted once; on an ambiguous outcome, the exact outbox path is read back and only byte-identical content is accepted. The new generic queue is not yet wired into this HTTP layer; preserve the existing execution ledger and reconciliation behavior during future integration.
 
 ### Daemon B / ChatGPT UI
 
@@ -93,13 +93,12 @@ Tests: `tests/test_mac_companion_delivery.py`.
 
 Coverage includes idempotent enqueue, message-ID collision, atomic claim, backoff, max-attempt failure, duplicate acknowledgement, ambiguous send quarantine, expired lease recovery, explicit reconciliation, payload hash tampering, and invalid payload bounds.
 
-CI evidence must be recorded against the exact commit. Passing queue tests do not prove live ChatGPT UI delivery or GitHub network reliability. The queue has not yet been wired into the running daemons, and no background service is installed.
+At commit `2d8d0a3ced876a919b11010dd1fc421276245120`, GitHub Actions run `48428373310` passed: base suite 187 tests (175 passed, 12 optional-dependency skips), MCP contract passed, updater contract passed. The first CI run exposed two implementation defects (non-null retry timestamp and lowercased HTTP status parsing); both were fixed based on the actual logs before the passing run. This is CI evidence only, not Mac runtime validation. Passing queue tests do not prove live ChatGPT UI delivery or GitHub network reliability. The queue has not yet been wired into the running daemons, and no background service is installed.
 
 ## 7. Next implementation increments
 
-1. Add typed transient/permanent/ambiguous GitHub transport errors and bounded retry for GET requests.
-2. Preserve PUT reconciliation semantics; do not blindly repeat writes after uncertain acknowledgement.
-3. Integrate the durable queue with Daemon B's UI send state machine and visible-message reconciliation.
-4. Integrate cloud outbox publication and task execution recovery with one shared task/message correlation ID.
-5. Add chaos tests: connection loss before send, after remote acceptance but before ACK, duplicate poll, process crash after local result save, rate-limit, and outbox conflict.
-6. Only after tests pass, run a foreground Mac soak test; no LaunchAgent installation without separate approval.
+1. Integrate the durable queue with Daemon B's UI send state machine and visible-message reconciliation.
+2. Integrate cloud outbox publication and task execution recovery with one shared task/message correlation ID while preserving A's existing saved-result recovery.
+3. Add chaos tests: connection loss before send, after remote acceptance but before ACK, duplicate poll, process crash after local result save, rate-limit, and outbox conflict.
+4. Add bounded jitter, circuit breaker, retry-after handling, and task-age policy to production transports.
+5. Only after tests pass, run a foreground Mac soak test; no LaunchAgent installation without separate approval.
