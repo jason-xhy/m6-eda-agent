@@ -45,4 +45,7 @@ CI run `48362670030` passed 76 tests. This demonstrates that a non-EDA software 
 
 Factory Core now models a write approval as an `ApprovalGrant` bound to task, project revision, capability name, exact argument digest, builder identity, distinct evaluator identity, distinct approver identity and expiry. `ExecutionPolicy` denies write-risk capabilities unless an application supplies a trusted `approval_verifier` callback and the grant matches the current invocation exactly.
 
-The default policy remains read-only. The grant is not a cryptographic signature or identity assertion by itself; production identity/authentication, evaluator attestation and signed approval transport remain to be implemented. CI run `48363902784` passed 82 tests.
+The default policy remains read-only. The grant is not a cryptographic signature or identity assertion by itself; production identity/authentication, evaluator attestation and signed approval transport remain to be implemented. CI run `48363902784` passed 84 tests.
+
+
+The approval-gate hardening CI run `48364242473` passed 84 tests. Approval verifier exceptions and non-true responses fail closed; write grants are bound to exact arguments and project revision.

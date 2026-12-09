@@ -44,4 +44,4 @@ python3 -m unittest tests.test_factory_core -v
 python3 -m unittest discover -s tests -v
 ```
 
-This includes generic contract/runtime tests plus a read-only software workspace adapter tested against temporary fixture directories. CI run `48363902784` passed 82 tests. It does not claim real EDA integration or autonomous self-evolution.
+This includes generic contract/runtime tests plus a read-only software workspace adapter tested against temporary fixture directories. CI run `48363902784` passed 84 tests. It does not claim real EDA integration or autonomous self-evolution.

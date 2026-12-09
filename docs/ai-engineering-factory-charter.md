@@ -88,7 +88,7 @@ A Factory release is not accepted merely because its unit tests pass. Acceptance
 ## 10. Current status honesty
 
 As of 2026-12-10:
-- Factory Core contracts/runtime v1 are implemented on `factory/core-v1`; it now includes a generic read-only software workspace inventory adapter as a second, non-EDA project type, and write-risk capabilities require an argument-bound independent approval grant plus a trusted verifier. CI run `48363902784` passed 82 repository tests.
+- Factory Core contracts/runtime v1 are implemented on `factory/core-v1`; it now includes a generic read-only software workspace inventory adapter as a second, non-EDA project type, and write-risk capabilities require an argument-bound independent approval grant plus a trusted verifier. CI run `48363902784` passed 84 repository tests.
 - Existing M6 EDA code remains application-specific and largely synthetic until the real EDA adapter and real project extraction are built. The software workspace adapter demonstrates a second project type, but has only temporary-directory test evidence, not a real user repository run.
 - Daemon A has a foreground private-inbox polling prototype, a read-only MCP source, durable claimed/executed/published ledger states and sanitized result publication. It is not installed or running as a background service.
 - D003 now validates canonical Ed25519-signed update manifests and safely stages bounded archives. Activation, supervisor restart, health-check and rollback are not implemented; no production key is pinned.
