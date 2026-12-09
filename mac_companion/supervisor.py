@@ -1,0 +1,551 @@
+"""Durable, project-agnostic development supervisor state store.
+
+This module schedules declarative engineering tasks. It does not execute shell
+commands, model inference, arbitrary code, or privileged operations. Execution
+is delegated to a separately authorized Builder/adapter. Expired leases become
+'interrupted' and require explicit reconciliation; they are never replayed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import stat
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+_TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}$")
+_PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,79}$")
+_ACTOR_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]{1,127}$")
+_CAPABILITY = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
+_TASK_KINDS = {"engineering", "research", "maintenance", "integration", "validation"}
+_TERMINAL = {"completed", "failed", "cancelled", "blocked"}
+_STATES = {
+    "waiting_approval", "queued", "ready", "running", "awaiting_evaluation",
+    "interrupted", "blocked", "completed", "failed", "cancelled",
+}
+
+
+class SupervisorError(ValueError):
+    pass
+
+
+def _stamp(value: float | None = None) -> float:
+    if value is None:
+        return datetime.now(timezone.utc).timestamp()
+    if type(value) not in (int, float):
+        raise SupervisorError("timestamp must be numeric")
+    return float(value)
+
+
+def _canonical(value: Any, *, limit: int, field: str) -> tuple[str, str]:
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise SupervisorError(f"{field} must be JSON-compatible data") from exc
+    raw = encoded.encode("utf-8")
+    if len(raw) > limit:
+        raise SupervisorError(f"{field} exceeds size limit")
+    return encoded, hashlib.sha256(raw).hexdigest()
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if stat.S_IMODE(path.parent.stat().st_mode) & 0o077:
+        raise SupervisorError("supervisor state directory must be private (0700)")
+    db = sqlite3.connect(path, timeout=10, isolation_level=None)
+    try:
+        path.chmod(0o600)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS tasks (
+            task_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            objective TEXT NOT NULL,
+            acceptance_json TEXT NOT NULL,
+            constraints_json TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            payload_sha256 TEXT NOT NULL,
+            required_capabilities_json TEXT NOT NULL,
+            priority INTEGER NOT NULL,
+            requires_approval INTEGER NOT NULL,
+            approved_by TEXT,
+            status TEXT NOT NULL,
+            builder_id TEXT,
+            workspace_id TEXT,
+            lease_until REAL,
+            attempt_count INTEGER NOT NULL DEFAULT 0,
+            max_attempts INTEGER NOT NULL,
+            checkpoint_json TEXT,
+            checkpoint_sha256 TEXT,
+            last_error_code TEXT,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS dependencies (
+            task_id TEXT NOT NULL REFERENCES tasks(task_id),
+            depends_on TEXT NOT NULL REFERENCES tasks(task_id),
+            PRIMARY KEY(task_id, depends_on),
+            CHECK(task_id != depends_on)
+        );
+        CREATE TABLE IF NOT EXISTS events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL REFERENCES tasks(task_id),
+            actor_id TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            details_json TEXT NOT NULL,
+            details_sha256 TEXT NOT NULL,
+            created_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS evaluations (
+            evaluation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL REFERENCES tasks(task_id),
+            evaluator_id TEXT NOT NULL,
+            evaluator_workspace_id TEXT NOT NULL,
+            verdict TEXT NOT NULL,
+            evidence_json TEXT NOT NULL,
+            evidence_sha256 TEXT NOT NULL,
+            created_at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_tasks_schedule
+            ON tasks(status, priority DESC, created_at);
+        CREATE INDEX IF NOT EXISTS idx_events_task
+            ON events(task_id, event_id);
+        """)
+    except BaseException:
+        db.close()
+        raise
+    return db
+
+
+def _event(db: sqlite3.Connection, task_id: str, actor_id: str,
+           event_type: str, details: dict, stamp: float) -> None:
+    if not _ACTOR_ID.fullmatch(actor_id):
+        raise SupervisorError("invalid actor_id")
+    encoded, digest = _canonical(details, limit=16_384, field="event details")
+    db.execute(
+        """INSERT INTO events(task_id, actor_id, event_type, details_json,
+           details_sha256, created_at) VALUES (?, ?, ?, ?, ?, ?)""",
+        (task_id, actor_id, event_type, encoded, digest, stamp),
+    )
+
+
+def _refresh_readiness(db: sqlite3.Connection, stamp: float) -> None:
+    rows = db.execute(
+        "SELECT task_id FROM tasks WHERE status='queued'"
+    ).fetchall()
+    for (task_id,) in rows:
+        deps = db.execute(
+            """SELECT t.status FROM dependencies d
+               JOIN tasks t ON t.task_id=d.depends_on WHERE d.task_id=?""",
+            (task_id,),
+        ).fetchall()
+        states = [row[0] for row in deps]
+        if any(state in _TERMINAL - {"completed"} for state in states):
+            db.execute(
+                "UPDATE tasks SET status='blocked', last_error_code='DEPENDENCY_FAILED', updated_at=? WHERE task_id=?",
+                (stamp, task_id),
+            )
+            _event(db, task_id, "supervisor", "dependency_blocked", {}, stamp)
+        elif all(state == "completed" for state in states):
+            db.execute(
+                "UPDATE tasks SET status='ready', updated_at=? WHERE task_id=?",
+                (stamp, task_id),
+            )
+            _event(db, task_id, "supervisor", "ready", {}, stamp)
+
+
+def create_task(path: Path, *, task_id: str, project_id: str, kind: str,
+                title: str, objective: str, acceptance_criteria: list[str],
+                payload: dict[str, Any] | None = None,
+                constraints: dict[str, Any] | None = None,
+                required_capabilities: list[str] | None = None,
+                depends_on: list[str] | None = None, priority: int = 50,
+                requires_approval: bool = False, max_attempts: int = 3,
+                actor_id: str = "supervisor", now: float | None = None) -> dict:
+    """Create an immutable task specification; no executable code is accepted."""
+    if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+        raise SupervisorError("invalid task_id")
+    if not isinstance(project_id, str) or not _PROJECT_ID.fullmatch(project_id):
+        raise SupervisorError("invalid project_id")
+    if kind not in _TASK_KINDS:
+        raise SupervisorError("unsupported task kind")
+    if not isinstance(title, str) or not title.strip() or len(title) > 160:
+        raise SupervisorError("invalid title")
+    if not isinstance(objective, str) or not objective.strip() or len(objective) > 8_000:
+        raise SupervisorError("invalid objective")
+    if (not isinstance(acceptance_criteria, list) or not 1 <= len(acceptance_criteria) <= 30
+            or any(not isinstance(x, str) or not x.strip() or len(x) > 1_000 for x in acceptance_criteria)):
+        raise SupervisorError("invalid acceptance criteria")
+    if type(priority) is not int or not 0 <= priority <= 100:
+        raise SupervisorError("priority must be an integer from 0 to 100")
+    if type(requires_approval) is not bool:
+        raise SupervisorError("requires_approval must be boolean")
+    if type(max_attempts) is not int or not 1 <= max_attempts <= 10:
+        raise SupervisorError("max_attempts out of range")
+    if not _ACTOR_ID.fullmatch(actor_id):
+        raise SupervisorError("invalid actor_id")
+    payload = {} if payload is None else payload
+    constraints = {} if constraints is None else constraints
+    capabilities = [] if required_capabilities is None else required_capabilities
+    dependencies = [] if depends_on is None else depends_on
+    if not isinstance(capabilities, list) or len(capabilities) > 50:
+        raise SupervisorError("invalid required_capabilities")
+    if any(not isinstance(x, str) or not _CAPABILITY.fullmatch(x) for x in capabilities):
+        raise SupervisorError("invalid capability identifier")
+    if len(set(capabilities)) != len(capabilities):
+        raise SupervisorError("duplicate capability")
+    if not isinstance(dependencies, list) or len(dependencies) > 100:
+        raise SupervisorError("invalid dependencies")
+    if any(not isinstance(x, str) or not _TASK_ID.fullmatch(x) or x == task_id for x in dependencies):
+        raise SupervisorError("invalid dependency task_id")
+    if len(set(dependencies)) != len(dependencies):
+        raise SupervisorError("duplicate dependency")
+    acceptance_json, _ = _canonical(acceptance_criteria, limit=32_768, field="acceptance criteria")
+    constraints_json, _ = _canonical(constraints, limit=32_768, field="constraints")
+    payload_json, payload_digest = _canonical(payload, limit=65_536, field="payload")
+    capabilities_json, _ = _canonical(capabilities, limit=8_192, field="capabilities")
+    stamp = _stamp(now)
+    status = "waiting_approval" if requires_approval else "queued"
+
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM tasks WHERE task_id=?", (task_id,)).fetchone():
+            raise SupervisorError("task_id already exists")
+        for dependency in dependencies:
+            if db.execute("SELECT 1 FROM tasks WHERE task_id=?", (dependency,)).fetchone() is None:
+                raise SupervisorError("dependency task does not exist")
+        db.execute(
+            """INSERT INTO tasks(
+                task_id, project_id, kind, title, objective, acceptance_json,
+                constraints_json, payload_json, payload_sha256,
+                required_capabilities_json, priority, requires_approval, status,
+                max_attempts, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (task_id, project_id, kind, title.strip(), objective.strip(),
+             acceptance_json, constraints_json, payload_json, payload_digest,
+             capabilities_json, priority, int(requires_approval), status,
+             max_attempts, stamp, stamp),
+        )
+        for dependency in dependencies:
+            db.execute("INSERT INTO dependencies(task_id, depends_on) VALUES (?, ?)",
+                       (task_id, dependency))
+        _event(db, task_id, actor_id, "created", {
+            "project_id": project_id, "kind": kind, "priority": priority,
+            "requires_approval": requires_approval, "payload_sha256": payload_digest,
+            "depends_on": dependencies,
+        }, stamp)
+        _refresh_readiness(db, stamp)
+        db.execute("COMMIT")
+        return get_task(path, task_id)
+
+
+def approve_task(path: Path, *, task_id: str, approver_id: str,
+                 now: float | None = None) -> dict:
+    stamp = _stamp(now)
+    if not _ACTOR_ID.fullmatch(approver_id) or approver_id in {"supervisor", "builder", "evaluator"}:
+        raise SupervisorError("approver must be an identified human or external approver")
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT status FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+        if row is None:
+            raise SupervisorError("unknown task_id")
+        if row[0] != "waiting_approval":
+            raise SupervisorError("task is not awaiting approval")
+        db.execute(
+            "UPDATE tasks SET status='queued', approved_by=?, updated_at=? WHERE task_id=?",
+            (approver_id, stamp, task_id),
+        )
+        _event(db, task_id, approver_id, "approved", {}, stamp)
+        _refresh_readiness(db, stamp)
+        db.execute("COMMIT")
+        return get_task(path, task_id)
+
+
+def claim_next(path: Path, *, builder_id: str, workspace_id: str,
+               now: float | None = None, lease_seconds: int = 300) -> dict | None:
+    """Claim one ready task. Expired running tasks become interrupted, not replayed."""
+    if not _ACTOR_ID.fullmatch(builder_id) or not _ACTOR_ID.fullmatch(workspace_id):
+        raise SupervisorError("invalid builder or workspace identifier")
+    if type(lease_seconds) is not int or not 30 <= lease_seconds <= 86_400:
+        raise SupervisorError("lease_seconds out of range")
+    stamp = _stamp(now)
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        expired = db.execute(
+            """SELECT task_id FROM tasks WHERE status='running' AND lease_until<=?""",
+            (stamp,),
+        ).fetchall()
+        for (task_id,) in expired:
+            db.execute(
+                """UPDATE tasks SET status='interrupted', builder_id=NULL,
+                   workspace_id=NULL, lease_until=NULL, last_error_code='LEASE_EXPIRED',
+                   updated_at=? WHERE task_id=?""",
+                (stamp, task_id),
+            )
+            _event(db, task_id, "supervisor", "lease_expired", {}, stamp)
+        _refresh_readiness(db, stamp)
+        row = db.execute(
+            """SELECT task_id FROM tasks WHERE status='ready'
+               ORDER BY priority DESC, created_at ASC, task_id ASC LIMIT 1"""
+        ).fetchone()
+        if row is None:
+            return None
+        task_id = row[0]
+        db.execute(
+            """UPDATE tasks SET status='running', builder_id=?, workspace_id=?,
+               lease_until=?, attempt_count=attempt_count+1, updated_at=?
+               WHERE task_id=? AND status='ready'""",
+            (builder_id, workspace_id, stamp + lease_seconds, stamp, task_id),
+        )
+        _event(db, task_id, builder_id, "claimed", {
+            "workspace_id": workspace_id, "lease_until": stamp + lease_seconds,
+        }, stamp)
+        db.execute("COMMIT")
+        return get_task(path, task_id, include_payload=True)
+
+
+def heartbeat(path: Path, *, task_id: str, builder_id: str,
+              now: float | None = None, lease_seconds: int = 300) -> float:
+    if type(lease_seconds) is not int or not 30 <= lease_seconds <= 86_400:
+        raise SupervisorError("lease_seconds out of range")
+    stamp = _stamp(now)
+    until = stamp + lease_seconds
+    with closing(_connect(path)) as db, db:
+        cursor = db.execute(
+            """UPDATE tasks SET lease_until=?, updated_at=?
+               WHERE task_id=? AND status='running' AND builder_id=? AND lease_until>?""",
+            (until, stamp, task_id, builder_id, stamp),
+        )
+        if cursor.rowcount != 1:
+            raise SupervisorError("task lease is not owned or has expired")
+        return until
+
+
+def save_checkpoint(path: Path, *, task_id: str, builder_id: str,
+                    checkpoint: dict[str, Any], now: float | None = None) -> str:
+    encoded, digest = _canonical(checkpoint, limit=65_536, field="checkpoint")
+    stamp = _stamp(now)
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT lease_until FROM tasks WHERE task_id=? AND status='running' AND builder_id=?",
+            (task_id, builder_id),
+        ).fetchone()
+        if row is None or row[0] is None or row[0] <= stamp:
+            raise SupervisorError("task lease is not owned or has expired")
+        db.execute(
+            """UPDATE tasks SET checkpoint_json=?, checkpoint_sha256=?, updated_at=?
+               WHERE task_id=?""",
+            (encoded, digest, stamp, task_id),
+        )
+        _event(db, task_id, builder_id, "checkpoint_saved", {"sha256": digest}, stamp)
+        return digest
+
+
+def submit_for_evaluation(path: Path, *, task_id: str, builder_id: str,
+                          evidence: dict[str, Any], now: float | None = None) -> str:
+    encoded, digest = _canonical(evidence, limit=65_536, field="evidence")
+    stamp = _stamp(now)
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            """SELECT lease_until FROM tasks
+               WHERE task_id=? AND status='running' AND builder_id=?""",
+            (task_id, builder_id),
+        ).fetchone()
+        if row is None or row[0] is None or row[0] <= stamp:
+            raise SupervisorError("task lease is not owned or has expired")
+        db.execute(
+            """UPDATE tasks SET status='awaiting_evaluation', lease_until=NULL,
+               updated_at=? WHERE task_id=?""",
+            (stamp, task_id),
+        )
+        _event(db, task_id, builder_id, "submitted_for_evaluation",
+               {"evidence_sha256": digest}, stamp)
+        return digest
+
+
+def evaluate_task(path: Path, *, task_id: str, evaluator_id: str,
+                  evaluator_workspace_id: str, verdict: str,
+                  evidence: dict[str, Any], now: float | None = None) -> dict:
+    if not _ACTOR_ID.fullmatch(evaluator_id) or not _ACTOR_ID.fullmatch(evaluator_workspace_id):
+        raise SupervisorError("invalid evaluator identity or workspace")
+    if verdict not in {"passed", "changes_requested", "rejected"}:
+        raise SupervisorError("invalid evaluation verdict")
+    encoded, digest = _canonical(evidence, limit=65_536, field="evaluation evidence")
+    stamp = _stamp(now)
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            """SELECT status, builder_id, workspace_id, attempt_count, max_attempts
+               FROM tasks WHERE task_id=?""", (task_id,)
+        ).fetchone()
+        if row is None:
+            raise SupervisorError("unknown task_id")
+        status, builder_id, builder_workspace, attempts, max_attempts = row
+        if status != "awaiting_evaluation":
+            raise SupervisorError("task is not awaiting evaluation")
+        if evaluator_id == builder_id or evaluator_workspace_id == builder_workspace:
+            raise SupervisorError("Evaluator must be independent of Builder identity and workspace")
+        db.execute(
+            """INSERT INTO evaluations(task_id, evaluator_id, evaluator_workspace_id,
+               verdict, evidence_json, evidence_sha256, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (task_id, evaluator_id, evaluator_workspace_id, verdict, encoded, digest, stamp),
+        )
+        if verdict == "passed":
+            new_status = "completed"
+            error_code = None
+        elif verdict == "rejected" or attempts >= max_attempts:
+            new_status = "failed"
+            error_code = "EVALUATION_REJECTED"
+        else:
+            new_status = "ready"
+            error_code = "EVALUATION_CHANGES_REQUESTED"
+        db.execute(
+            """UPDATE tasks SET status=?, builder_id=NULL, workspace_id=NULL,
+               lease_until=NULL, last_error_code=?, updated_at=? WHERE task_id=?""",
+            (new_status, error_code, stamp, task_id),
+        )
+        _event(db, task_id, evaluator_id, "evaluated", {
+            "verdict": verdict, "evidence_sha256": digest, "new_status": new_status,
+        }, stamp)
+        if new_status == "completed":
+            _refresh_readiness(db, stamp)
+        db.execute("COMMIT")
+        return get_task(path, task_id)
+
+
+def reconcile_interrupted(path: Path, *, task_id: str, decision: str,
+                          actor_id: str, now: float | None = None) -> dict:
+    if decision not in {"resume", "fail", "cancel"}:
+        raise SupervisorError("invalid reconciliation decision")
+    if not _ACTOR_ID.fullmatch(actor_id) or actor_id in {"supervisor", "builder", "evaluator"}:
+        raise SupervisorError("reconciliation requires an external approver")
+    stamp = _stamp(now)
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT status FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+        if row is None:
+            raise SupervisorError("unknown task_id")
+        if row[0] != "interrupted":
+            raise SupervisorError("task is not interrupted")
+        new_status = {"resume": "queued", "fail": "failed", "cancel": "cancelled"}[decision]
+        db.execute(
+            """UPDATE tasks SET status=?, last_error_code=NULL, updated_at=?
+               WHERE task_id=?""",
+            (new_status, stamp, task_id),
+        )
+        _event(db, task_id, actor_id, "reconciled", {"decision": decision}, stamp)
+        _refresh_readiness(db, stamp)
+        db.execute("COMMIT")
+        return get_task(path, task_id)
+
+
+def cancel_task(path: Path, *, task_id: str, actor_id: str,
+                now: float | None = None) -> dict:
+    stamp = _stamp(now)
+    if not _ACTOR_ID.fullmatch(actor_id):
+        raise SupervisorError("invalid actor_id")
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT status FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+        if row is None:
+            raise SupervisorError("unknown task_id")
+        if row[0] not in {"waiting_approval", "queued", "ready", "interrupted"}:
+            raise SupervisorError("task cannot be cancelled in its current state")
+        db.execute(
+            "UPDATE tasks SET status='cancelled', updated_at=? WHERE task_id=?",
+            (stamp, task_id),
+        )
+        _event(db, task_id, actor_id, "cancelled", {}, stamp)
+        _refresh_readiness(db, stamp)
+        db.execute("COMMIT")
+        return get_task(path, task_id)
+
+
+def get_task(path: Path, task_id: str, *, include_payload: bool = False) -> dict | None:
+    with closing(_connect(path)) as db:
+        row = db.execute(
+            """SELECT task_id, project_id, kind, title, objective, acceptance_json,
+               constraints_json, payload_json, payload_sha256, required_capabilities_json,
+               priority, requires_approval, approved_by, status, builder_id,
+               workspace_id, lease_until, attempt_count, max_attempts,
+               checkpoint_json, checkpoint_sha256, last_error_code, created_at, updated_at
+               FROM tasks WHERE task_id=?""", (task_id,)
+        ).fetchone()
+    if row is None:
+        return None
+    keys = ("task_id", "project_id", "kind", "title", "objective",
+            "acceptance_criteria", "constraints", "payload", "payload_sha256",
+            "required_capabilities", "priority", "requires_approval", "approved_by",
+            "status", "builder_id", "workspace_id", "lease_until", "attempt_count",
+            "max_attempts", "checkpoint", "checkpoint_sha256", "last_error_code",
+            "created_at", "updated_at")
+    values = list(row)
+    for index in (5, 6, 9, 19):
+        values[index] = json.loads(values[index]) if values[index] is not None else None
+    result = dict(zip(keys, values))
+    if not include_payload:
+        result.pop("payload", None)
+    else:
+        raw = json.dumps(result["payload"], ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False).encode("utf-8")
+        if hashlib.sha256(raw).hexdigest() != result["payload_sha256"]:
+            raise SupervisorError("stored task payload digest mismatch")
+    return result
+
+
+def list_tasks(path: Path, *, project_id: str | None = None,
+               statuses: list[str] | None = None, limit: int = 100) -> list[dict]:
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise SupervisorError("limit out of range")
+    if project_id is not None and not _PROJECT_ID.fullmatch(project_id):
+        raise SupervisorError("invalid project_id")
+    if statuses is not None and (not isinstance(statuses, list)
+            or any(status not in _STATES for status in statuses)):
+        raise SupervisorError("invalid status filter")
+    clauses, params = [], []
+    if project_id:
+        clauses.append("project_id=?")
+        params.append(project_id)
+    if statuses:
+        clauses.append("status IN (" + ",".join("?" for _ in statuses) + ")")
+        params.extend(statuses)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    with closing(_connect(path)) as db:
+        rows = db.execute(
+            "SELECT task_id FROM tasks" + where
+            + " ORDER BY priority DESC, created_at, task_id LIMIT ?",
+            (*params, limit),
+        ).fetchall()
+    return [get_task(path, row[0]) for row in rows]
+
+
+def task_events(path: Path, task_id: str) -> list[dict]:
+    with closing(_connect(path)) as db:
+        rows = db.execute(
+            """SELECT event_id, actor_id, event_type, details_json,
+               details_sha256, created_at FROM events WHERE task_id=? ORDER BY event_id""",
+            (task_id,),
+        ).fetchall()
+    result = []
+    for row in rows:
+        details = json.loads(row[3])
+        _, digest = _canonical(details, limit=16_384, field="event details")
+        if digest != row[4]:
+            raise SupervisorError("event integrity check failed")
+        result.append({
+            "event_id": row[0], "actor_id": row[1], "event_type": row[2],
+            "details": details, "details_sha256": row[4], "created_at": row[5],
+        })
+    return result
