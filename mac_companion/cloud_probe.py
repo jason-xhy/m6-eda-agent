@@ -23,6 +23,7 @@ REPO = "jason-xhy/m6-eda-agent-control"
 ACTOR = "jason-xhy"
 BRANCH = "main"
 HEX64 = re.compile(r"[0-9a-f]{64}")
+ALLOWED_OPERATIONS = {"eda.doctor", "eda.invoke_help", "eda.functions_help", "eda.doc_api"}
 
 
 class ProbeError(RuntimeError):
@@ -75,8 +76,8 @@ def read_approved_task(task_id: str, commit: str, digest: str, github_call=githu
     if len(raw) != metadata["size"] or hashlib.sha256(raw).hexdigest() != digest:
         raise ProbeError("task digest mismatch")
     task, actual = parse_task(raw)
-    if task["task_id"] != task_id or task["operation"] != "eda.doctor" or task["parameters"] != {}:
-        raise ProbeError("smoke test permits only the pinned eda.doctor task")
+    if task["task_id"] != task_id or task["operation"] not in ALLOWED_OPERATIONS:
+        raise ProbeError("task operation is not allowlisted for read-only discovery")
     source = github_call("GET", f"repos/{REPO}/commits/{commit}")
     if not isinstance(source, dict) or source.get("sha") != commit:
         raise ProbeError("task commit mismatch")
@@ -88,14 +89,14 @@ def read_approved_task(task_id: str, commit: str, digest: str, github_call=githu
     return task, actual
 
 
-def safe_result(task_id: str, commit: str, digest: str, result: dict) -> dict:
+def safe_result(task_id: str, commit: str, digest: str, result: dict, operation: str = "eda.doctor") -> dict:
     status = result.get("status")
     if status not in ("success", "command_failed", "unavailable", "timeout"):
         status = "local_error"
     code = result.get("exit_code")
     data = {
         "schema_version": "1", "task_id": task_id, "task_commit": commit,
-        "task_digest": digest, "operation": "eda.doctor",
+        "task_digest": digest, "operation": operation,
         "execution_status": status, "exit_code": code if type(code) is int else None,
         **bridge_flags(result), "bridge_health": bridge_health(result),
         "stdout_sha256": None, "stderr_sha256": None,
@@ -111,6 +112,14 @@ def safe_result(task_id: str, commit: str, digest: str, result: dict) -> dict:
             data[key] = value
     if type(result.get("ssh_session")) is bool:
         data["ssh_session"] = result["ssh_session"]
+    # CLI help and API reference output is public documentation, but still bounded and redacted.
+    if operation in {"eda.invoke_help", "eda.functions_help", "eda.doc_api"}:
+        stdout = result.get("stdout_redacted")
+        stderr = result.get("stderr_redacted")
+        if isinstance(stdout, str):
+            data["output_redacted"] = stdout[:12_000]
+        if isinstance(stderr, str) and stderr:
+            data["error_output_redacted"] = stderr[:2_000]
     return data
 
 
@@ -124,7 +133,7 @@ def run_once(task_id: str, commit: str, digest: str, state: Path,
         result = run(task["operation"], task["parameters"])
     except OSError:
         result = {"status": "local_error"}
-    safe = safe_result(task_id, commit, digest, result)
+    safe = safe_result(task_id, commit, digest, result, task["operation"])
     local = state / f"{task_id}.json"
     _atomic_json(local, safe)
     _complete_task(ledger, task_id)
@@ -132,7 +141,7 @@ def run_once(task_id: str, commit: str, digest: str, state: Path,
     verify_control(github_call)
     content = base64.b64encode((json.dumps(safe, sort_keys=True) + "\n").encode()).decode()
     response = github_call("PUT", f"repos/{REPO}/contents/outbox/a/{task_id}.json", {
-        "message": f"record approved EDA doctor probe {task_id}",
+        "message": f"record approved read-only EDA task {task_id}",
         "content": content, "branch": BRANCH,
     })
     if not isinstance(response, dict) or not isinstance(response.get("commit"), dict):

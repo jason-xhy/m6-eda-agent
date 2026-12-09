@@ -56,7 +56,7 @@ def parse_task(raw: bytes, *, now: datetime | None = None) -> tuple[dict, str]:
 
 
 def validate_operation(operation: object, params: dict) -> None:
-    if operation in {"eda.version", "eda.doctor"}:
+    if operation in {"eda.version", "eda.doctor", "eda.invoke_help", "eda.functions_help"}:
         if params:
             raise TaskError("operation accepts no parameters")
     elif operation == "eda.doc_api":

@@ -139,6 +139,16 @@ def companion_health() -> dict:
     }
 
 
+def companion_eda_invoke_help() -> dict:
+    """Read the installed CLI invoke syntax; does not execute JavaScript."""
+    return run_readonly_operation("eda.invoke_help")
+
+
+def companion_eda_functions_help() -> dict:
+    """Read the installed CLI functions syntax; does not inspect any session."""
+    return run_readonly_operation("eda.functions_help")
+
+
 def companion_eda_doc_api(class_name: str, method_name: str | None = None) -> dict:
     """Query the installed EDA API reference. Does not invoke the documented API."""
     params = {"class_name": class_name}

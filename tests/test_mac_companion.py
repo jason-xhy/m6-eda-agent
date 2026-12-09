@@ -48,6 +48,15 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(TaskError):
             parse_task(manifest(expires_at=expiry))
 
+    def test_accepts_fixed_cli_help_operations(self):
+        for operation in ("eda.invoke_help", "eda.functions_help"):
+            task, _ = parse_task(manifest(operation=operation, parameters={}))
+            self.assertEqual(task["operation"], operation)
+
+    def test_rejects_parameters_for_cli_help(self):
+        with self.assertRaises(TaskError):
+            parse_task(manifest(operation="eda.invoke_help", parameters={"code": "return 1"}))
+
     def test_rejects_write_mode(self):
         with self.assertRaises(TaskError):
             parse_task(manifest(mode="write"))
@@ -68,6 +77,30 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("doc", args[0])
             self.assertFalse(kwargs["shell"])
             self.assertEqual(kwargs["cwd"], "/")
+
+    def test_invoke_help_uses_fixed_argv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox, outbox, cli = root / "task.json", root / "result.json", root / "fake-cli"
+            cli.write_text("placeholder")
+            inbox.write_bytes(manifest(operation="eda.invoke_help", parameters={}))
+            fake = Mock(returncode=0, stdout="invoke help", stderr="")
+            with patch("mac_companion.runner.subprocess.run", return_value=fake) as run:
+                result = execute_manifest(inbox, outbox, cli=str(cli))
+            self.assertEqual(result["status"], "success")
+            self.assertEqual(run.call_args.args[0][1:], ["invoke", "--help"])
+
+    def test_functions_help_uses_fixed_argv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox, outbox, cli = root / "task.json", root / "result.json", root / "fake-cli"
+            cli.write_text("placeholder")
+            inbox.write_bytes(manifest(operation="eda.functions_help", parameters={}))
+            fake = Mock(returncode=0, stdout="functions help", stderr="")
+            with patch("mac_companion.runner.subprocess.run", return_value=fake) as run:
+                result = execute_manifest(inbox, outbox, cli=str(cli))
+            self.assertEqual(result["status"], "success")
+            self.assertEqual(run.call_args.args[0][1:], ["functions", "--help"])
 
     def test_replay_rejected_before_cli_execution(self):
         with tempfile.TemporaryDirectory() as tmp:

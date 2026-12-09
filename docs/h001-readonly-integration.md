@@ -89,3 +89,20 @@ Important extraction constraints from the new signatures:
 - The currently verified Bridge version is `4.1.128.eafc08c8`; API payload schemas and getter methods still need to be queried against that version before converter implementation.
 
 Next operator probe should inspect only CLI help/session metadata and interface docs; do not invoke `createProject`, `getCurrentProjectInfo`, `getAll`, or any project-scoped API until a dedicated demo session has been created and selected. Do not reveal private project titles or paths in shared logs.
+
+
+## Automated CLI discovery extension — 2026-12-09/10
+
+The official EasyEDA Pro CLI guide confirms that `invoke` runs JavaScript in a selected editor session and defaults `--ext-uuid` to the built-in `eda` extension. It accepts `--code-file -` for stdin, and warns that `ok:true` means the script ran, not that the operation succeeded. Therefore the first read-only integration does **not** require building/importing a custom `.eext` package; a custom extension may be useful later for persistent UI integration, but must not block safe use of the built-in API.
+
+Official source: https://prodocs.easyeda.com/cn/api/guide/cli.html
+
+A still needs a verified dedicated demo session before any project-scoped `invoke`. Never call `invoke` against an existing or unknown user session. Do not expose a generic remote JavaScript execution tool to ChatGPT or the cloud inbox.
+
+New allowlisted read-only CLI operations:
+- `eda.invoke_help`: fixed argv `LCEDA-Pro invoke --help`.
+- `eda.functions_help`: fixed argv `LCEDA-Pro functions --help`.
+
+These are exposed through Companion MCP and the one-shot private task transport. The cloud result includes only bounded, redacted CLI help output. No JavaScript is executed, no session is enumerated, and no project is accessed by these two operations.
+
+Next: use the actual `invoke --help` output to implement a local, fixed-template invocation bridge. It must accept a locally pinned dedicated demo session ID, never a task-supplied session ID or arbitrary JS source. First invocation should be a runtime-only self-test (editor version/client mode), before enabling any project data reads.

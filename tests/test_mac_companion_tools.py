@@ -5,7 +5,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from mac_companion.protocol import TaskError
-from mac_companion.tools import companion_health, companion_eda_doc_api, run_readonly_operation
+from mac_companion.tools import (
+    companion_health, companion_eda_doc_api, run_readonly_operation,
+    companion_eda_invoke_help, companion_eda_functions_help,
+)
 
 
 class CompanionToolTests(unittest.TestCase):
@@ -91,3 +94,13 @@ class CompanionToolTests(unittest.TestCase):
         result = run_readonly_operation("eda.doctor")
         self.assertEqual(result["status"], "local_error")
         self.assertNotIn("private path", str(result))
+
+    def test_invoke_help_is_fixed_read_only_operation(self):
+        with patch("mac_companion.tools.run_readonly_operation", return_value={"status": "success"}) as run:
+            companion_eda_invoke_help()
+        run.assert_called_once_with("eda.invoke_help")
+
+    def test_functions_help_is_fixed_read_only_operation(self):
+        with patch("mac_companion.tools.run_readonly_operation", return_value={"status": "success"}) as run:
+            companion_eda_functions_help()
+        run.assert_called_once_with("eda.functions_help")

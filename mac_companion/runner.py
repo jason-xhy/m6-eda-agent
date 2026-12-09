@@ -81,6 +81,10 @@ def _argv(task: dict, cli: str) -> list[str]:
         return [cli, "--version"]
     if op == "eda.doctor":
         return [cli, "doctor"]
+    if op == "eda.invoke_help":
+        return [cli, "invoke", "--help"]
+    if op == "eda.functions_help":
+        return [cli, "functions", "--help"]
     if op == "eda.doc_api":
         args = [cli, "doc", "api", "--class-name", params["class_name"]]
         if params.get("method_name"):

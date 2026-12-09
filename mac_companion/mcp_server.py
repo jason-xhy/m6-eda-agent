@@ -8,7 +8,10 @@ from __future__ import annotations
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
-from mac_companion.tools import companion_health, companion_eda_doc_api
+from mac_companion.tools import (
+    companion_health, companion_eda_doc_api,
+    companion_eda_invoke_help, companion_eda_functions_help,
+)
 
 mcp = MCPServer(
     "M6 Mac Companion",
@@ -40,6 +43,26 @@ def companion_health_tool() -> dict:
 def companion_eda_doc_api_tool(class_name: str, method_name: str | None = None) -> dict:
     """Query a class or method in the installed EDA API reference; never invoke it."""
     return companion_eda_doc_api(class_name, method_name)
+
+
+@mcp.tool(
+    name="companion.eda.invoke_help",
+    title="Inspect EasyEDA Pro invoke command syntax",
+    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+)
+def companion_eda_invoke_help_tool() -> dict:
+    """Read CLI help only; does not invoke code or access a project."""
+    return companion_eda_invoke_help()
+
+
+@mcp.tool(
+    name="companion.eda.functions_help",
+    title="Inspect EasyEDA Pro functions command syntax",
+    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+)
+def companion_eda_functions_help_tool() -> dict:
+    """Read CLI help only; does not inspect or enumerate any editor session."""
+    return companion_eda_functions_help()
 
 
 def main() -> None:

@@ -28,4 +28,4 @@ class MCPServerTests(unittest.TestCase):
                 return {tool.name for tool in result.tools}
 
         names = asyncio.run(inspect_tools())
-        self.assertEqual(names, {"companion.health", "companion.eda.doc_api"})
+        self.assertEqual(names, {"companion.health", "companion.eda.doc_api", "companion.eda.invoke_help", "companion.eda.functions_help"})

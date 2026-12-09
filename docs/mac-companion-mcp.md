@@ -1,6 +1,6 @@
 # A-001 — Mac Companion MCP service
 
-Status: read-only MCP server source implemented; CI validation pending. It has not been installed or started on the user's Mac, and no Secure MCP Tunnel has been created.
+Status: read-only MCP server source implemented; not yet installed on the Mac. It has not been installed or started on the user's Mac, and no Secure MCP Tunnel has been created.
 
 ## Purpose
 
@@ -20,6 +20,8 @@ Expose the existing Mac Companion's narrow, read-only EDA metadata operations as
 |---|---|
 | `companion.health` | Runs fixed CLI version and Bridge doctor checks; does not target an EDA project |
 | `companion.eda.doc_api` | Queries the installed EDA API reference using validated class/method identifiers; does not invoke the documented API |
+| `companion.eda.invoke_help` | Reads `LCEDA-Pro invoke --help`; does not invoke JavaScript |
+| `companion.eda.functions_help` | Reads `LCEDA-Pro functions --help`; does not inspect a session |
 
 No MCP tools currently expose:
 
@@ -70,7 +72,7 @@ For a local protocol smoke test, use MCP Inspector in another terminal:
 npx -y @modelcontextprotocol/inspector
 ```
 
-Connect the Inspector to the local endpoint and verify that only the two tools above are listed. Call `companion.health` and `companion.eda.doc_api` for a known class. Do not call any tool against a private project; these two tools do not accept a project/session identifier.
+Connect the Inspector to the local endpoint and verify that only the four read-only tools above are listed. Call `companion.health` and `companion.eda.doc_api` for a known class. Do not call any tool against a private project; these two tools do not accept a project/session identifier.
 
 Stop the server with Ctrl-C. No LaunchAgent is installed by this procedure.
 
@@ -98,7 +100,7 @@ If Platform permissions, API key availability, or usage quota blocks the tunnel,
 
 ## Acceptance criteria
 
-- Only two read-only tools are exposed.
+- Only four read-only tools are exposed.
 - Server listens on loopback, not a public interface.
 - No operation accepts a caller-selected executable, working directory, project path, environment, arbitrary CLI flags, or script.
 - Subprocess uses argument vectors and `shell=False`, bounded timeout, and a minimal environment.

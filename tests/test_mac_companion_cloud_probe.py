@@ -85,10 +85,32 @@ class CloudProbeTests(unittest.TestCase):
             read_approved_task(self.task_id, self.commit, self.digest, self.github)
 
     def test_other_operation_rejected(self):
-        self.operation = "eda.version"
+        self.operation = "shell.exec"
         self.setup_task()
         with self.assertRaisesRegex(ProbeError, "only"):
             read_approved_task(self.task_id, self.commit, self.digest, self.github)
+
+    def test_help_operation_output_is_bounded_and_redacted(self):
+        output = "invoke help\n" + ("x" * 14000)
+        result = safe_result(self.task_id, self.commit, "0" * 64,
+                             {"status": "success", "exit_code": 0,
+                              "stdout_redacted": output, "stderr_redacted": ""},
+                             "eda.invoke_help")
+        self.assertEqual(result["operation"], "eda.invoke_help")
+        self.assertEqual(len(result["output_redacted"]), 12000)
+        self.assertEqual(result["bridge_health"], "unknown")
+
+    def test_help_operation_round_trip(self):
+        self.operation = "eda.invoke_help"
+        self.setup_task()
+        run = Mock(return_value={"status": "success", "exit_code": 0,
+                                 "stdout_redacted": "Usage: invoke --session <id> --code-file <file>",
+                                 "stdout_sha256": "d" * 64})
+        result = run_once(self.task_id, self.commit, self.digest, self.state,
+                          github_call=self.github, run=run)
+        run.assert_called_once_with("eda.invoke_help", {})
+        self.assertEqual(result["operation"], "eda.invoke_help")
+        self.assertIn("invoke --session", result["output_redacted"])
 
     def test_unknown_diagnostic_shape_not_reported_as_healthy(self):
         result = safe_result(self.task_id, self.commit, "0" * 64,
