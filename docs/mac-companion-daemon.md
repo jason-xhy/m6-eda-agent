@@ -62,3 +62,14 @@ The private control repository contains two trusted, read-only tasks awaiting Da
 Both commits were checked to have author and committer `jason-xhy`, and each manifest's `requested_by_commit` matches its commit's parent. Expiry: 2026-12-12 00:00 UTC. The tasks execute only fixed CLI help commands; no editor session is enumerated and no project is accessed.
 
 Once the foreground daemon is started, it will discover and publish these tasks automatically. Previously completed A-DOCTOR tasks share the same local ledger and will not be replayed.
+
+
+## Reliable transport improvements — F002
+
+- `mac_companion/delivery.py` adds a reusable local SQLite delivery queue with idempotent enqueue, atomic claims, verified receipts, bounded exponential retry for definite non-delivery, and an `unknown` quarantine for ambiguous sends.
+- The queue enforces a private state directory (0700) and database file (0600).
+- `mac_companion/cloud_probe.github()` now retries transient/time-out GET requests up to three attempts with bounded backoff. It does not automatically retry PUT.
+- GitHub result PUT still uses read-after-write reconciliation: only byte-identical existing content is accepted after an ambiguous response; conflicts are never overwritten.
+- The queue is not yet wired into Daemon B's ChatGPT UI message submission. The UI sender must never automatically resubmit after an ambiguous click/timeout; it must reconcile the visible conversation first.
+- CI run `48428373310` passed at commit `2d8d0a3ced876a919b11010dd1fc421276245120`: base suite 187 collected (175 passed, 12 skipped), MCP contract passed, updater contract passed.
+- No LaunchAgent is installed and no daemon is running persistently.
