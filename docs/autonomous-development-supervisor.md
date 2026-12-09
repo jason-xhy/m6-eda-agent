@@ -76,3 +76,10 @@ Two defects were found and fixed from CI evidence before this passing run: task 
 ## Follow-up hardening and CI
 
 At commit `6c8c59c3d6c5f818d2e8ff7ac2424b8e6a00bd46`, GitHub Actions run `48432458522` passed all three jobs. The main suite collected 203 tests (191 passed, 12 optional-dependency skips). Follow-up hardening validates actor argument types and prevents an interrupted task from being resumed after its maximum attempt count has been exhausted.
+
+
+## D004 intake integration
+
+`mac_orchestrator/poll_once.py` now imports authenticated, schema-validated D004 manifests into the generic F003 supervisor database (override with `M6_SUPERVISOR_DB`; default is the user's Application Support directory). The mapping preserves repository/branch, ChatGPT UI backend, read-only mode, allowed capability IDs, source commit, manifest digest, runtime/tool-call bounds, objective and acceptance criteria.
+
+Exact duplicate imports are idempotent. Reusing a task ID with changed content is rejected. The existing B SQLite registry is no longer the canonical task store for this poll path; F003 is. This intake still creates no ChatGPT session and sends no prompt. The UI session lifecycle remains a separate pending integration.
