@@ -29,6 +29,7 @@ Factory Core owns project-neutral task, capability, policy, execution and eviden
 - `ExecutionEvidence` is an integrity digest, not a digital signature or proof that the adapter behaved honestly.
 - No capability can write project data in the default policy. A future approval service must bind an authenticated approver to task ID, exact capability, argument digest, project revision and expiry; this package does not implement that.
 - Adapter code is trusted code and must be separately reviewed, versioned and installed. Dynamic third-party plugin loading is intentionally out of scope for v1.
+- A first generic `workspace.files.inventory` adapter is available for `software` projects. It lists bounded file metadata only, skips common secret files, excludes build/dependency/VCS folders, does not read file contents, and never follows symlinks.
 
 ## Application integration
 
@@ -43,4 +44,4 @@ python3 -m unittest tests.test_factory_core -v
 python3 -m unittest discover -s tests -v
 ```
 
-This is a generic contract/runtime test only; it does not claim real EDA integration or autonomous self-evolution. CI run `48355329140` passed 71 tests on 2026-12-09/10.
+This includes generic contract/runtime tests plus a read-only software workspace adapter tested against temporary fixture directories. CI run `48362670030` passed 76 tests. It does not claim real EDA integration or autonomous self-evolution.

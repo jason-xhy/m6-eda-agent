@@ -32,3 +32,10 @@ Do not bulk-move existing M6 modules. Do not turn application data schemas into 
 Commit: `caddb87355d4c18216be3a03c9aa0f5c4fd34398` (branch `factory/core-v1`).
 
 The initial project-neutral contracts, explicit capability registry, fail-closed read-only policy and synchronous runtime are implemented. CI run `48355329140` passed 71 tests. This is a first kernel increment, not a production autonomous Factory. No integration with Mac Companion or M6 EDA runtime has been merged into Core yet.
+
+
+## Second project-type adapter
+
+A generic `workspace.files.inventory` capability is implemented in `factory_core/adapters/workspace.py`. It is scoped by `ProjectDescriptor.root` and `ExecutionContext.workspace_root`, refuses scope escapes and symlinks, excludes common secret files and VCS/dependency directories, and returns bounded file metadata without reading file contents.
+
+CI run `48362670030` passed 76 tests. This demonstrates that a non-EDA software project can use the same Core runtime without importing M6 EDA logic. It is still fixture-based validation; a real repository pilot remains a separate acceptance step.
