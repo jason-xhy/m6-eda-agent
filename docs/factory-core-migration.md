@@ -1,0 +1,27 @@
+# Factory Core migration plan
+
+## Current code classification
+
+| Existing code | Intended ownership | Notes |
+|---|---|---|
+| `m6eda/model.py`, `snapshot.py` | M6 EDA application data adapter | EDA-specific normalized data; do not move into Core |
+| `m6eda/audit.py`, `connectivity.py`, `plan.py` | M6 EDA application capabilities | Domain rules stay in M6 app |
+| `m6eda/capabilities.py` | M6 EDA capability adapter | Later wrap through the generic Capability protocol |
+| `m6eda/agent.py` | Candidate orchestration logic | Keep current behavior until generic runtime parity tests exist |
+| `m6eda/policy.py`, `config.py` | Application policy/config adapters | Map to Core policy/config contracts; do not delete yet |
+| `mac_companion/*` | Local execution infrastructure | Daemon A implementation, not Factory Core |
+| `mac_orchestrator/*` | Session orchestration infrastructure | Daemon B implementation, not Factory Core |
+| `factory/*` | Governance bootstrap | Existing F001 PR remains separate and unmerged |
+| `factory_core/*` | Project-neutral execution kernel | New reusable contract/runtime layer |
+
+## Migration phases
+
+1. Add project-neutral task, project, capability and evidence contracts.
+2. Add explicit capability registry and fail-closed read-only policy.
+3. Build a compatibility adapter for existing M6 EDA capabilities without changing their behavior.
+4. Add generic task ledger, cancellation, concurrency control and audit transport.
+5. Move trusted agent orchestration behind Core interfaces only after behavior-preserving tests.
+6. Add signed updater/bootstrap independent from worker.
+7. Add a second unrelated application (e.g. a read-only software repository audit) and verify Core reuse without modifying Core code.
+
+Do not bulk-move existing M6 modules. Do not turn application data schemas into universal abstractions prematurely. Keep F001 governance PR and H001 hardware validation independent.
