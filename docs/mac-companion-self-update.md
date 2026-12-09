@@ -1,6 +1,6 @@
 # D003 — Companion Self-Update and Recovery Protocol
 
-Status: design and acceptance contract. No self-update code is activated by this document. The current Companion is a one-shot prototype, not a persistent daemon.
+Status: signed manifest verification and safe artifact staging are implemented as inactive library code. No production key is pinned, no release has been activated, no worker has been restarted, and no LaunchAgent is installed.
 
 ## 1. Desired behavior
 
@@ -143,3 +143,24 @@ Each update proposal must cite the failing task ID, exact worker version, releva
 - Failed healthcheck triggers rollback.
 - Cloud task alone cannot activate a release or alter trusted public keys.
 - Update cannot target arbitrary filesystem paths or change unrelated Mac configuration.
+
+
+## Implementation evidence — staging only
+
+Implemented:
+- `mac_companion/update_manifest.py`: strict schema, duplicate-key rejection, canonical JSON, semantic-version monotonicity, minimum updater version, platform and expiry validation, Ed25519 signature verification.
+- `mac_companion/updater.py`: artifact digest validation; bounded archive inspection; rejects path traversal, symlinks, hardlinks, devices, FIFOs, duplicate paths and unexpected top-level paths; extracts only regular files/directories with restrictive permissions; atomically stages into a versioned directory.
+- `requirements-updater.txt`: optional `cryptography` dependency.
+- `tests/test_mac_companion_updater.py`: uses ephemeral test keys only; no production key or private signing material is stored in the repository.
+
+The staging API returns `activated: false`. It does not change an active pointer, overwrite the running worker, restart a process, alter LaunchAgents, or access EDA projects. The production public key must be pinned by a separately trusted bootstrap step. Builder/ChatGPT cannot choose or replace this key.
+
+Still missing:
+1. An immutable production release publisher and a trusted signer outside the Mac worker/Builder.
+2. A local-only approval token bound to release ID, manifest digest, current version, expiry and user identity.
+3. A separate bootstrap updater/supervisor not replaceable by the worker.
+4. Atomic active-version pointer switch and restart through a fixed supervisor entry point.
+5. Post-restart health check, stability window and automatic rollback to the previous known-good version.
+6. Fault-injection and independent security review.
+
+Until all six are complete and tested, A cannot claim autonomous self-update. The foreground Daemon A can poll and execute fixed read-only CLI tasks, but it is not installed as a background service and cannot upgrade itself.
