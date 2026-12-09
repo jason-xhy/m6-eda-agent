@@ -9,6 +9,7 @@ import argparse
 import base64
 import hashlib
 import json
+import logging
 import re
 import signal
 import threading
@@ -22,6 +23,7 @@ from mac_companion.cloud_probe import (
 
 _TASK_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,79}\.json$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
+_LOG = logging.getLogger("m6.mac_companion.daemon")
 
 
 def _task_commits(task_id: str, github_call=github) -> tuple[str, str]:
@@ -131,14 +133,20 @@ def run_forever(state: Path, *, interval: int = 30, max_tasks: int = 10,
     event = stop or threading.Event()
     while not event.is_set():
         try:
-            poll(state, max_tasks=max_tasks)
-        except Exception:
-            # Fail closed and continue with bounded polling; no remote command is run.
-            pass
+            summary = poll(state, max_tasks=max_tasks)
+            _LOG.info(
+                "poll complete discovered=%d published=%d duplicates=%d blocked=%d",
+                summary.get("discovered", 0), len(summary.get("published", [])),
+                len(summary.get("duplicates", [])), len(summary.get("blocked", [])),
+            )
+        except Exception as exc:
+            # Do not log exception text; it may contain paths or remote content.
+            _LOG.error("poll blocked error_type=%s", type(exc).__name__)
         event.wait(interval)
 
 
 def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true", help="poll once and exit")
     parser.add_argument("--interval", type=int, default=30)

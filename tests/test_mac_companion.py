@@ -202,3 +202,20 @@ class RunnerTests(unittest.TestCase):
             _mark_task_published(ledger, "H001-API-003")
             with self.assertRaises(TaskError):
                 _claim_task(ledger, "H001-API-003", "b" * 64)
+
+    def test_execute_manifest_does_not_rerun_saved_result_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox, outbox, ledger, cli = root/"task.json", root/"result.json", root/"ledger.sqlite", root/"cli"
+            cli.write_text("placeholder")
+            inbox.write_bytes(manifest())
+            digest = hashlib.sha256(inbox.read_bytes()).hexdigest()
+            _claim_task(ledger, "H001-API-001", digest)
+            saved = root / "saved.json"
+            saved.write_text('{"status":"success"}')
+            from mac_companion.runner import _mark_task_executed, _sha
+            _mark_task_executed(ledger, "H001-API-001", saved, _sha(saved.read_bytes()))
+            with patch("mac_companion.runner.subprocess.run") as run:
+                result = execute_manifest(inbox, outbox, cli=str(cli), ledger=ledger)
+            self.assertEqual(result["status"], "rejected_or_error")
+            run.assert_not_called()

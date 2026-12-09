@@ -40,10 +40,12 @@ def github(method: str, endpoint: str, body: dict | None = None):
     args = [gh, "api", "--hostname", "github.com", "--method", method, endpoint]
     if body is not None:
         args += ["--input", "-"]
+    safe_env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "LC_ALL") if key in os.environ}
+    safe_env.update({"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
     result = subprocess.run(
         args, input=json.dumps(body) if body is not None else None,
         capture_output=True, text=True, check=False, timeout=30, shell=False,
-        env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"},
+        cwd="/", env=safe_env,
     )
     if result.returncode != 0:
         raise ProbeError("GitHub request failed; inspect local authentication and repository access")

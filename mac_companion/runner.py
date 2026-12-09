@@ -154,7 +154,9 @@ def execute_manifest(inbox: Path, outbox: Path, *, cli: str = DEFAULT_CLI,
         task, task_digest = parse_task(raw)
         task_id = task["task_id"]
         if ledger is not None:
-            _claim_task(ledger, task_id, task_digest)
+            claim = _claim_task(ledger, task_id, task_digest)
+            if claim["status"] != "claimed":
+                raise TaskError("task has a saved result; use the cloud publisher recovery path")
             claimed = True
         if not Path(cli).is_absolute() or not Path(cli).is_file():
             raise TaskError("configured CLI path unavailable")

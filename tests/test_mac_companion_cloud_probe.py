@@ -172,3 +172,19 @@ class CloudProbeTests(unittest.TestCase):
         self.assertEqual(result["execution_status"], "success")
         run.assert_called_once()
         self.assertEqual(attempts["put"], 2)
+
+    def test_github_cli_environment_excludes_model_api_tokens(self):
+        from mac_companion import cloud_probe
+        with unittest.mock.patch("mac_companion.cloud_probe.shutil.which", return_value="/usr/local/bin/gh"), \
+             unittest.mock.patch.dict("os.environ", {
+                 "PATH": "/usr/local/bin", "HOME": "/Users/test",
+                 "OPENAI_API_KEY": "must-not-inherit", "OTHER_SECRET": "must-not-inherit",
+             }, clear=True), \
+             unittest.mock.patch("mac_companion.cloud_probe.subprocess.run") as run:
+            run.return_value = Mock(returncode=0, stdout='{"login":"jason-xhy"}', stderr="")
+            cloud_probe.github("GET", "user")
+        kwargs = run.call_args.kwargs
+        self.assertEqual(kwargs["cwd"], "/")
+        self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
+        self.assertNotIn("OTHER_SECRET", kwargs["env"])
+        self.assertEqual(kwargs["env"]["GH_PROMPT_DISABLED"], "1")
