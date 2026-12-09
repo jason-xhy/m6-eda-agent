@@ -13,3 +13,6 @@ m6eda.agent.run 已提供有限步数、工具白名单、审查结果及模型�
 
 ## 模型适配与案例预演
 provider.make_provider 接受注入的兼容客户端及模型名；真实 SDK/模型调用待验证。cases.rehearse 提供三个合成案例的机器可读结果，不代表真实工程验收。详见 docs/model-adapter.md。
+
+## 审批与证据
+新增 approval 与 evidence 模块，仅用于离线模拟。真实审批身份认证、文件备份、CLI 执行及恢复尚未实现；不可复用模拟审批作为真实写入授权。详见 docs/evidence-approval.md。
