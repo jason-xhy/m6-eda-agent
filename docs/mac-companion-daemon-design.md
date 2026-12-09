@@ -135,3 +135,20 @@ The operator ran the explicitly pinned, one-shot cloud probe at product commit `
 Root cause remains unconfirmed. Compare the same read-only probe in a logged-in Mac GUI Terminal against the SSH result before attributing the failure to the Companion, EDA, or the environment. Do not automatically restart the EDA application, touch existing projects/sessions, change macOS security settings, or increase the timeout without evidence.
 
 The next source revision adds elapsed time, configured timeout, SSH-context boolean, partial-output hashes when available, and explicit Bridge health derived from completed doctor results. It also prevents a CLI exit code of zero alone from being treated as healthy. It exposes no raw timeout output, network addresses or environment values in the cloud envelope. These are diagnostic improvements, not a verified repair of the actual timeout. No LaunchAgent or self-update is enabled.
+
+
+## Second real EDA doctor run — GUI Terminal comparison
+
+Operator confirmed running task `A-DOCTOR-002` from the logged-in Mac GUI Terminal (not SSH). The private outbox result at control-repository commit `7b47a0cfce04389f4556ee6e14f9b1ef9ad7e91c` records:
+
+- Task manifest commit: `93b6c11200adf73820305e3444416902c6fcf00f`.
+- Task SHA-256: `ad8f0b9ae172fe38de80e366f7985123931b8b33e27773af76b0b0ac6557883f`.
+- Execution status: `success`; CLI exit code: 0.
+- Elapsed time: 1,068 ms; configured timeout: 20 seconds.
+- `ssh_session: false`.
+- `bridge_connected: false`; `bridge_health: degraded`.
+- `version_match` and `result_channel` are null/unknown.
+
+Comparison with A-DOCTOR-001 (SSH) shows the EDA CLI doctor timed out in the SSH execution context, but completed quickly from the GUI Terminal while reporting that the Bridge was disconnected. This strongly localizes the timeout difference to execution context, while the underlying Bridge-disconnected state remains unexplained. Do not claim the Bridge is healthy based only on CLI exit code 0.
+
+Next diagnostic must inspect the exact local output of `LCEDA-Pro doctor` and the EDA app/Bridge state in the GUI session. Do not open any private project, close existing sessions, restart/kill the EDA app, change firewall/security settings, or increase timeouts without a separate approved plan. The task and SQLite ledger are already completed; do not replay A-DOCTOR-002.
