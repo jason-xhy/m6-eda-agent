@@ -75,7 +75,10 @@ def read_approved_task(task_id: str, commit: str, digest: str, github_call=githu
         raise ProbeError("invalid task encoding") from exc
     if len(raw) != metadata["size"] or hashlib.sha256(raw).hexdigest() != digest:
         raise ProbeError("task digest mismatch")
-    task, actual = parse_task(raw)
+    try:
+        task, actual = parse_task(raw)
+    except TaskError as exc:
+        raise ProbeError("task manifest rejected by local protocol") from exc
     if task["task_id"] != task_id or task["operation"] not in ALLOWED_OPERATIONS:
         raise ProbeError("task operation is not allowlisted for read-only discovery")
     source = github_call("GET", f"repos/{REPO}/commits/{commit}")
