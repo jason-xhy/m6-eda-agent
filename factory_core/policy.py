@@ -64,7 +64,13 @@ class ExecutionPolicy:
             expires = datetime.fromisoformat(approval.expires_at.replace("Z", "+00:00"))
             if issued > now or expires <= now:
                 raise PolicyDenied("APPROVAL_EXPIRED_OR_NOT_YET_VALID")
-            if self.approval_verifier is None or not self.approval_verifier(approval):
+            if self.approval_verifier is None:
+                raise PolicyDenied("APPROVAL_NOT_AUTHENTICATED")
+            try:
+                verified = self.approval_verifier(approval)
+            except Exception as exc:
+                raise PolicyDenied("APPROVAL_VERIFIER_ERROR") from exc
+            if verified is not True:
                 raise PolicyDenied("APPROVAL_NOT_AUTHENTICATED")
         if capability.project_types and task.project.project_type not in capability.project_types:
             raise PolicyDenied("PROJECT_TYPE_NOT_SUPPORTED")
