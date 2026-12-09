@@ -1,0 +1,145 @@
+# D003 — Companion Self-Update and Recovery Protocol
+
+Status: design and acceptance contract. No self-update code is activated by this document. The current Companion is a one-shot prototype, not a persistent daemon.
+
+## 1. Desired behavior
+
+When ChatGPT determines from execution evidence that a failure is caused by the Companion itself (rather than EDA, network, permissions, user data, or an invalid task), it may prepare a new Companion release. The Mac side can discover, verify, stage, and install that release, then restart and report its new version.
+
+This is controlled self-maintenance, not unrestricted self-modifying code.
+
+## 2. Mandatory trust boundary
+
+The running worker must NOT directly overwrite its own executable/source while processing a cloud task. The update path is a separate, small, locally installed updater/supervisor with a narrower responsibility.
+
+Roles:
+
+- **ChatGPT planner:** diagnoses evidence, proposes a release, prepares release notes and expected tests. It cannot sign a release using the Mac's private key.
+- **GitHub release/inbox:** stores immutable versioned artifact, manifest, signature and changelog.
+- **Local updater:** verifies provenance and integrity, stages candidate, runs offline tests, swaps versions atomically, and rolls back if health checks fail.
+- **Companion worker:** executes allowlisted tasks; it cannot change updater trust roots, signature policy, or its own updater.
+
+## 3. Signed update manifest
+
+The update manifest is canonical JSON with exact fields:
+
+```json
+{
+  "schema_version": "1",
+  "release_id": "companion-0.2.0",
+  "target": "macos-arm64",
+  "artifact": "companion-0.2.0.tar.gz",
+  "artifact_sha256": "<64 lowercase hex>",
+  "signature": "companion-0.2.0.sig",
+  "min_updater_version": "0.1.0",
+  "from_versions": ["0.1.0"],
+  "healthcheck": "companion.selftest",
+  "created_at": "<UTC ISO-8601>",
+  "expires_at": "<UTC ISO-8601>"
+}
+```
+
+The signature covers the exact canonical manifest bytes plus artifact digest, and is verified against a public key pinned locally during initial installation. The private signing key is never stored on the Mac daemon, in GitHub repository secrets exposed to CI, or in a task manifest. Key rotation requires a separately approved updater trust-root transition.
+
+A SHA-256 digest alone is not authenticity. A Git commit SHA alone is not a release signature. Unsigned, expired, wrong-platform, unknown-key, downgrade, replayed, or unapproved releases are rejected.
+
+## 4. Update state machine
+
+```text
+IDLE
+  -> OFFER_RECEIVED
+  -> MANIFEST_VALIDATED
+  -> SIGNATURE_VERIFIED
+  -> ARTIFACT_DOWNLOADED
+  -> HASH_VERIFIED
+  -> STAGED
+  -> LOCAL_TESTS_PASSED
+  -> AWAITING_LOCAL_APPROVAL
+  -> BACKUP_CREATED
+  -> INSTALLING
+  -> RESTARTING
+  -> HEALTHCHECK_PASSED
+  -> COMMITTED
+
+Any failure after BACKUP_CREATED:
+  -> ROLLBACK
+  -> RESTART_OLD_VERSION
+  -> REPORT_FAILURE
+```
+
+The default policy is **stage then request local approval**. Automatic installation may be enabled only later by explicit user policy, and only for a signed release from an already trusted key, compatible version, passing tests, and no privilege increase. The user can always disable updates.
+
+## 5. Atomic install and rollback
+
+- Install each version into a separate immutable version directory.
+- Never patch the currently running source tree in place.
+- Verify artifact path traversal, symlinks, file types, file count, expanded size, and allowed file list before extraction.
+- Stage on the same filesystem as the install root.
+- Run tests in a sandboxed, unprivileged subprocess with no EDA project mounts and no secrets.
+- Preserve previous known-good version and its manifest/signature.
+- Switch a small active-version pointer atomically (rename/replace), not by partially copying files over a live installation.
+- Restart via a fixed supervisor entry point, not task-supplied commands.
+- Require post-restart self-test and a short stability window before deleting old versions.
+- On crash, failed healthcheck, or timeout, supervisor restores the previous pointer and restarts the previous version.
+- Keep at least two known-good versions and a bounded rollback history.
+
+## 6. Update task schema and permissions
+
+The normal task runner's operations remain limited to read-only EDA/metadata actions. Update offers are a separate message type handled only by the updater.
+
+A task can request:
+- `update.check`: fetch metadata only.
+- `update.stage`: download and verify a release, but do not activate it.
+- `update.activate`: accepted only after local approval token/state created by a local user interaction; never from a plain ChatGPT manifest alone.
+- `update.rollback`: local supervisor recovery action; cloud can request diagnosis but cannot force arbitrary paths or versions.
+
+The worker cannot invoke `update.activate` directly. It can only notify the supervisor of a verified staged release.
+
+## 7. Failure attribution and diagnosis
+
+ChatGPT should classify a failed task before proposing a daemon update:
+
+- `companion_defect`: protocol/parser/ledger/runner defect, reproducible with a minimal fixture.
+- `environment_failure`: missing CLI, permissions, disk full, OS incompatibility.
+- `eda_failure`: EDA Bridge/API/project error.
+- `task_failure`: invalid, expired, unsupported, or unauthorized task.
+- `transport_failure`: GitHub/network/auth/rate-limit issue.
+- `unknown`: insufficient evidence.
+
+Only `companion_defect` may generate an update proposal. All other categories should generate diagnostics or a blocked result, not a code update.
+
+Each update proposal must cite the failing task ID, exact worker version, relevant sanitized output hashes, reproduction test, root cause, changed files, test results, security impact, and rollback plan.
+
+## 8. Audit and anti-loop controls
+
+- Every release has a unique ID and monotonically increasing version.
+- The updater stores installed version, manifest digest, signer key ID, install time and prior version locally.
+- A release ID can be attempted only once unless a local user resets the failed-attempt record.
+- Failed releases are quarantined; do not repeatedly retry them.
+- Limit update checks and downloads; reject oversized artifacts.
+- Do not update while EDA sessions are performing writes; current release policy remains read-only.
+- Never automatically update the EDA application, user projects, Python runtime, shell profile, LaunchAgents, SSH keys, Git credentials, or system configuration.
+- Update logs are sanitized before cloud upload.
+- Independent evaluator reviews every updater change; no self-approval.
+
+## 9. Rollout
+
+1. Implement manifest schema validation and release-state database tests.
+2. Implement signature verification against a pinned public key.
+3. Implement safe archive inspection and staging into a versioned directory.
+4. Implement local approval UI/CLI and atomic activation helper.
+5. Implement supervisor restart and rollback tests using a dummy worker, not EDA.
+6. Run independent security review and fault-injection tests.
+7. Only then request explicit approval to install/enable a LaunchAgent.
+8. First production update is manual, staged, locally approved, and rollback-tested.
+
+## 10. Acceptance tests
+
+- Tampered manifest/artifact/signature rejected.
+- Wrong platform, unknown signer, expired release, downgrade, replay rejected.
+- Archive traversal, symlink escape, oversized archive, unexpected file rejected.
+- Existing worker remains intact if staging or tests fail.
+- Power loss/crash at each transition recovers to old or new complete version, never a partial tree.
+- Failed healthcheck triggers rollback.
+- Cloud task alone cannot activate a release or alter trusted public keys.
+- Update cannot target arbitrary filesystem paths or change unrelated Mac configuration.
