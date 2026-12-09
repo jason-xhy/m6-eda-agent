@@ -26,3 +26,12 @@
 ## 离线验证
 
 报名审核已通过（2026-12-09，用户提供通知）。运行 `python -m unittest discover -s tests -v`；Mac 上运行 `python scripts/mac_probe.py` 检查 CLI 帮助。当前仅支持规范化数据的基础审查，不支持真实工程解析或改版。
+
+## 离线演示（合成数据，不是 EDA 工程）
+
+```bash
+python -m m6eda audit examples/synthetic-demo.json
+python -m m6eda plan examples/synthetic-demo.json --side schematic --ref R1 --footprint 0805
+python -m unittest discover -s tests -v
+```
+审查输出 JSON；退出码 0 表示命令执行成功，不表示无发现。输入错误返回 2。改版计划仅供审批，simulate 模块只修改内存副本，不执行 EDA 写入。真实 CLI 接入仍待验证。
