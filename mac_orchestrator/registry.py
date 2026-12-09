@@ -55,7 +55,7 @@ def claim_task(path: Path, *, task_id: str, manifest_sha256: str, backend: str) 
         raise OrchestratorTaskError("invalid task_id")
     if not isinstance(manifest_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", manifest_sha256):
         raise OrchestratorTaskError("invalid manifest digest")
-    if backend not in {"chatgpt_ui", "openai_api"}:
+    if not isinstance(backend, str) or backend not in {"chatgpt_ui", "openai_api"}:
         raise OrchestratorTaskError("invalid session backend")
     db = _connect(path)
     try:
