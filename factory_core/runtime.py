@@ -6,7 +6,7 @@ from threading import Lock
 from typing import Any, Mapping
 
 from factory_core.contracts import (
-    ExecutionContext, ExecutionEvidence, ExecutionResult, TaskSpec, digest_json,
+    ApprovalGrant, ExecutionContext, ExecutionEvidence, ExecutionResult, TaskSpec, digest_json,
 )
 from factory_core.policy import ExecutionPolicy, PolicyDenied
 from factory_core.registry import CapabilityRegistry
@@ -29,6 +29,7 @@ class FactoryRuntime:
         context: ExecutionContext,
         capability_name: str,
         arguments: Mapping[str, Any],
+        approval: ApprovalGrant | None = None,
     ) -> ExecutionResult:
         if context.task_id != task.task_id or context.project != task.project:
             raise ValueError("execution context does not match task")
@@ -43,7 +44,7 @@ class FactoryRuntime:
         try:
             with self._lock:
                 call_count = self._calls.get(task.task_id, 0)
-                self.policy.authorize(task, capability.spec, call_count)
+                self.policy.authorize(task, capability.spec, call_count, args_digest, approval)
                 self._calls[task.task_id] = call_count + 1
             capability.validate_arguments(args)
         except PolicyDenied as exc:

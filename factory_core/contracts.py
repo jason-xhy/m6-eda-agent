@@ -97,6 +97,7 @@ class TaskSpec:
     allowed_capabilities: tuple[str, ...]
     acceptance_criteria: tuple[str, ...]
     max_calls: int = 20
+    builder_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.task_id, str) or not _ID.fullmatch(self.task_id):
@@ -115,6 +116,8 @@ class TaskSpec:
             raise ContractError("invalid acceptance criteria")
         if type(self.max_calls) is not int or not 1 <= self.max_calls <= 500:
             raise ContractError("max_calls must be between 1 and 500")
+        if self.builder_id is not None and (not isinstance(self.builder_id, str) or not _ID.fullmatch(self.builder_id)):
+            raise ContractError("invalid builder ID")
 
 
 @dataclass(frozen=True)
@@ -177,3 +180,47 @@ class ExecutionResult:
             raise ContractError("invalid execution error code")
         if self.data is not None:
             canonical_json(dict(self.data))
+
+
+@dataclass(frozen=True)
+class ApprovalGrant:
+    """Single-invocation approval binding; authenticity requires a trusted verifier."""
+    approval_id: str
+    task_id: str
+    project_id: str
+    project_revision: str
+    capability: str
+    arguments_sha256: str
+    builder_id: str
+    evaluator_id: str
+    approver_id: str
+    issued_at: str
+    expires_at: str
+
+    def __post_init__(self) -> None:
+        for field_name in ("approval_id", "task_id", "project_id", "builder_id",
+                           "evaluator_id", "approver_id"):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or not _ID.fullmatch(value):
+                raise ContractError(f"invalid approval {field_name}")
+        if not isinstance(self.project_revision, str) or not self.project_revision or len(self.project_revision) > 256:
+            raise ContractError("invalid approval project revision")
+        if not isinstance(self.capability, str) or not _NAME.fullmatch(self.capability):
+            raise ContractError("invalid approval capability")
+        if not isinstance(self.arguments_sha256, str) or not _SHA256.fullmatch(self.arguments_sha256):
+            raise ContractError("invalid approval argument digest")
+        if len({self.builder_id, self.evaluator_id, self.approver_id}) != 3:
+            raise ContractError("builder, evaluator and approver must be distinct")
+        parsed = []
+        for value in (self.issued_at, self.expires_at):
+            if not isinstance(value, str):
+                raise ContractError("approval timestamps must be ISO-8601 strings")
+            try:
+                stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ContractError("invalid approval timestamp") from exc
+            if stamp.tzinfo is None:
+                raise ContractError("approval timestamps require timezone")
+            parsed.append(stamp)
+        if parsed[1] <= parsed[0]:
+            raise ContractError("approval expiry must follow issue time")

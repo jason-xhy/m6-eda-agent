@@ -1,7 +1,7 @@
 import unittest
 
 from factory_core.contracts import (
-    CapabilitySpec, ExecutionContext, ProjectDescriptor, RiskLevel, TaskSpec,
+    ApprovalGrant, CapabilitySpec, ExecutionContext, ProjectDescriptor, RiskLevel, TaskSpec, digest_json,
 )
 from factory_core.policy import ExecutionPolicy
 from factory_core.registry import CapabilityRegistry
@@ -112,3 +112,113 @@ class FactoryCoreTests(unittest.TestCase):
     def test_project_root_must_be_absolute(self):
         with self.assertRaises(ValueError):
             ProjectDescriptor("demo-001", "demo", root="relative/path")
+
+    def test_write_capability_requires_independent_approval(self):
+        name = "demo.project.modify"
+        registry = CapabilityRegistry()
+        registry.register(DemoCapability(name=name, risk=RiskLevel.WORKSPACE_WRITE))
+        project = ProjectDescriptor("demo-write-001", "demo", "revision-9")
+        task = TaskSpec("task-write-001", "Modify a demo project", project,
+                        (name,), ("Verify approved modification",), builder_id="builder-1")
+        context = ExecutionContext(task.task_id, project, "/tmp/factory-workspace", "trace-write-001")
+        policy = ExecutionPolicy(
+            "write-with-approval", frozenset({name}),
+            frozenset({RiskLevel.READ_ONLY, RiskLevel.WORKSPACE_WRITE}),
+            approval_verifier=lambda grant: True,
+        )
+        result = FactoryRuntime(registry, policy).execute(task, context, name, {})
+        self.assertEqual(result.status, "denied")
+        self.assertEqual(result.error_code, "INDEPENDENT_APPROVAL_REQUIRED")
+
+    def test_valid_independent_approval_allows_scoped_write(self):
+        name = "demo.project.modify"
+        registry = CapabilityRegistry()
+        registry.register(DemoCapability(name=name, risk=RiskLevel.WORKSPACE_WRITE))
+        project = ProjectDescriptor("demo-write-002", "demo", "revision-9")
+        task = TaskSpec("task-write-002", "Modify a demo project", project,
+                        (name,), ("Verify approved modification",), builder_id="builder-1")
+        context = ExecutionContext(task.task_id, project, "/tmp/factory-workspace", "trace-write-002")
+        args = {}
+        approval = ApprovalGrant(
+            "approval-001", task.task_id, project.project_id, "revision-9", name,
+            digest_json(args), "builder-1", "evaluator-1", "approver-1",
+            "2026-12-09T00:00:00+00:00", "2027-12-09T00:00:00+00:00",
+        )
+        policy = ExecutionPolicy(
+            "write-with-approval", frozenset({name}),
+            frozenset({RiskLevel.READ_ONLY, RiskLevel.WORKSPACE_WRITE}),
+            approval_verifier=lambda grant: grant.approval_id == "approval-001",
+        )
+        result = FactoryRuntime(registry, policy).execute(task, context, name, args, approval)
+        self.assertEqual(result.status, "succeeded")
+
+    def test_approval_is_bound_to_exact_arguments(self):
+        name = "demo.project.modify"
+        registry = CapabilityRegistry()
+        registry.register(DemoCapability(name=name, risk=RiskLevel.WORKSPACE_WRITE))
+        project = ProjectDescriptor("demo-write-003", "demo", "revision-9")
+        task = TaskSpec("task-write-003", "Modify a demo project", project,
+                        (name,), ("Verify approved modification",), builder_id="builder-1")
+        context = ExecutionContext(task.task_id, project, "/tmp/factory-workspace", "trace-write-003")
+        approval = ApprovalGrant(
+            "approval-002", task.task_id, project.project_id, "revision-9", name,
+            digest_json({"detail": True}), "builder-1", "evaluator-1", "approver-1",
+            "2026-12-09T00:00:00+00:00", "2027-12-09T00:00:00+00:00",
+        )
+        policy = ExecutionPolicy(
+            "write-with-approval", frozenset({name}),
+            frozenset({RiskLevel.READ_ONLY, RiskLevel.WORKSPACE_WRITE}),
+            approval_verifier=lambda grant: True,
+        )
+        result = FactoryRuntime(registry, policy).execute(task, context, name, {}, approval)
+        self.assertEqual(result.status, "denied")
+        self.assertEqual(result.error_code, "APPROVAL_BINDING_MISMATCH")
+
+    def test_approval_verifier_is_mandatory_for_write(self):
+        name = "demo.project.modify"
+        registry = CapabilityRegistry()
+        registry.register(DemoCapability(name=name, risk=RiskLevel.WORKSPACE_WRITE))
+        project = ProjectDescriptor("demo-write-004", "demo", "revision-9")
+        task = TaskSpec("task-write-004", "Modify a demo project", project,
+                        (name,), ("Verify approved modification",), builder_id="builder-1")
+        context = ExecutionContext(task.task_id, project, "/tmp/factory-workspace", "trace-write-004")
+        approval = ApprovalGrant(
+            "approval-003", task.task_id, project.project_id, "revision-9", name,
+            digest_json({}), "builder-1", "evaluator-1", "approver-1",
+            "2026-12-09T00:00:00+00:00", "2027-12-09T00:00:00+00:00",
+        )
+        policy = ExecutionPolicy(
+            "write-without-verifier", frozenset({name}),
+            frozenset({RiskLevel.READ_ONLY, RiskLevel.WORKSPACE_WRITE}),
+        )
+        result = FactoryRuntime(registry, policy).execute(task, context, name, {}, approval)
+        self.assertEqual(result.error_code, "APPROVAL_NOT_AUTHENTICATED")
+
+    def test_approval_roles_must_be_independent(self):
+        with self.assertRaisesRegex(ValueError, "must be distinct"):
+            ApprovalGrant(
+                "approval-004", "task-write-005", "project-write-005", "revision-9",
+                "demo.project.modify", "a" * 64, "builder-1", "builder-1", "approver-1",
+                "2026-12-09T00:00:00+00:00", "2027-12-09T00:00:00+00:00",
+            )
+
+    def test_approval_cannot_apply_without_project_revision(self):
+        name = "demo.project.modify"
+        registry = CapabilityRegistry()
+        registry.register(DemoCapability(name=name, risk=RiskLevel.WORKSPACE_WRITE))
+        project = ProjectDescriptor("demo-write-006", "demo", None)
+        task = TaskSpec("task-write-006", "Modify a demo project", project,
+                        (name,), ("Verify approved modification",), builder_id="builder-1")
+        context = ExecutionContext(task.task_id, project, "/tmp/factory-workspace", "trace-write-006")
+        approval = ApprovalGrant(
+            "approval-006", task.task_id, project.project_id, "revision-9", name,
+            digest_json({}), "builder-1", "evaluator-1", "approver-1",
+            "2026-12-09T00:00:00+00:00", "2027-12-09T00:00:00+00:00",
+        )
+        policy = ExecutionPolicy(
+            "write-with-approval", frozenset({name}),
+            frozenset({RiskLevel.READ_ONLY, RiskLevel.WORKSPACE_WRITE}),
+            approval_verifier=lambda grant: True,
+        )
+        result = FactoryRuntime(registry, policy).execute(task, context, name, {}, approval)
+        self.assertEqual(result.error_code, "APPROVAL_BINDING_MISMATCH")
