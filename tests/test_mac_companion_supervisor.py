@@ -19,15 +19,17 @@ class SupervisorTests(unittest.TestCase):
         self.db = Path(self.tmp.name) / "private" / "supervisor.sqlite3"
 
     def create(self, task_id="EDA-001", **kwargs):
-        return create_task(
-            self.db, task_id=task_id, project_id="public-demo",
-            kind="engineering", title="Read demo design",
-            objective="Implement a bounded read-only extractor.",
-            acceptance_criteria=["Extract schematic components", "Preserve source version"],
-            payload={"scope": "public-synthetic-demo"},
-            required_capabilities=["eda.doc_api", "eda.invoke"],
-            **kwargs,
-        )
+        options = {
+            "project_id": "public-demo",
+            "kind": "engineering",
+            "title": "Read demo design",
+            "objective": "Implement a bounded read-only extractor.",
+            "acceptance_criteria": ["Extract schematic components", "Preserve source version"],
+            "payload": {"scope": "public-synthetic-demo"},
+            "required_capabilities": ["eda.doc_api", "eda.invoke"],
+        }
+        options.update(kwargs)
+        return create_task(self.db, task_id=task_id, **options)
 
     def test_create_task_is_durable_and_payload_is_digest_checked(self):
         task = self.create()
