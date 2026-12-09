@@ -1,0 +1,62 @@
+# F003 — Autonomous Development Supervisor
+
+Status: first durable supervisor state engine implemented and CI-tested. It is not a running background service and does not itself perform model inference, create ChatGPT sessions, execute arbitrary code, or install/update daemons.
+
+## Purpose
+
+F003 makes engineering work resumable across ChatGPT conversation endings, Mac restarts, and transport interruptions. It owns the durable task backlog and state transitions. It delegates reasoning to an authorized ChatGPT Chat session and execution to an independently authorized Builder/adapter.
+
+The supervisor is project-agnostic: a task carries a project ID, task kind, objective, acceptance criteria, constraints, required capability IDs, and declarative JSON payload. It does not carry shell commands, scripts, arbitrary executable paths, or dynamic code.
+
+## Implemented state engine
+
+Module: \`mac_companion/supervisor.py\`.
+
+- SQLite WAL with FULL synchronous mode.
+- Private state directory 0700 and database 0600.
+- Canonical JSON and SHA-256 payload/checkpoint/evidence/event digests.
+- Task backlog with project scope, priority, capability requirements, dependencies, approval flag, and bounded attempt count.
+- Deterministic scheduler: priority descending, then creation order and task ID.
+- Explicit approval state; tasks requiring approval are not claimable until an external approver approves.
+- Builder identity and workspace are recorded on each claim.
+- Leases and heartbeats; expired work becomes \`interrupted\`, never silently replayed.
+- Checkpoints are accepted only from the current lease owner.
+- Builder submits evidence; independent Evaluator must have a different identity and workspace.
+- Evaluation pass completes a task; changes requested requeues within the attempt limit; rejection/exhaustion fails.
+- Dependency completion unlocks downstream tasks; dependency failure blocks them.
+- Append-only event history with per-event SHA-256 integrity checks.
+- Cancellation is allowed only before active execution.
+
+## State flow
+
+\`\`\`text
+create -> waiting_approval -> approve -> queued -> ready -> running
+                                      ^                    |
+                                      |                    v
+                                  changes_requested <- awaiting_evaluation
+                                                           |
+                                      passed -> completed <-+
+                                      rejected/exhausted -> failed
+
+running --lease expiry--> interrupted --explicit reconcile--> queued
+queued --failed dependency--> blocked
+\`\`\`
+
+The supervisor does not assume exactly-once execution. It preserves task/checkpoint state and requires explicit reconciliation after a lease expires. The next Builder may resume from a verified checkpoint only after the interruption has been reviewed.
+
+## What is not yet connected
+
+- No automatic ChatGPT UI session creation or prompt submission.
+- No model inference or API usage; zero OpenAI API token/fee policy remains intact.
+- No persistent polling service or LaunchAgent installation.
+- No automatic Builder worktree creation or code execution.
+- No automatic evaluator provisioning.
+- No automatic self-update activation.
+
+The next integration should connect supervisor task creation to Daemon B's durable ChatGPT UI delivery queue and connect task claims to Daemon A's allowlisted capability executor. A task must not be marked complete until independent evaluation passes.
+
+## Tests
+
+\`tests/test_mac_companion_supervisor.py\` covers durable task creation, project scoping, priorities, dependencies, approvals, Builder/workspace binding, checkpoints, heartbeat ownership, expired lease recovery, independent evaluation, retry exhaustion, cancellation, invalid specs, state directory permissions, and event tamper detection.
+
+CI is authoritative only for the exact commit. Passing tests do not mean the supervisor is installed or running on the Mac.
