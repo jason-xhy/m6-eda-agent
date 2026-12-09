@@ -1,2 +1,24 @@
-# m6-eda-agent
-AI-powered hardware engineering review, controlled revision and automated verification for EasyEDA Pro.
+# M6 EDA Agent：硬件审查与改版智能体
+
+#嘉立创EDA AI生态热身赛
+
+面向嘉立创EDA专业版的 AI 工程审查、受控改版与自动化验证工作流。独立参赛项目，当前处于初始化及技术预研阶段，报名审核中。
+
+## 目标
+
+- 读取真实 EDA 工程，结合确定性规则与模型推理发现异常。
+- 检查原理图、PCB、网表及元器件信息的一致性。
+- 在人工确认后对工程副本进行受控修改，并验证差异、支持失败恢复。
+- 优先验证 OpenAI/Codex，计划适配 xAI（取决于授权及额度）。
+
+## 文档
+
+- [开发约定](AGENTS.md)
+- [路线图](ROADMAP.md)
+- [验收草案](docs/acceptance.md)
+- [Skill 草案](skills/m6-eda-agent/SKILL.md)
+- [开发记录](docs/development-log.md)
+
+## 当前限制
+
+尚未实现可运行的 EDA 适配器，尚未执行真实工程或模型兼容性测试。所有功能均为计划目标。参赛实现及公开演示工程独立开发，不复制已有 M6 Platform 私有源码或工程数据。
