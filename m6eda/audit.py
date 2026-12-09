@@ -1,6 +1,8 @@
+from m6eda.model import validate
 from collections import Counter
 def audit(project):
     """Audit normalized synthetic or verified exported data, not native EDA files."""
+    validate(project)
     findings = []
     for side in ("schematic", "pcb"):
         rows = project[side]
