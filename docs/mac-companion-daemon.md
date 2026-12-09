@@ -48,3 +48,17 @@ At commit `c5c9b9213c5c0b564fb27eb47914467968bb6b0c`:
 - All three GitHub Actions jobs succeeded.
 
 This does not constitute Mac installation or end-to-end daemon acceptance. The user must still explicitly start the foreground poller; no LaunchAgent is installed.
+
+
+## First automated CLI discovery tasks queued
+
+The private control repository contains two trusted, read-only tasks awaiting Daemon A:
+
+| Task ID | Operation | Task commit |
+|---|---|---|
+| `A-INVOKE-HELP-001` | `eda.invoke_help` | `7cf704584b6862e1f4e775cb775cedc19ddd0fa0` |
+| `A-FUNCTIONS-HELP-001` | `eda.functions_help` | `4080871ea2ede5c476c2a340d0da83fb0dabcb99` |
+
+Both commits were checked to have author and committer `jason-xhy`, and each manifest's `requested_by_commit` matches its commit's parent. Expiry: 2026-12-12 00:00 UTC. The tasks execute only fixed CLI help commands; no editor session is enumerated and no project is accessed.
+
+Once the foreground daemon is started, it will discover and publish these tasks automatically. Previously completed A-DOCTOR tasks share the same local ledger and will not be replayed.
