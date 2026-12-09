@@ -99,3 +99,6 @@ At commit `2c0ff0ec911fb6085d02e96cf56e24a43e268949`, GitHub Actions run `484333
 
 
 The D004 one-shot inbox poll now has integration tests proving it writes validated tasks into F003, does not create a ChatGPT session, treats an exact repeat as a duplicate, and rejects changed content under an existing task ID.
+
+
+At commit `7b01ab754ef14b9dd062b6f09066c8ec73bb7e91`, GitHub Actions run `48433527969` passed all three jobs. The main suite collected 216 tests (204 passed, 12 optional-dependency skips), including the D004 inbox-to-F003 supervisor integration tests.
