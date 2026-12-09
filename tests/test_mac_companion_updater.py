@@ -20,14 +20,16 @@ def make_archive(entries=None):
     with tarfile.open(fileobj=output, mode="w:gz") as archive:
         for name, content in entries.items():
             info = tarfile.TarInfo(name)
-            if isinstance(content, bytes):
-                info.size = len(content)
-                archive.addfile(info, io.BytesIO(content))
-            else:
-                info.type = content
+            if content == tarfile.SYMTYPE:
+                info.type = tarfile.SYMTYPE
                 info.size = 0
                 info.linkname = "../../outside"
                 archive.addfile(info)
+            elif isinstance(content, bytes):
+                info.size = len(content)
+                archive.addfile(info, io.BytesIO(content))
+            else:
+                raise AssertionError("unsupported test archive entry")
     return output.getvalue()
 
 
