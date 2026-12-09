@@ -106,10 +106,20 @@ class GitHubInboxTests(unittest.TestCase):
     def test_rejects_task_filename_mismatch(self):
         inbox = self.make_inbox()
         data = self.responses()
-        data["repos/jason-xhy/m6-eda-agent-control/contents/inbox?ref=main"][0]["name"] = "OTHER-123.json"
-        data["repos/jason-xhy/m6-eda-agent-control/contents/inbox?ref=main"][0]["path"] = "inbox/OTHER-123.json"
+        listing = data["repos/jason-xhy/m6-eda-agent-control/contents/inbox?ref=main"]
+        listing[0]["name"] = "OTHER-123.json"
+        listing[0]["path"] = "inbox/OTHER-123.json"
+        data["repos/jason-xhy/m6-eda-agent-control/contents/inbox/OTHER-123.json?ref=main"] = {
+            "type": "file", "path": "inbox/OTHER-123.json",
+            "sha": BLOB, "encoding": "base64",
+            "content": base64.b64encode(task_bytes()).decode()
+        }
+        data["repos/jason-xhy/m6-eda-agent-control/commits?path=inbox/OTHER-123.json&per_page=1&sha=main"] = [
+            {"sha": SOURCE, "author": {"login": "jason-xhy"},
+             "committer": {"login": "jason-xhy"}, "parents": [{"sha": PARENT}]}
+        ]
         with patch.object(inbox, "_api_get", side_effect=lambda endpoint: data[endpoint]):
-            with self.assertRaises(InboxError):
+            with self.assertRaisesRegex(InboxError, "filename"):
                 inbox.fetch_pending()
 
     def test_rejects_non_private_or_mismatched_identity_before_listing(self):
