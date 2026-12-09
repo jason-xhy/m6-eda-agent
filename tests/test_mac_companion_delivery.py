@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from contextlib import closing
 import tempfile
@@ -137,3 +138,18 @@ class DeliveryQueueTests(unittest.TestCase):
         with self.assertRaisesRegex(DeliveryError, "digest mismatch"):
             claim_next(self.db, transport="chatgpt.ui", now=100)
         self.assertEqual(get_delivery(self.db, "chat-task-001")["status"], "failed")
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission test")
+    def test_state_directory_must_be_private(self):
+        shared = Path(self.tmp.name) / "shared"
+        shared.mkdir(mode=0o755)
+        os.chmod(shared, 0o755)
+        with self.assertRaisesRegex(DeliveryError, "must be private"):
+            enqueue(shared / "delivery.sqlite3", message_id="chat-task-003",
+                    transport="chatgpt.ui", payload={"text": "private"}, now=100)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission test")
+    def test_database_file_is_created_private(self):
+        self.enqueue_one()
+        mode = self.db.stat().st_mode & 0o777
+        self.assertEqual(mode, 0o600)
