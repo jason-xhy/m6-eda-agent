@@ -45,7 +45,7 @@ _RETRYABLE_NETWORK = (
 def _retryable_github_error(stderr: str) -> bool:
     message = (stderr or "").lower()
     import re
-    codes = [int(value) for value in re.findall(r"HTTP\s+(\d{3})", message)]
+    codes = [int(value) for value in re.findall(r"http\s+(\d{3})", message)]
     if codes:
         return any(code in _RETRYABLE_HTTP for code in codes)
     if "rate limit exceeded" in message:
