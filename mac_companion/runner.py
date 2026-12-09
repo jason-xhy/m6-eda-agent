@@ -1,4 +1,4 @@
-""""One-shot, allowlisted local runner. No shell, arbitrary commands, or EDA project access."""
+"""One-shot, allowlisted local runner. No shell, arbitrary commands, or EDA project access."""
 from __future__ import annotations
 
 import hashlib
@@ -20,7 +20,7 @@ def _sha(data: bytes) -> str:
 
 def _atomic_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2).encode() + b"\\n"
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2).encode() + b"\n"
     fd, tmp = tempfile.mkstemp(prefix=".result-", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
