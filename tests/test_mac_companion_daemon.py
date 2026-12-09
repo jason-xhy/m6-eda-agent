@@ -94,3 +94,22 @@ class DaemonTests(unittest.TestCase):
     def test_reject_max_task_overflow(self):
         with self.assertRaises(ValueError):
             discover_pending(self.github, max_tasks=0)
+
+    def test_discover_skips_locally_processed_task_ids(self):
+        pins = discover_pending(self.github, skip_task_ids={self.task_id})
+        self.assertEqual(pins, [])
+
+    def test_poll_once_does_not_requery_published_tasks(self):
+        with TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            ledger = state / "ledger.sqlite3"
+            from mac_companion.runner import _claim_task, _mark_task_executed, _mark_task_published, _sha
+            digest = hashlib.sha256(self.raw).hexdigest()
+            _claim_task(ledger, self.task_id, digest)
+            result_path = state / f"{self.task_id}.json"
+            result_path.write_text('{"task_id":"A-DAEMON-001"}')
+            _mark_task_executed(ledger, self.task_id, result_path, _sha(result_path.read_bytes()))
+            _mark_task_published(ledger, self.task_id)
+            result = poll_once(state, github_call=self.github)
+            self.assertEqual(result["published"], [])
+            self.assertEqual(result["discovered"], 1)

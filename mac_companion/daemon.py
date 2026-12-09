@@ -20,6 +20,7 @@ from urllib.parse import quote
 from mac_companion.cloud_probe import (
     REPO, BRANCH, ACTOR, ProbeError, github, verify_control, run_once,
 )
+from mac_companion.runner import _ledger_states
 
 _TASK_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,79}\.json$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -45,7 +46,8 @@ def _task_commits(task_id: str, github_call=github) -> tuple[str, str]:
     return path, commit
 
 
-def discover_pending(github_call=github, *, max_tasks: int = 10) -> list[dict]:
+def discover_pending(github_call=github, *, max_tasks: int = 10,
+                     skip_task_ids: set[str] | None = None) -> list[dict]:
     """Discover trusted task pins from the private inbox; does not execute them."""
     if type(max_tasks) is not int or not 1 <= max_tasks <= 50:
         raise ValueError("max_tasks must be between 1 and 50")
@@ -57,10 +59,12 @@ def discover_pending(github_call=github, *, max_tasks: int = 10) -> list[dict]:
         return []
     if not isinstance(listing, list):
         raise ProbeError("A inbox is not a directory")
+    skipped = skip_task_ids or set()
     items = [
         item for item in listing
         if isinstance(item, dict) and item.get("type") == "file"
         and isinstance(item.get("name"), str) and _TASK_NAME.fullmatch(item["name"])
+        and item["name"][:-5] not in skipped
     ]
     items.sort(key=lambda item: item["name"])
     if len(items) > max_tasks:
@@ -94,8 +98,14 @@ def discover_pending(github_call=github, *, max_tasks: int = 10) -> list[dict]:
 
 
 def poll_once(state: Path, *, github_call=github, max_tasks: int = 10) -> dict:
-    pins = discover_pending(github_call, max_tasks=max_tasks)
-    published, duplicates, blocked = [], [], []
+    ledger = state / "ledger.sqlite3"
+    states = _ledger_states(ledger)
+    skip_ids = {task_id for task_id, status in states.items()
+                if status in {"published", "completed", "claimed"}}
+    pins = discover_pending(github_call, max_tasks=max_tasks, skip_task_ids=skip_ids)
+    published, duplicates = [], []
+    blocked = [{"task_id": task_id, "error_type": "TaskRecoveryRequired"}
+               for task_id, status in states.items() if status == "claimed"]
     for pin in pins:
         try:
             result = run_once(
@@ -119,7 +129,7 @@ def poll_once(state: Path, *, github_call=github, max_tasks: int = 10) -> dict:
                 })
     return {
         "status": "ok" if not blocked else "partial",
-        "discovered": len(pins),
+        "discovered": len(pins) + len(skip_ids),
         "published": published,
         "duplicates": duplicates,
         "blocked": blocked,

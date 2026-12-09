@@ -94,6 +94,15 @@ def _claim_task(ledger: Path, task_id: str, task_digest: str) -> dict:
         return {"status": "claimed"}
 
 
+def _ledger_states(ledger: Path) -> dict[str, str]:
+    """Return local task states without exposing manifest contents."""
+    if not ledger.exists():
+        return {}
+    with closing(sqlite3.connect(ledger, timeout=10)) as db, db:
+        _ensure_ledger(db)
+        return dict(db.execute("SELECT task_id, status FROM tasks").fetchall())
+
+
 def _mark_task_executed(ledger: Path, task_id: str, result_path: Path,
                         result_sha256: str) -> None:
     if not result_path.is_absolute() or not re.fullmatch(r"[0-9a-f]{64}", result_sha256):
