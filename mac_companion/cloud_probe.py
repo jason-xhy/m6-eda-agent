@@ -84,6 +84,10 @@ def read_approved_task(task_id: str, commit: str, digest: str, github_call=githu
     source = github_call("GET", f"repos/{REPO}/commits/{commit}")
     if not isinstance(source, dict) or source.get("sha") != commit:
         raise ProbeError("task commit mismatch")
+    author = source.get("author") or {}
+    committer = source.get("committer") or {}
+    if author.get("login") != ACTOR or committer.get("login") != ACTOR:
+        raise ProbeError("task commit is not authored and committed by the trusted actor")
     parents = source.get("parents")
     if not isinstance(parents, list) or len(parents) != 1 or not isinstance(parents[0], dict):
         raise ProbeError("task commit must have one parent")

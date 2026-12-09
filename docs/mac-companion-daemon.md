@@ -1,0 +1,38 @@
+# Daemon A — private inbox polling
+
+Status: foreground poller source implemented; not installed, not running, and no LaunchAgent has been created.
+
+## Behavior
+
+Run from the logged-in Mac user account after `gh auth login` has succeeded:
+
+```bash
+python3 -m mac_companion.daemon --once
+python3 -m mac_companion.daemon --interval 30
+```
+
+- `--once` performs one bounded poll and exits.
+- Without `--once`, the process polls at the configured interval until Ctrl-C/SIGTERM.
+- Default interval is 30 seconds; allowed range 10–3600.
+- Maximum tasks per poll is bounded (default 10, maximum 50).
+- Local state is stored under `~/Library/Application Support/M6 EDA Agent/daemon-a`.
+
+## Trust boundary
+
+- Uses the existing GitHub CLI authentication; no OpenAI API key or API token.
+- Pins repository `jason-xhy/m6-eda-agent-control`, actor `jason-xhy`, and branch `main`.
+- Requires the control repository to be private.
+- Only flat `inbox/a/<task-id>.json` files are considered.
+- The latest commit touching each task file must be authored and committed by the trusted GitHub actor.
+- Manifest SHA-256, task ID, commit parent, schema, expiry and operation allowlist are rechecked before execution.
+- Operations remain fixed read-only CLI calls. No shell, arbitrary code, project path or session ID can be supplied by the task.
+- Results are sanitized and uploaded to `outbox/a/`.
+
+## Important limitations
+
+- This is a foreground daemon prototype, not a LaunchAgent.
+- It does not auto-update itself. D003 signature verification, staging, activation and rollback remain separate work.
+- The current task ledger rejects replay. A crash after claiming a task but before publishing may require manual local ledger inspection; do not delete the ledger or replay the task.
+- It does not create ChatGPT sessions (Daemon B's responsibility).
+- It does not invoke EDA JavaScript or access any project. The current operations are CLI version/doctor/help/API-doc queries only.
+- Do not run as root. Do not install a LaunchAgent until independent security review and explicit user approval.

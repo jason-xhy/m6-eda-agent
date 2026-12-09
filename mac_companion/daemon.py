@@ -1,0 +1,163 @@
+"""Foreground-capable, allowlisted GitHub inbox daemon for Mac Companion A.
+
+No LaunchAgent is installed by this module. Run it explicitly in the logged-in
+user session. It never executes arbitrary commands or EDA project operations.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import re
+import signal
+import threading
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+from mac_companion.cloud_probe import (
+    REPO, BRANCH, ACTOR, ProbeError, github, verify_control, run_once,
+)
+
+_TASK_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,79}\.json$")
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _task_commits(task_id: str, github_call=github) -> tuple[str, str]:
+    path = f"inbox/a/{task_id}.json"
+    commits = github_call(
+        "GET",
+        f"repos/{REPO}/commits?path={quote(path, safe='/')}&per_page=1&sha={quote(BRANCH, safe='')}",
+    )
+    if not isinstance(commits, list) or not commits:
+        raise ProbeError("task source commit not found")
+    source = commits[0]
+    commit = source.get("sha")
+    author = source.get("author") or {}
+    committer = source.get("committer") or {}
+    if not isinstance(commit, str) or not _SHA.fullmatch(commit):
+        raise ProbeError("invalid task source commit")
+    if author.get("login") != ACTOR or committer.get("login") != ACTOR:
+        raise ProbeError("task commit is not authored and committed by the trusted actor")
+    return path, commit
+
+
+def discover_pending(github_call=github, *, max_tasks: int = 10) -> list[dict]:
+    """Discover trusted task pins from the private inbox; does not execute them."""
+    if type(max_tasks) is not int or not 1 <= max_tasks <= 50:
+        raise ValueError("max_tasks must be between 1 and 50")
+    verify_control(github_call)
+    listing = github_call(
+        "GET", f"repos/{REPO}/contents/inbox/a?ref={quote(BRANCH, safe='')}"
+    )
+    if listing is None:
+        return []
+    if not isinstance(listing, list):
+        raise ProbeError("A inbox is not a directory")
+    items = [
+        item for item in listing
+        if isinstance(item, dict) and item.get("type") == "file"
+        and isinstance(item.get("name"), str) and _TASK_NAME.fullmatch(item["name"])
+    ]
+    items.sort(key=lambda item: item["name"])
+    if len(items) > max_tasks:
+        raise ProbeError("too many pending A tasks; reduce inbox batch size")
+
+    discovered = []
+    for item in items:
+        task_id = item["name"][:-5]
+        path, commit = _task_commits(task_id, github_call)
+        if item.get("path") != path:
+            raise ProbeError("unexpected task file path")
+        metadata = github_call(
+            "GET", f"repos/{REPO}/contents/{path}?ref={quote(commit, safe='')}"
+        )
+        if (not isinstance(metadata, dict) or metadata.get("type") != "file"
+                or metadata.get("path") != path or metadata.get("encoding") != "base64"
+                or type(metadata.get("size")) is not int
+                or not 0 < metadata["size"] <= 16_384):
+            raise ProbeError("invalid task file metadata")
+        try:
+            raw = base64.b64decode("".join(metadata["content"].split()), validate=True)
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            raise ProbeError("invalid task encoding") from exc
+        if len(raw) != metadata["size"]:
+            raise ProbeError("task size mismatch")
+        digest = hashlib.sha256(raw).hexdigest()
+        discovered.append({
+            "task_id": task_id, "commit": commit, "sha256": digest,
+        })
+    return discovered
+
+
+def poll_once(state: Path, *, github_call=github, max_tasks: int = 10) -> dict:
+    pins = discover_pending(github_call, max_tasks=max_tasks)
+    published, duplicates, blocked = [], [], []
+    for pin in pins:
+        try:
+            result = run_once(
+                pin["task_id"], pin["commit"], pin["sha256"], state,
+                github_call=github_call,
+            )
+            published.append({
+                "task_id": pin["task_id"],
+                "operation": result["operation"],
+                "execution_status": result["execution_status"],
+            })
+        except Exception as exc:
+            message = str(exc)
+            if "already claimed or processed" in message:
+                duplicates.append(pin["task_id"])
+            else:
+                # Never upload arbitrary exception text from the local runtime.
+                blocked.append({
+                    "task_id": pin["task_id"],
+                    "error_type": type(exc).__name__,
+                })
+    return {
+        "status": "ok" if not blocked else "partial",
+        "discovered": len(pins),
+        "published": published,
+        "duplicates": duplicates,
+        "blocked": blocked,
+    }
+
+
+def run_forever(state: Path, *, interval: int = 30, max_tasks: int = 10,
+                stop: threading.Event | None = None, poll=poll_once) -> None:
+    if type(interval) is not int or not 10 <= interval <= 3600:
+        raise ValueError("interval must be between 10 and 3600 seconds")
+    event = stop or threading.Event()
+    while not event.is_set():
+        try:
+            poll(state, max_tasks=max_tasks)
+        except Exception:
+            # Fail closed and continue with bounded polling; no remote command is run.
+            pass
+        event.wait(interval)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--once", action="store_true", help="poll once and exit")
+    parser.add_argument("--interval", type=int, default=30)
+    parser.add_argument("--max-tasks", type=int, default=10)
+    args = parser.parse_args()
+    state = Path.home() / "Library" / "Application Support" / "M6 EDA Agent" / "daemon-a"
+    if args.once:
+        try:
+            print(json.dumps(poll_once(state, max_tasks=args.max_tasks), sort_keys=True))
+            return 0
+        except Exception as exc:
+            print(json.dumps({"status": "blocked", "error_type": type(exc).__name__}))
+            return 2
+    stop = threading.Event()
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    run_forever(state, interval=args.interval, max_tasks=args.max_tasks, stop=stop)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
