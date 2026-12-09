@@ -12,7 +12,7 @@ TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,79}$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$")
-ALLOWED_BACKENDS = {"chatgpt_ui", "openai_api"}
+ALLOWED_BACKENDS = {"chatgpt_ui"}
 ALLOWED_TOOLS = {
     "companion.health",
     "companion.eda.doc_api",
@@ -73,7 +73,7 @@ def parse_cloud_task(raw: bytes, *, now: datetime | None = None,
     if not isinstance(task["requested_by_commit"], str) or not SHA.fullmatch(task["requested_by_commit"]):
         raise OrchestratorTaskError("invalid requested_by_commit")
     if not isinstance(task["session_backend"], str) or task["session_backend"] not in ALLOWED_BACKENDS:
-        raise OrchestratorTaskError("unsupported session backend")
+        raise OrchestratorTaskError("only token-free ChatGPT UI session creation is permitted; API backend is disabled")
     if task["repository"] != expected_repository or not REPOSITORY.fullmatch(task["repository"]):
         raise OrchestratorTaskError("repository is not allowlisted")
     branch = task["branch"]
