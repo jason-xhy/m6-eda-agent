@@ -1,0 +1,168 @@
+"""Explicitly approved one-shot private GitHub round trip; only EDA doctor.
+
+This is a transport smoke test, not the autonomous polling daemon. The
+operator supplies an immutable task commit and SHA-256 out of band.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from mac_companion.protocol import parse_task, TaskError, TASK_ID, SHA
+from mac_companion.runner import _atomic_json, _claim_task, _complete_task
+from mac_companion.tools import run_readonly_operation
+
+REPO = "jason-xhy/m6-eda-agent-control"
+ACTOR = "jason-xhy"
+BRANCH = "main"
+HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+class ProbeError(RuntimeError):
+    pass
+
+
+def github(method: str, endpoint: str, body: dict | None = None):
+    gh = shutil.which("gh")
+    if not gh or not Path(gh).is_absolute():
+        raise ProbeError("GitHub CLI unavailable")
+    args = [gh, "api", "--hostname", "github.com", "--method", method, endpoint]
+    if body is not None:
+        args += ["--input", "-"]
+    result = subprocess.run(
+        args, input=json.dumps(body) if body is not None else None,
+        capture_output=True, text=True, check=False, timeout=30, shell=False,
+        env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"},
+    )
+    if result.returncode != 0:
+        raise ProbeError("GitHub request failed; inspect local authentication and repository access")
+    try:
+        return json.loads(result.stdout)
+    except (ValueError, TypeError) as exc:
+        raise ProbeError("GitHub response was not JSON") from exc
+
+
+def verify_control(github_call=github):
+    user = github_call("GET", "user")
+    repo = github_call("GET", f"repos/{REPO}")
+    if not isinstance(user, dict) or user.get("login") != ACTOR:
+        raise ProbeError("unexpected GitHub identity")
+    if not isinstance(repo, dict) or repo.get("private") is not True or repo.get("full_name") != REPO:
+        raise ProbeError("control repository must be the pinned private repository")
+
+
+def read_approved_task(task_id: str, commit: str, digest: str, github_call=github):
+    if not TASK_ID.fullmatch(task_id) or not SHA.fullmatch(commit) or not HEX64.fullmatch(digest):
+        raise ProbeError("invalid locally approved task pin")
+    verify_control(github_call)
+    path = f"inbox/a/{task_id}.json"
+    metadata = github_call("GET", f"repos/{REPO}/contents/{path}?ref={commit}")
+    if (not isinstance(metadata, dict) or metadata.get("type") != "file"
+            or metadata.get("path") != path or metadata.get("encoding") != "base64"
+            or type(metadata.get("size")) is not int or not 0 < metadata["size"] <= 16384):
+        raise ProbeError("invalid task file metadata")
+    try:
+        raw = base64.b64decode("".join(metadata["content"].split()), validate=True)
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise ProbeError("invalid task encoding") from exc
+    if len(raw) != metadata["size"] or hashlib.sha256(raw).hexdigest() != digest:
+        raise ProbeError("task digest mismatch")
+    task, actual = parse_task(raw)
+    if task["task_id"] != task_id or task["operation"] != "eda.doctor" or task["parameters"] != {}:
+        raise ProbeError("smoke test permits only the pinned eda.doctor task")
+    source = github_call("GET", f"repos/{REPO}/commits/{commit}")
+    if not isinstance(source, dict) or source.get("sha") != commit:
+        raise ProbeError("task commit mismatch")
+    parents = source.get("parents")
+    if not isinstance(parents, list) or len(parents) != 1 or not isinstance(parents[0], dict):
+        raise ProbeError("task commit must have one parent")
+    if task["requested_by_commit"] != parents[0].get("sha"):
+        raise ProbeError("task parent mismatch")
+    return task, actual
+
+
+def safe_result(task_id: str, commit: str, digest: str, result: dict) -> dict:
+    status = result.get("status")
+    if status not in ("success", "command_failed", "unavailable", "timeout"):
+        status = "local_error"
+    code = result.get("exit_code")
+    data = {
+        "schema_version": "1", "task_id": task_id, "task_commit": commit,
+        "task_digest": digest, "operation": "eda.doctor",
+        "execution_status": status, "exit_code": code if type(code) is int else None,
+        "bridge_connected": None, "version_match": None, "result_channel": None,
+        "stdout_sha256": None, "stderr_sha256": None,
+    }
+    for key in ("stdout_sha256", "stderr_sha256"):
+        value = result.get(key)
+        if isinstance(value, str) and HEX64.fullmatch(value):
+            data[key] = value
+    try:
+        payload = json.loads(result.get("stdout_redacted", ""))
+    except (TypeError, ValueError):
+        payload = None
+    if isinstance(payload, dict):
+        fields = payload.get("value", payload)
+        if isinstance(fields, dict):
+            for dest, src in (("bridge_connected", "connected"),
+                              ("version_match", "versionMatch"),
+                              ("result_channel", "resultChannel")):
+                if type(fields.get(src)) is bool:
+                    data[dest] = fields[src]
+    return data
+
+
+def run_once(task_id: str, commit: str, digest: str, state: Path,
+             *, github_call=github, run=run_readonly_operation):
+    task, actual = read_approved_task(task_id, commit, digest, github_call)
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    ledger = state / "ledger.sqlite3"
+    _claim_task(ledger, task_id, actual)
+    try:
+        result = run(task["operation"], task["parameters"])
+    except OSError:
+        result = {"status": "local_error"}
+    safe = safe_result(task_id, commit, digest, result)
+    local = state / f"{task_id}.json"
+    _atomic_json(local, safe)
+    _complete_task(ledger, task_id)
+    # No raw stdout, stderr, paths, private project data, or arbitrary strings.
+    verify_control(github_call)
+    content = base64.b64encode((json.dumps(safe, sort_keys=True) + "\n").encode()).decode()
+    response = github_call("PUT", f"repos/{REPO}/contents/outbox/a/{task_id}.json", {
+        "message": f"record approved EDA doctor probe {task_id}",
+        "content": content, "branch": BRANCH,
+    })
+    if not isinstance(response, dict) or not isinstance(response.get("commit"), dict):
+        raise ProbeError("result upload acknowledgement missing; inspect private outbox")
+    return safe
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task-id", required=True)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--sha256", required=True)
+    args = parser.parse_args()
+    # The local user supplies the pin; there is no polling or automatic update.
+    state = Path.home() / "Library" / "Application Support" / "M6 EDA Agent" / "cloud-probe"
+    try:
+        result = run_once(args.task_id, args.commit, args.sha256, state)
+    except (ProbeError, TaskError, OSError, subprocess.TimeoutExpired) as exc:
+        # Do not echo remote content or credential-related error text.
+        print(json.dumps({"status": "blocked", "error_type": type(exc).__name__,
+                          "note": "Check local state and private outbox before retrying; do not reset ledger."}))
+        return 2
+    print(json.dumps({"status": "published", "result": result}, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

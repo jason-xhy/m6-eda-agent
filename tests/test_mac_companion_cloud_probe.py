@@ -1,0 +1,103 @@
+import base64
+import hashlib
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import Mock
+
+from mac_companion.cloud_probe import REPO, ProbeError, read_approved_task, run_once, safe_result
+from mac_companion.protocol import TaskError
+
+
+class CloudProbeTests(unittest.TestCase):
+    def setUp(self):
+        self.task_id = "A-DOCTOR-001"
+        self.commit = "a" * 40
+        self.parent = "b" * 40
+        self.operation = "eda.doctor"
+        self.private = True
+        self.uploads = []
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = Path(self.tmp.name) / "state"
+
+    def manifest(self):
+        return json.dumps({
+            "schema_version": "1", "task_id": self.task_id,
+            "operation": self.operation, "parameters": {},
+            "requested_by_commit": self.parent, "mode": "read_only",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+        }).encode()
+
+    def setup_task(self):
+        self.raw = self.manifest()
+        self.digest = hashlib.sha256(self.raw).hexdigest()
+
+    def github(self, method, endpoint, body=None):
+        if endpoint == "user":
+            return {"login": "jason-xhy"}
+        if endpoint == f"repos/{REPO}":
+            return {"private": self.private, "full_name": REPO}
+        if endpoint == f"repos/{REPO}/contents/inbox/a/{self.task_id}.json?ref={self.commit}":
+            return {"type": "file", "path": f"inbox/a/{self.task_id}.json",
+                    "encoding": "base64", "size": len(self.raw),
+                    "content": base64.b64encode(self.raw).decode()}
+        if endpoint == f"repos/{REPO}/commits/{self.commit}":
+            return {"sha": self.commit, "parents": [{"sha": self.parent}]}
+        if method == "PUT":
+            self.uploads.append((endpoint, body))
+            return {"commit": {"sha": "c" * 40}}
+        raise AssertionError(endpoint)
+
+    def test_round_trip_only_publishes_allowlisted_fields(self):
+        self.setup_task()
+        run = Mock(return_value={"status": "success", "exit_code": 0,
+                                 "stdout_redacted": '{"value":{"connected":true,"versionMatch":true,"resultChannel":false,"private":"SECRET"}}',
+                                 "stderr_redacted": "SECRET", "stdout_sha256": "d" * 64})
+        result = run_once(self.task_id, self.commit, self.digest, self.state, github_call=self.github, run=run)
+        run.assert_called_once_with("eda.doctor", {})
+        self.assertTrue(result["bridge_connected"])
+        self.assertFalse(result["result_channel"])
+        self.assertEqual(result["execution_status"], "success")
+        self.assertEqual(len(self.uploads), 1)
+        body = base64.b64decode(self.uploads[0][1]["content"])
+        self.assertNotIn(b"SECRET", body)
+        self.assertEqual(json.loads(body), result)
+        self.assertEqual(json.loads((self.state / f"{self.task_id}.json").read_text()), result)
+        with self.assertRaises(TaskError):
+            run_once(self.task_id, self.commit, self.digest, self.state, github_call=self.github, run=run)
+        self.assertEqual(run.call_count, 1)
+
+    def test_wrong_hash_rejected_before_execution(self):
+        self.setup_task()
+        run = Mock()
+        with self.assertRaisesRegex(ProbeError, "digest"):
+            run_once(self.task_id, self.commit, "0" * 64, self.state, github_call=self.github, run=run)
+        run.assert_not_called()
+        self.assertEqual(self.uploads, [])
+
+    def test_public_repository_rejected(self):
+        self.setup_task()
+        self.private = False
+        with self.assertRaises(ProbeError):
+            read_approved_task(self.task_id, self.commit, self.digest, self.github)
+
+    def test_other_operation_rejected(self):
+        self.operation = "eda.version"
+        self.setup_task()
+        with self.assertRaisesRegex(ProbeError, "only"):
+            read_approved_task(self.task_id, self.commit, self.digest, self.github)
+
+    def test_unknown_diagnostic_shape_not_reported_as_healthy(self):
+        result = safe_result(self.task_id, self.commit, "0" * 64,
+                             {"status":"success","exit_code":0,"stdout_redacted":'{"connected":"true"}'})
+        self.assertIsNone(result["bridge_connected"])
+        self.assertEqual(result["execution_status"], "success")
+
+    def test_mismatched_parent_rejected(self):
+        self.setup_task()
+        self.parent = "c" * 40
+        with self.assertRaisesRegex(ProbeError, "parent"):
+            read_approved_task(self.task_id, self.commit, self.digest, self.github)
