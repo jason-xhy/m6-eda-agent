@@ -60,3 +60,14 @@ The next integration should connect supervisor task creation to Daemon B's durab
 \`tests/test_mac_companion_supervisor.py\` covers durable task creation, project scoping, priorities, dependencies, approvals, Builder/workspace binding, checkpoints, heartbeat ownership, expired lease recovery, independent evaluation, retry exhaustion, cancellation, invalid specs, state directory permissions, and event tamper detection.
 
 CI is authoritative only for the exact commit. Passing tests do not mean the supervisor is installed or running on the Mac.
+
+
+## CI evidence
+
+At commit `e7068b5662dcdf9064440a86e5cab36b6cd4a086`, GitHub Actions run `48432251107` completed successfully:
+
+- Main suite: 201 tests collected; 189 passed and 12 optional-dependency tests skipped.
+- MCP contract: passed.
+- Updater contract: passed.
+
+Two defects were found and fixed from CI evidence before this passing run: task payload decoding before digest verification, and propagation of failed evaluations to dependent tasks. This is CI evidence only. The supervisor has not yet been installed, run as a persistent service, or connected to B's ChatGPT sender/A's local executor.
