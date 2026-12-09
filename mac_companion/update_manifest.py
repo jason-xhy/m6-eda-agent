@@ -9,9 +9,9 @@ from datetime import datetime, timezone
 from mac_companion.protocol import TaskError
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_RELEASE = re.compile(r"^companion-[0-9]+\\.[0-9]+\\.[0-9]+$")
+_RELEASE = re.compile(r"^companion-[0-9]+\.[0-9]+\.[0-9]+$")
 _FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
-_VERSION = re.compile(r"^[0-9]+\\.[0-9]+\\.[0-9]+$")
+_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
 
 def validate_update_manifest(raw: bytes, *, platform: str,
