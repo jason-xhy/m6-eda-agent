@@ -179,3 +179,18 @@ Therefore the suffix `.1` is consistent with the Chromium process seeing PID 1 a
 Do not treat this as the earlier macOS Accessibility/TCC denial: that affected `osascript`/System Events. Do not grant broader Accessibility permissions, disable Chromium sandboxing, alter Mach/Seatbelt policy, change code signing, restart/kill EDA, or modify existing sessions based on this log.
 
 Next safe diagnostic: collect a process-name-only snapshot with PID, PPID, state, elapsed time, and executable name; read the app's `CFBundleIdentifier` and `CFBundleExecutable` from its Info.plist. Avoid full command lines, environment variables, project paths/titles, cookies, or credentials. Compare whether the EDA GUI process and Chromium/Electron helper processes are alive and whether the helper's parent PID is still present. No additional EDA API call or project access is required for this inspection.
+
+
+## Fourth diagnostic — GUI process snapshot
+
+Operator-supplied process snapshot after the Mach rendezvous error:
+
+- App bundle identity: `CFBundleIdentifier=cn.lceda.pro`, `CFBundleExecutable=LCEDA-Pro`.
+- PID 1 is `/sbin/launchd`.
+- The filtered process list contained only PID 32772, PPID 1, state S, elapsed 5 days, executable path ending in `Orca.app/.../Electron Framework.framework/Helpers/chrome_crashpad_handler`.
+- No `LCEDA-Pro` main executable appeared in the filtered process snapshot.
+- The crashpad helper path was under `/var/folders/.../AppTranslocation/.../Orca.app`.
+
+This is consistent with a stale/orphaned Electron crash handler and absence of a visible EDA main process at the time of the snapshot. It is not proven to be the same process as the earlier doctor error (PID 76603); the process IDs differ and the crashpad process had a five-day elapsed time. App Translocation suggests the observed helper originated from a translocated app copy, but does not alone prove which app launch produced the doctor error.
+
+Next safe test: launch the installed `/Applications/嘉立创EDA(专业版).app` normally from Finder/Spotlight, without opening, closing, or modifying any project. Wait for the editor window to finish loading, then inspect exact process names/PIDs and run `LCEDA-Pro doctor` again. If the app automatically restores a project/session, leave it untouched. Do not kill the stale crashpad process, restart services, alter code signing, disable Gatekeeper/sandbox, or edit app bundle contents.
