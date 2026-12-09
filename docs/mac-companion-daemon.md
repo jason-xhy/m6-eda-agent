@@ -30,9 +30,9 @@ python3 -m mac_companion.daemon --interval 30
 
 ## Important limitations
 
-- This is a foreground daemon prototype, not a LaunchAgent.
+- This is a foreground daemon prototype, not a LaunchAgent. It can run with `python3 -m mac_companion.daemon --interval 30`; `--once` performs a single poll.
 - It does not auto-update itself. D003 signature verification, staging, activation and rollback remain separate work.
-- The current task ledger rejects replay. A crash after claiming a task but before publishing may require manual local ledger inspection; do not delete the ledger or replay the task.
+- The SQLite ledger tracks claimed, executed and published states. If execution and local result persistence succeed but GitHub publication fails, the next poll reuses the saved result and retries publication without rerunning the CLI. A crash while status is still `claimed` remains fail-closed and requires local diagnosis; do not delete the ledger or replay the task.
 - It does not create ChatGPT sessions (Daemon B's responsibility).
 - It does not invoke EDA JavaScript or access any project. The current operations are CLI version/doctor/help/API-doc queries only.
 - Do not run as root. Do not install a LaunchAgent until independent security review and explicit user approval.

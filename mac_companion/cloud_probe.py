@@ -1,7 +1,7 @@
-"""Explicitly approved one-shot private GitHub round trip; only EDA doctor.
+"""One-shot pinned task execution used by the foreground Daemon A poller.
 
-This is a transport smoke test, not the autonomous polling daemon. The
-operator supplies an immutable task commit and SHA-256 out of band.
+The operator may also supply an immutable task commit and SHA-256 out of band
+for a single diagnostic run. Persistent polling lives in mac_companion.daemon.
 """
 from __future__ import annotations
 

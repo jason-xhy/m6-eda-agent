@@ -103,6 +103,6 @@ New allowlisted read-only CLI operations:
 - `eda.invoke_help`: fixed argv `LCEDA-Pro invoke --help`.
 - `eda.functions_help`: fixed argv `LCEDA-Pro functions --help`.
 
-These are exposed through Companion MCP and the one-shot private task transport. The cloud result includes only bounded, redacted CLI help output. No JavaScript is executed, no session is enumerated, and no project is accessed by these two operations.
+These are exposed through Companion MCP and Daemon A's private inbox poller. The poller uses the existing authenticated GitHub CLI session and can run in the foreground; it has not been started or installed as a background service. The cloud result includes only bounded, redacted CLI help output. No JavaScript is executed, no session is enumerated, and no project is accessed by these two operations.
 
-Next: use the actual `invoke --help` output to implement a local, fixed-template invocation bridge. It must accept a locally pinned dedicated demo session ID, never a task-supplied session ID or arbitrary JS source. First invocation should be a runtime-only self-test (editor version/client mode), before enabling any project data reads.
+Next: obtain the actual `invoke --help` and `functions --help` output from the Mac using the new cloud tasks. Then implement a local, fixed-template invocation bridge. It must accept a locally pinned dedicated demo session ID, never a task-supplied session ID or arbitrary JS source. First invocation should be a runtime-only self-test (editor version/client mode), before enabling any project data reads.
