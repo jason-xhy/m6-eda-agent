@@ -71,6 +71,8 @@ Use this priority order:
 2. **Keyboard shortcut:** use only after discovering and verifying the actual shortcut in the installed ChatGPT client/menu for that version. Do not hard-code an assumed shortcut.
 3. **OCR + screenshot + mouse events:** fallback when Accessibility labels are unavailable. Require a confidence threshold and verify resulting screen state after every action.
 
+A read-only first-pass probe is implemented in `mac_orchestrator/ui_probe.py`. Run `python -m mac_orchestrator.ui_probe` on the Mac to inspect whether ChatGPT is running/frontmost and discover visible menu items and any New Chat shortcut. The probe does not click, activate, type, paste, or read conversation contents. Its output should be reviewed locally before sharing.
+
 B must:
 
 - Run in the logged-in user's GUI session, not as root or a headless LaunchDaemon.
@@ -236,6 +238,7 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - D004 GitHub inbox adapter and one-shot poller are implemented as source, but have not been run on the user's Mac. They require a dedicated private control repository and local GitHub CLI authentication.
 - ChatGPT UI automation design is specified: Accessibility API first, verified keyboard shortcut second, OCR/mouse fallback third. No UI automation code has yet been enabled.
 - UI-only policy CI run 48337073992: 109 base tests passed (two optional-SDK skips); MCP contract job passed 8 tests.
-- No B polling daemon, ChatGPT UI automation, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
+- A read-only macOS ChatGPT UI probe is implemented in `mac_orchestrator/ui_probe.py`; it inspects process/menu metadata only and does not create a chat or submit a prompt.
+- No B polling daemon, interactive ChatGPT UI automation, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
 - No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.
 - User policy: session creation must use local ChatGPT UI automation and must not incur API token usage. Blank-chat creation is zero-inference; submitting a prompt and model execution still consume normal ChatGPT Chat quota. If the user requires zero quota for inference as well, the task must remain queued rather than being submitted.
