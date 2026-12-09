@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -33,7 +34,27 @@ class ProbeError(RuntimeError):
     pass
 
 
+_RETRYABLE_HTTP = {408, 425, 429, 500, 502, 503, 504}
+_RETRYABLE_NETWORK = (
+    "connection reset", "connection refused", "connection timed out",
+    "operation timed out", "temporary failure", "network is unreachable",
+    "no such host", "unexpected eof", "tls handshake timeout",
+)
+
+
+def _retryable_github_error(stderr: str) -> bool:
+    message = (stderr or "").lower()
+    import re
+    codes = [int(value) for value in re.findall(r"HTTP\\s+(\\d{3})", message)]
+    if codes:
+        return any(code in _RETRYABLE_HTTP for code in codes)
+    if "rate limit exceeded" in message:
+        return True
+    return any(fragment in message for fragment in _RETRYABLE_NETWORK)
+
+
 def github(method: str, endpoint: str, body: dict | None = None):
+    """Use bounded retries for idempotent GET only; writes are reconciled by caller."""
     gh = shutil.which("gh")
     if not gh or not Path(gh).is_absolute():
         raise ProbeError("GitHub CLI unavailable")
@@ -42,17 +63,29 @@ def github(method: str, endpoint: str, body: dict | None = None):
         args += ["--input", "-"]
     safe_env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "LC_ALL") if key in os.environ}
     safe_env.update({"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
-    result = subprocess.run(
-        args, input=json.dumps(body) if body is not None else None,
-        capture_output=True, text=True, check=False, timeout=30, shell=False,
-        cwd="/", env=safe_env,
-    )
-    if result.returncode != 0:
+    attempts = 3 if method.upper() == "GET" else 1
+    for attempt in range(attempts):
+        try:
+            result = subprocess.run(
+                args, input=json.dumps(body) if body is not None else None,
+                capture_output=True, text=True, check=False, timeout=30, shell=False,
+                cwd="/", env=safe_env,
+            )
+        except subprocess.TimeoutExpired as exc:
+            if method.upper() == "GET" and attempt + 1 < attempts:
+                time.sleep(min(2 ** attempt, 4))
+                continue
+            raise ProbeError("GitHub request timed out; delivery outcome may require reconciliation") from exc
+        if result.returncode == 0:
+            try:
+                return json.loads(result.stdout)
+            except (ValueError, TypeError) as exc:
+                raise ProbeError("GitHub response was not JSON") from exc
+        if method.upper() == "GET" and attempt + 1 < attempts and _retryable_github_error(result.stderr):
+            time.sleep(min(2 ** attempt, 4))
+            continue
         raise ProbeError("GitHub request failed; inspect local authentication and repository access")
-    try:
-        return json.loads(result.stdout)
-    except (ValueError, TypeError) as exc:
-        raise ProbeError("GitHub response was not JSON") from exc
+    raise ProbeError("GitHub request exhausted retry budget")
 
 
 def verify_control(github_call=github):
