@@ -73,7 +73,7 @@ def parse_cloud_task(raw: bytes, *, now: datetime | None = None,
         raise OrchestratorTaskError("invalid task_id")
     if not isinstance(task["requested_by_commit"], str) or not SHA.fullmatch(task["requested_by_commit"]):
         raise OrchestratorTaskError("invalid requested_by_commit")
-    if task["session_backend"] not in ALLOWED_BACKENDS:
+    if not isinstance(task["session_backend"], str) or task["session_backend"] not in ALLOWED_BACKENDS:
         raise OrchestratorTaskError("unsupported session backend")
     if task["repository"] != expected_repository or not REPOSITORY.fullmatch(task["repository"]):
         raise OrchestratorTaskError("repository is not allowlisted")
