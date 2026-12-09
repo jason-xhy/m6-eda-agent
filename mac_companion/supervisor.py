@@ -419,8 +419,7 @@ def evaluate_task(path: Path, *, task_id: str, evaluator_id: str,
         _event(db, task_id, evaluator_id, "evaluated", {
             "verdict": verdict, "evidence_sha256": digest, "new_status": new_status,
         }, stamp)
-        if new_status == "completed":
-            _refresh_readiness(db, stamp)
+        _refresh_readiness(db, stamp)
         db.execute("COMMIT")
         return get_task(path, task_id)
 
