@@ -101,3 +101,28 @@ class CloudProbeTests(unittest.TestCase):
         self.parent = "c" * 40
         with self.assertRaisesRegex(ProbeError, "parent"):
             read_approved_task(self.task_id, self.commit, self.digest, self.github)
+
+    def test_timeout_does_not_claim_bridge_health_and_filters_context(self):
+        result = safe_result(self.task_id, self.commit, "0" * 64, {
+            "status": "timeout", "exit_code": None,
+            "stdout_redacted": '{"connected":true,"versionMatch":true,"resultChannel":true}',
+            "elapsed_ms": 20004, "timeout_seconds": 20, "ssh_session": True,
+            "environment": {"HOME": "private"},
+        })
+        self.assertEqual(result["bridge_health"], "unknown")
+        self.assertIsNone(result["bridge_connected"])
+        self.assertEqual(result["elapsed_ms"], 20004)
+        self.assertEqual(result["timeout_seconds"], 20)
+        self.assertTrue(result["ssh_session"])
+        self.assertNotIn("environment", result)
+
+    def test_reject_invalid_diagnostic_values_and_failed_eda_envelope(self):
+        result = safe_result(self.task_id, self.commit, "0" * 64, {
+            "status": "success", "exit_code": 0,
+            "stdout_redacted": '{"ok":false,"value":{"connected":true,"versionMatch":true,"resultChannel":true}}',
+            "elapsed_ms": "private", "timeout_seconds": True, "ssh_session": "private",
+        })
+        self.assertEqual(result["bridge_health"], "unknown")
+        self.assertIsNone(result["elapsed_ms"])
+        self.assertIsNone(result["timeout_seconds"])
+        self.assertIsNone(result["ssh_session"])

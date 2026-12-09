@@ -17,7 +17,7 @@ from pathlib import Path
 
 from mac_companion.protocol import parse_task, TaskError, TASK_ID, SHA
 from mac_companion.runner import _atomic_json, _claim_task, _complete_task
-from mac_companion.tools import run_readonly_operation
+from mac_companion.tools import bridge_flags, bridge_health, run_readonly_operation
 
 REPO = "jason-xhy/m6-eda-agent-control"
 ACTOR = "jason-xhy"
@@ -97,25 +97,20 @@ def safe_result(task_id: str, commit: str, digest: str, result: dict) -> dict:
         "schema_version": "1", "task_id": task_id, "task_commit": commit,
         "task_digest": digest, "operation": "eda.doctor",
         "execution_status": status, "exit_code": code if type(code) is int else None,
-        "bridge_connected": None, "version_match": None, "result_channel": None,
+        **bridge_flags(result), "bridge_health": bridge_health(result),
         "stdout_sha256": None, "stderr_sha256": None,
+        "elapsed_ms": None, "timeout_seconds": None, "ssh_session": None,
     }
     for key in ("stdout_sha256", "stderr_sha256"):
         value = result.get(key)
         if isinstance(value, str) and HEX64.fullmatch(value):
             data[key] = value
-    try:
-        payload = json.loads(result.get("stdout_redacted", ""))
-    except (TypeError, ValueError):
-        payload = None
-    if isinstance(payload, dict):
-        fields = payload.get("value", payload)
-        if isinstance(fields, dict):
-            for dest, src in (("bridge_connected", "connected"),
-                              ("version_match", "versionMatch"),
-                              ("result_channel", "resultChannel")):
-                if type(fields.get(src)) is bool:
-                    data[dest] = fields[src]
+    for key, low, high in (("elapsed_ms", 0, 86_400_000), ("timeout_seconds", 1, 30)):
+        value = result.get(key)
+        if type(value) is int and low <= value <= high:
+            data[key] = value
+    if type(result.get("ssh_session")) is bool:
+        data["ssh_session"] = result["ssh_session"]
     return data
 
 

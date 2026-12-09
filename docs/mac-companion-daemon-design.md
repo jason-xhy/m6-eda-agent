@@ -1,6 +1,6 @@
 # Mac Companion Daemon — Security-First Design
 
-Status: proposed design only. No local daemon has been installed or started.
+Status: one-shot private-repository transport demonstrated on Mac; persistent daemon, independent review and automatic update are not complete.
 
 ## Goal
 
@@ -126,3 +126,12 @@ The result must distinguish command execution success from EDA operation success
 - Every accepted task produces a traceable result envelope and audit record.
 - Tests cover command injection, path traversal, symlinks, replay, output redaction, timeout, and unknown operation rejection.
 - Evaluator independently reviews the implementation in a separate read-only environment.
+
+
+## First real private-repository round trip — 2026-12-09/10
+
+The operator ran the explicitly pinned, one-shot cloud probe at product commit `f11b9d6f`. The cloud received and read back a matching structured result. Task download, GitHub identity/privacy checks, commit/digest checks, local task claim, and result publication succeeded. The fixed EDA doctor invocation timed out (configured 20-second limit); its process exit code and Bridge booleans are unknown. The outer command's exit 0 means publication succeeded, not EDA health. No live project extraction was attempted. Keep the original task and ledger intact; a new task ID is required for another attempt.
+
+Root cause remains unconfirmed. Compare the same read-only probe in a logged-in Mac GUI Terminal against the SSH result before attributing the failure to the Companion, EDA, or the environment. Do not automatically restart the EDA application, touch existing projects/sessions, change macOS security settings, or increase the timeout without evidence.
+
+The next source revision adds elapsed time, configured timeout, SSH-context boolean, partial-output hashes when available, and explicit Bridge health derived from completed doctor results. It also prevents a CLI exit code of zero alone from being treated as healthy. It exposes no raw timeout output, network addresses or environment values in the cloud envelope. These are diagnostic improvements, not a verified repair of the actual timeout. No LaunchAgent or self-update is enabled.

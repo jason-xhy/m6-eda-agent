@@ -1,3 +1,6 @@
+import hashlib
+import os
+import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
@@ -9,7 +12,8 @@ class CompanionToolTests(unittest.TestCase):
     def test_health_checks_version_and_bridge_only(self):
         with patch("mac_companion.tools.run_readonly_operation", side_effect=[
             {"status": "success", "stdout_redacted": "4.1.78"},
-            {"status": "success", "stdout_redacted": '{"connected":true}'},
+            {"status": "success", "exit_code": 0,
+             "stdout_redacted": '{"connected":true,"versionMatch":true,"resultChannel":true}'},
         ]) as run:
             result = companion_health()
         self.assertEqual(result["status"], "healthy")
@@ -51,3 +55,39 @@ class CompanionToolTests(unittest.TestCase):
         self.assertFalse(kwargs["shell"])
         self.assertEqual(kwargs["cwd"], "/")
         self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
+
+    def test_health_does_not_infer_bridge_from_exit_zero(self):
+        with patch("mac_companion.tools.run_readonly_operation", side_effect=[
+            {"status": "success"},
+            {"status": "success", "exit_code": 0, "stdout_redacted": '{"connected":false}'},
+        ]):
+            self.assertEqual(companion_health()["status"], "degraded")
+
+    def test_health_unknown_without_doctor_fields(self):
+        with patch("mac_companion.tools.run_readonly_operation", side_effect=[
+            {"status": "success"},
+            {"status": "success", "exit_code": 0, "stdout_redacted": "{}"},
+        ]):
+            self.assertEqual(companion_health()["status"], "unknown")
+
+    @patch("mac_companion.tools.subprocess.run")
+    @patch("mac_companion.tools.Path.is_file", return_value=True)
+    def test_timeout_records_partial_hashes_not_raw_output(self, _is_file, run):
+        run.side_effect = subprocess.TimeoutExpired("doctor", 20, output=b"private", stderr=b"secret")
+        with patch.dict(os.environ, {"SSH_CONNECTION": "private address"}, clear=True):
+            result = run_readonly_operation("eda.doctor")
+        self.assertEqual(result["status"], "timeout")
+        self.assertEqual(result["timeout_seconds"], 20)
+        self.assertTrue(result["ssh_session"])
+        self.assertGreaterEqual(result["elapsed_ms"], 0)
+        self.assertEqual(result["stdout_sha256"], hashlib.sha256(b"private").hexdigest())
+        self.assertEqual(result["stderr_sha256"], hashlib.sha256(b"secret").hexdigest())
+        self.assertNotIn("stdout_redacted", result)
+        self.assertNotIn("stderr_redacted", result)
+
+    @patch("mac_companion.tools.subprocess.run", side_effect=PermissionError("private path"))
+    @patch("mac_companion.tools.Path.is_file", return_value=True)
+    def test_launch_error_returns_generic_diagnostic(self, _is_file, _run):
+        result = run_readonly_operation("eda.doctor")
+        self.assertEqual(result["status"], "local_error")
+        self.assertNotIn("private path", str(result))
