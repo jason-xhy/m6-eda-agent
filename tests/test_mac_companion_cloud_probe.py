@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from mac_companion.cloud_probe import REPO, ProbeError, read_approved_task, run_once, safe_result
 from mac_companion.protocol import TaskError
@@ -188,3 +188,39 @@ class CloudProbeTests(unittest.TestCase):
         self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
         self.assertNotIn("OTHER_SECRET", kwargs["env"])
         self.assertEqual(kwargs["env"]["GH_PROMPT_DISABLED"], "1")
+
+    @patch("mac_companion.cloud_probe.shutil.which", return_value="/usr/local/bin/gh")
+    @patch("mac_companion.cloud_probe.time.sleep")
+    @patch("mac_companion.cloud_probe.subprocess.run")
+    def test_github_get_retries_transient_http_503(self, run, sleep, _which):
+        run.side_effect = [
+            Mock(returncode=1, stdout="", stderr="gh: server error (HTTP 503)"),
+            Mock(returncode=0, stdout='{"login":"jason-xhy"}', stderr=""),
+        ]
+        from mac_companion.cloud_probe import github
+        result = github("GET", "user")
+        self.assertEqual(result["login"], "jason-xhy")
+        self.assertEqual(run.call_count, 2)
+        sleep.assert_called_once_with(1)
+
+    @patch("mac_companion.cloud_probe.shutil.which", return_value="/usr/local/bin/gh")
+    @patch("mac_companion.cloud_probe.time.sleep")
+    @patch("mac_companion.cloud_probe.subprocess.run")
+    def test_github_get_does_not_retry_auth_failure(self, run, sleep, _which):
+        run.return_value = Mock(returncode=1, stdout="", stderr="gh: HTTP 401")
+        from mac_companion.cloud_probe import github
+        with self.assertRaisesRegex(ProbeError, "request failed"):
+            github("GET", "user")
+        run.assert_called_once()
+        sleep.assert_not_called()
+
+    @patch("mac_companion.cloud_probe.shutil.which", return_value="/usr/local/bin/gh")
+    @patch("mac_companion.cloud_probe.time.sleep")
+    @patch("mac_companion.cloud_probe.subprocess.run")
+    def test_github_put_is_not_retried_after_ambiguous_timeout(self, run, sleep, _which):
+        from mac_companion.cloud_probe import github
+        run.side_effect = __import__("subprocess").TimeoutExpired("gh", 30)
+        with self.assertRaisesRegex(ProbeError, "outcome may require reconciliation"):
+            github("PUT", "repos/example/result", {"content": "x"})
+        run.assert_called_once()
+        sleep.assert_not_called()
