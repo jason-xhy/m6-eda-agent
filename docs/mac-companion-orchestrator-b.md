@@ -243,3 +243,17 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - No B polling daemon, interactive ChatGPT UI automation, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
 - No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.
 - User decision (2026-12-09): use local ChatGPT UI automation only, with zero API model tokens and zero API charges; normal ChatGPT Chat-mode inference usage is permitted for authorized tasks. No fallback to paid API, Work, or Codex. Stop and queue tasks when an applicable ChatGPT usage limit or authentication/UI blocker is encountered.
+
+
+## 13. Mac SSH validation — 2026-12-09
+
+Operator-supplied terminal evidence at commit `64d8d392f4d9573b108c6638373915ed72b06e68`:
+
+- SSH connectivity and fast-forward Git synchronization succeeded.
+- `python3 -W default::ResourceWarning -m unittest discover -s tests -q`: 119 collected, 117 passed, 2 optional SDK tests skipped; elapsed 0.616 s. No SQLite ResourceWarning appeared in this run.
+- `python3 -u -m mac_orchestrator.ui_probe`: exit 2; status partial; SSH session true; ChatGPT process found and frontmost. Window count unavailable; menu list and New Chat candidates empty. System Events reported that osascript is not allowed assistive access.
+- GitHub Actions run 48341076480: test and mcp-contract both succeeded for the same commit. PR #1 remains Draft, open, and unmerged.
+
+This establishes a working SSH maintenance path and read-only process detection, not working accessibility automation. Do not attempt to grant accessibility programmatically or disable macOS protections. For diagnosis, run the same probe from a Terminal window in the logged-in Mac GUI session; use the normal Privacy & Security > Accessibility consent flow for the specifically identified trusted requesting application, then re-run. If only the SSH context remains blocked, keep UI automation in a dedicated locally authorized GUI helper instead of granting broad accessibility rights to SSH services or a general-purpose remote shell. No screen capture, prompt submission, or new conversation is authorized by this probe.
+
+The proposed dedicated private control repository was not accessible through the GitHub connector (404; absence versus missing access is not established). A/B cloud transport remains blocked until a private control repository is provisioned and its permissions and task authentication are independently verified. Do not use the public product repository for private tasks/results. No API billing, Work-mode use, or background installation is authorized by this validation.
