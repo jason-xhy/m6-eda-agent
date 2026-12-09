@@ -1,0 +1,187 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from mac_companion.supervisor import (
+    SupervisorError, approve_task, cancel_task, claim_next, create_task,
+    evaluate_task, get_task, heartbeat, list_tasks, reconcile_interrupted,
+    save_checkpoint, submit_for_evaluation, task_events,
+)
+
+
+class SupervisorTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = Path(self.tmp.name) / "private" / "supervisor.sqlite3"
+
+    def create(self, task_id="EDA-001", **kwargs):
+        return create_task(
+            self.db, task_id=task_id, project_id="public-demo",
+            kind="engineering", title="Read demo design",
+            objective="Implement a bounded read-only extractor.",
+            acceptance_criteria=["Extract schematic components", "Preserve source version"],
+            payload={"scope": "public-synthetic-demo"},
+            required_capabilities=["eda.doc_api", "eda.invoke"],
+            **kwargs,
+        )
+
+    def test_create_task_is_durable_and_payload_is_digest_checked(self):
+        task = self.create()
+        self.assertEqual(task["status"], "ready")
+        self.assertNotIn("payload", get_task(self.db, "EDA-001"))
+        self.assertEqual(get_task(self.db, "EDA-001", include_payload=True)["payload"]["scope"],
+                         "public-synthetic-demo")
+        self.assertEqual(task_events(self.db, "EDA-001")[0]["event_type"], "created")
+
+    def test_priority_order_and_builder_workspace_isolation(self):
+        self.create("EDA-LOW", priority=10)
+        self.create("EDA-HIGH", priority=90)
+        task = claim_next(self.db, builder_id="builder-a", workspace_id="worktree-a", now=100)
+        self.assertEqual(task["task_id"], "EDA-HIGH")
+        self.assertEqual(task["workspace_id"], "worktree-a")
+        self.assertEqual(task["status"], "running")
+        self.assertEqual(claim_next(self.db, builder_id="builder-b",
+                                    workspace_id="worktree-b", now=100)["task_id"], "EDA-LOW")
+
+    def test_dependencies_hold_task_until_prerequisite_completes(self):
+        self.create("EDA-BASE")
+        dependent = self.create("EDA-NEXT", depends_on=["EDA-BASE"])
+        self.assertEqual(dependent["status"], "queued")
+        base = claim_next(self.db, builder_id="builder", workspace_id="wt")
+        self.assertEqual(base["task_id"], "EDA-BASE")
+        checkpoint_time = base["lease_until"] - 1
+        save_checkpoint(self.db, task_id="EDA-BASE", builder_id="builder",
+                        checkpoint={"phase": "done"}, now=checkpoint_time)
+        submit_for_evaluation(self.db, task_id="EDA-BASE", builder_id="builder",
+                              evidence={"tests": "passed"}, now=checkpoint_time)
+        evaluate_task(self.db, task_id="EDA-BASE", evaluator_id="evaluator",
+                      evaluator_workspace_id="eval-wt", verdict="passed",
+                      evidence={"independent": True}, now=checkpoint_time)
+        self.assertEqual(get_task(self.db, "EDA-NEXT")["status"], "ready")
+
+    def test_approval_gate_and_non_self_approval(self):
+        task = self.create("EDA-APPROVAL", requires_approval=True)
+        self.assertEqual(task["status"], "waiting_approval")
+        self.assertIsNone(claim_next(self.db, builder_id="builder", workspace_id="wt"))
+        with self.assertRaisesRegex(SupervisorError, "human or external"):
+            approve_task(self.db, task_id="EDA-APPROVAL", approver_id="builder")
+        approved = approve_task(self.db, task_id="EDA-APPROVAL", approver_id="human-approver")
+        self.assertEqual(approved["status"], "ready")
+
+    def test_checkpoint_and_heartbeat_require_current_lease_owner(self):
+        self.create()
+        task = claim_next(self.db, builder_id="builder-a", workspace_id="wt-a", now=100,
+                          lease_seconds=30)
+        self.assertEqual(save_checkpoint(
+            self.db, task_id=task["task_id"], builder_id="builder-a",
+            checkpoint={"step": 2}, now=110
+        ), get_task(self.db, task["task_id"])["checkpoint_sha256"])
+        self.assertEqual(heartbeat(self.db, task_id=task["task_id"], builder_id="builder-a",
+                                   now=115, lease_seconds=60), 175)
+        with self.assertRaisesRegex(SupervisorError, "not owned"):
+            save_checkpoint(self.db, task_id=task["task_id"], builder_id="builder-b",
+                            checkpoint={}, now=120)
+
+    def test_expired_lease_becomes_interrupted_not_auto_replayed(self):
+        self.create()
+        task = claim_next(self.db, builder_id="builder", workspace_id="wt", now=100,
+                          lease_seconds=30)
+        self.assertIsNone(claim_next(self.db, builder_id="builder-2", workspace_id="wt-2", now=130))
+        self.assertEqual(get_task(self.db, task["task_id"])["status"], "interrupted")
+        self.assertEqual(task_events(self.db, task["task_id"])[-1]["event_type"], "lease_expired")
+        resumed = reconcile_interrupted(self.db, task_id=task["task_id"],
+                                         decision="resume", actor_id="human-approver", now=131)
+        self.assertEqual(resumed["status"], "ready")
+        claimed = claim_next(self.db, builder_id="builder-2", workspace_id="wt-2", now=132)
+        self.assertEqual(claimed["task_id"], task["task_id"])
+        self.assertEqual(claimed["attempt_count"], 2)
+
+    def test_evaluator_must_be_independent_and_pass_is_required_for_completion(self):
+        self.create()
+        task = claim_next(self.db, builder_id="builder", workspace_id="wt-builder")
+        submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder",
+                              evidence={"ci": "green"})
+        with self.assertRaisesRegex(SupervisorError, "independent"):
+            evaluate_task(self.db, task_id=task["task_id"], evaluator_id="builder",
+                          evaluator_workspace_id="wt-eval", verdict="passed", evidence={})
+        with self.assertRaisesRegex(SupervisorError, "independent"):
+            evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator",
+                          evaluator_workspace_id="wt-builder", verdict="passed", evidence={})
+        done = evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator",
+                             evaluator_workspace_id="wt-eval", verdict="passed",
+                             evidence={"independent_tests": "passed"})
+        self.assertEqual(done["status"], "completed")
+
+    def test_changes_requested_requeues_until_attempt_limit(self):
+        self.create("EDA-RETRY", max_attempts=2)
+        task = claim_next(self.db, builder_id="builder", workspace_id="wt")
+        submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder",
+                              evidence={"tests": "failed"})
+        changed = evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator",
+                                evaluator_workspace_id="eval-wt", verdict="changes_requested",
+                                evidence={"finding": "missing source version"})
+        self.assertEqual(changed["status"], "ready")
+        task = claim_next(self.db, builder_id="builder-2", workspace_id="wt-2")
+        submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder-2",
+                              evidence={"tests": "failed"})
+        failed = evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator-2",
+                               evaluator_workspace_id="eval-wt-2", verdict="changes_requested",
+                               evidence={"finding": "still failing"})
+        self.assertEqual(failed["status"], "failed")
+
+    def test_dependency_failure_blocks_dependents(self):
+        self.create("EDA-BASE")
+        self.create("EDA-NEXT", depends_on=["EDA-BASE"])
+        base = claim_next(self.db, builder_id="builder", workspace_id="wt")
+        submit_for_evaluation(self.db, task_id=base["task_id"], builder_id="builder", evidence={})
+        rejected = evaluate_task(self.db, task_id=base["task_id"], evaluator_id="evaluator",
+                                 evaluator_workspace_id="eval-wt", verdict="rejected", evidence={})
+        self.assertEqual(rejected["status"], "failed")
+        self.assertEqual(get_task(self.db, "EDA-NEXT")["status"], "blocked")
+
+    def test_cancel_only_before_active_execution(self):
+        self.create("EDA-CANCEL")
+        cancelled = cancel_task(self.db, task_id="EDA-CANCEL", actor_id="human")
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.create("EDA-ACTIVE")
+        task = claim_next(self.db, builder_id="builder", workspace_id="wt")
+        with self.assertRaisesRegex(SupervisorError, "cannot be cancelled"):
+            cancel_task(self.db, task_id=task["task_id"], actor_id="human")
+
+    def test_reject_invalid_specs_dependencies_and_bounds(self):
+        with self.assertRaisesRegex(SupervisorError, "unsupported task kind"):
+            self.create("BAD-KIND", kind="arbitrary-shell")
+        with self.assertRaisesRegex(SupervisorError, "JSON-compatible"):
+            self.create("BAD-PAYLOAD", payload={"code": object()})
+        with self.assertRaisesRegex(SupervisorError, "does not exist"):
+            self.create("BAD-DEP", depends_on=["MISSING"])
+        with self.assertRaisesRegex(SupervisorError, "duplicate capability"):
+            self.create("BAD-CAP", required_capabilities=["eda.invoke", "eda.invoke"])
+
+    def test_state_directory_permissions_are_enforced(self):
+        shared = Path(self.tmp.name) / "shared"
+        shared.mkdir(mode=0o755)
+        os.chmod(shared, 0o755)
+        with self.assertRaisesRegex(SupervisorError, "private"):
+            create_task(shared / "supervisor.sqlite3", task_id="EDA-SHARED",
+                        project_id="public-demo", kind="research", title="t", objective="o",
+                        acceptance_criteria=["a"])
+
+    def test_event_tampering_is_detected(self):
+        self.create("EDA-AUDIT")
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE events SET details_json='{}' WHERE task_id='EDA-AUDIT'")
+        with self.assertRaisesRegex(SupervisorError, "integrity"):
+            task_events(self.db, "EDA-AUDIT")
+
+    def test_task_listing_is_project_scoped(self):
+        self.create("EDA-ONE")
+        create_task(self.db, task_id="SW-ONE", project_id="software-demo",
+                    kind="engineering", title="software", objective="build",
+                    acceptance_criteria=["tests"])
+        self.assertEqual([x["task_id"] for x in list_tasks(self.db, project_id="public-demo")],
+                         ["EDA-ONE"])
