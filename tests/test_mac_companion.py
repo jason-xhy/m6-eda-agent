@@ -67,13 +67,28 @@ class RunnerTests(unittest.TestCase):
             self.assertFalse(kwargs["shell"])
             self.assertEqual(kwargs["cwd"], "/")
 
-    def test_replay_rejected(self):
+    def test_replay_rejected_before_cli_execution(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             inbox, outbox, ledger, cli = root/"task.json", root/"result.json", root/"ledger.json", root/"cli"
             cli.write_text("placeholder")
             inbox.write_bytes(manifest())
             ledger.write_text(json.dumps({"processed_task_ids":["H001-API-001"]}))
-            result = execute_manifest(inbox, outbox, cli=str(cli), ledger=ledger)
+            with patch("mac_companion.runner.subprocess.run") as run:
+                result = execute_manifest(inbox, outbox, cli=str(cli), ledger=ledger)
             self.assertEqual(result["status"], "rejected_or_error")
             self.assertIn("already processed", result["error"])
+            run.assert_not_called()
+
+    def test_rejects_malformed_ledger_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox, outbox, ledger, cli = root/"task.json", root/"result.json", root/"ledger.json", root/"cli"
+            cli.write_text("placeholder")
+            inbox.write_bytes(manifest())
+            ledger.write_text('{"unexpected": []}')
+            with patch("mac_companion.runner.subprocess.run") as run:
+                result = execute_manifest(inbox, outbox, cli=str(cli), ledger=ledger)
+            self.assertEqual(result["status"], "rejected_or_error")
+            self.assertIn("invalid task ledger", result["error"])
+            run.assert_not_called()
