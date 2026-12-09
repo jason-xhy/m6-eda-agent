@@ -202,10 +202,12 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 
 - D004 architecture and threat boundaries are documented in this file.
 - Initial task-manifest validator is implemented in `mac_orchestrator/task.py`.
-- Tests are in `tests/test_mac_orchestrator.py`.
+- SQLite task/session registry is implemented in `mac_orchestrator/registry.py`; it claims task IDs atomically, rejects manifest ID reuse, records backend/session references, and enforces lifecycle transitions.
+- Tests are in `tests/test_mac_orchestrator.py` and `tests/test_mac_orchestrator_registry.py`.
 - Validator supports the explicit `chatgpt_ui` and `openai_api` backend labels, but does not create either kind of session.
 - It pins the initial repository and branch allowlist, restricts tools to a local allowlist, accepts read-only mode only, bounds runtime/tool-call budgets, checks expiry, rejects duplicate JSON keys, and returns a manifest SHA-256 digest.
 - The caller must authenticate the source commit before calling the parser. The parser does not verify signatures or GitHub identity.
-- GitHub Actions run `48323457550` completed successfully: 87 tests passed in 0.203 seconds.
-- No B daemon, SQLite task registry, ChatGPT UI automation, API conversation creation, A MCP server, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
+- GitHub Actions run `48323457550` completed successfully: 87 tests passed in 0.203 seconds at the task-validator milestone.
+- Latest registry CI run `48324218282` completed successfully: 94 tests passed in 0.309 seconds.
+- The SQLite metadata registry is implemented, but no B polling daemon, ChatGPT UI automation, API conversation creation, A MCP server, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
 - No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.
