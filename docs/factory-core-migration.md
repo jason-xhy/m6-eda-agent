@@ -39,3 +39,10 @@ The initial project-neutral contracts, explicit capability registry, fail-closed
 A generic `workspace.files.inventory` capability is implemented in `factory_core/adapters/workspace.py`. It is scoped by `ProjectDescriptor.root` and `ExecutionContext.workspace_root`, refuses scope escapes and symlinks, excludes common secret files and VCS/dependency directories, and returns bounded file metadata without reading file contents.
 
 CI run `48362670030` passed 76 tests. This demonstrates that a non-EDA software project can use the same Core runtime without importing M6 EDA logic. It is still fixture-based validation; a real repository pilot remains a separate acceptance step.
+
+
+## Independent write approval gate
+
+Factory Core now models a write approval as an `ApprovalGrant` bound to task, project revision, capability name, exact argument digest, builder identity, distinct evaluator identity, distinct approver identity and expiry. `ExecutionPolicy` denies write-risk capabilities unless an application supplies a trusted `approval_verifier` callback and the grant matches the current invocation exactly.
+
+The default policy remains read-only. The grant is not a cryptographic signature or identity assertion by itself; production identity/authentication, evaluator attestation and signed approval transport remain to be implemented. CI run `48363902784` passed 82 tests.

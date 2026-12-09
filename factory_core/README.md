@@ -27,7 +27,7 @@ Factory Core owns project-neutral task, capability, policy, execution and eviden
 
 - No authenticated user identity, durable task ledger, distributed lock, cancellation, retry, concurrency scheduler, process sandbox, secrets broker, approval service, update mechanism or remote transport.
 - `ExecutionEvidence` is an integrity digest, not a digital signature or proof that the adapter behaved honestly.
-- No capability can write project data in the default policy. A future approval service must bind an authenticated approver to task ID, exact capability, argument digest, project revision and expiry; this package does not implement that.
+- No capability can write project data in the default policy. Write-risk execution requires an `ApprovalGrant` bound to task ID, project ID/revision, exact capability, argument digest, builder, distinct evaluator and distinct approver, plus a trusted `approval_verifier` callback. The grant object is not itself a signature or identity proof; a production ApprovalService and cryptographic verifier are not yet implemented.
 - Adapter code is trusted code and must be separately reviewed, versioned and installed. Dynamic third-party plugin loading is intentionally out of scope for v1.
 - A first generic `workspace.files.inventory` adapter is available for `software` projects. It lists bounded file metadata only, skips common secret files, excludes build/dependency/VCS folders, does not read file contents, and never follows symlinks.
 
@@ -44,4 +44,4 @@ python3 -m unittest tests.test_factory_core -v
 python3 -m unittest discover -s tests -v
 ```
 
-This includes generic contract/runtime tests plus a read-only software workspace adapter tested against temporary fixture directories. CI run `48362670030` passed 76 tests. It does not claim real EDA integration or autonomous self-evolution.
+This includes generic contract/runtime tests plus a read-only software workspace adapter tested against temporary fixture directories. CI run `48363902784` passed 82 tests. It does not claim real EDA integration or autonomous self-evolution.
