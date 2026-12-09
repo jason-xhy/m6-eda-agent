@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -110,7 +111,7 @@ class RunnerTests(unittest.TestCase):
             inbox.write_bytes(manifest())
             with closing(sqlite3.connect(ledger)) as db, db:
                 db.execute("CREATE TABLE tasks (task_id TEXT PRIMARY KEY, task_digest TEXT NOT NULL, status TEXT NOT NULL, claimed_at TEXT NOT NULL)")
-                db.execute("INSERT INTO tasks VALUES (?, ?, ?, ?)", ("H001-API-001", "b"*64, "completed", "now"))
+                db.execute("INSERT INTO tasks VALUES (?, ?, ?, ?)", ("H001-API-001", hashlib.sha256(inbox.read_bytes()).hexdigest(), "completed", "now"))
             with patch("mac_companion.runner.subprocess.run") as run:
                 result = execute_manifest(inbox, outbox, cli=str(cli), ledger=ledger)
             self.assertEqual(result["status"], "rejected_or_error")
