@@ -1,0 +1,4 @@
+{
+  "schematic": [{"ref":"R1","footprint":"0603"},{"ref":"C1","footprint":""}],
+  "pcb": [{"ref":"R1","footprint":"0603"},{"ref":"R2","footprint":"0805"}]
+}
