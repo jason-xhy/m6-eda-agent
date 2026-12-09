@@ -87,7 +87,7 @@ class CloudProbeTests(unittest.TestCase):
     def test_other_operation_rejected(self):
         self.operation = "shell.exec"
         self.setup_task()
-        with self.assertRaisesRegex(ProbeError, "only"):
+        with self.assertRaisesRegex(ProbeError, "manifest rejected"):
             read_approved_task(self.task_id, self.commit, self.digest, self.github)
 
     def test_help_operation_output_is_bounded_and_redacted(self):
