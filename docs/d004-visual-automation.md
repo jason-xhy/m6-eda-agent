@@ -176,3 +176,12 @@ Exact candidate: `36032682fb8e65647a19180ae449eb3e041c70c9`. GitHub Actions run 
 - Artifacts: black-box 16388809552; white-box 16390699951; coverage 16391129847.
 - Downloaded ZIP SHA-256: black-box `a809d967e3792c68a99a2ca121f4f6735dc63118240d95dfd402a9e59da3426d`; white-box `8ad74908974dc0409c794b0ac8f62d76d907935c29b1001525c0f9b582cb5d03`; coverage `ba7e42eedc764d7cf1ae3dc0b34659c5d22336ee2eff6651b8a58f5fdaf1f2b1`.
 - Extracted black-box and white-box evidence JSONs bind to candidate `36032682fb8e65647a19180ae449eb3e041c70c9`, run 48519465790, attempt 1. Coverage JSON includes the visual observer in the explicit target set; the workflow coverage gate passed.
+
+
+## Blank-chat centered composer correction (2026-12-10)
+
+The operator supplied a screenshot of the exact ChatGPT macOS blank-chat landing screen used during the prior OCR attempt. It shows the composer centered horizontally around 45–49% of display height, not docked at the bottom. The composer also contained the operator-entered text `OCR测试`, so it was not an empty composer and the placeholder text was not expected to be visible.
+
+The previous fixed composer crop began at 78% of display height and therefore missed the actual composer entirely; the two OCR words from that lower strip were not valid evidence about the composer. The navigation crop correctly found the New Chat anchor.
+
+The crop is now centered at x=40%, y=43%, width=27%, height=10% of the selected physical display. It is deliberately narrow: it includes the left input-text area, excludes the right-side model picker, and avoids the greeting above. This layout is specifically for the blank-chat landing screen. An active conversation's bottom-docked composer is a separate layout and is not yet supported by this crop. No OCR text or image is logged or returned.

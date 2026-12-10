@@ -196,3 +196,11 @@ Builder review: docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md. Indep
 - Artifacts 16388809552 (black-box), 16390699951 (white-box), 16391129847 (coverage). ZIP SHA-256: a809d967e3792c68a99a2ca121f4f6735dc63118240d95dfd402a9e59da3426d; 8ad74908974dc0409c794b0ac8f62d76d907935c29b1001525c0f9b582cb5d03; ba7e42eedc764d7cf1ae3dc0b34659c5d22336ee2eff6651b8a58f5fdaf1f2b1. Extracted suite evidence confirms exact candidate and run; coverage gate true.
 - The preceding v1 candidate 5874ec4d0d8ad823bc29685ed21d6be278a7604f passed run 48518626739. The schema v2 change was separately re-run on 36032682; no old evidence substituted.
 - Mac visual runtime for v2 remains pending. Independent Evaluator unavailable; blocked. No interaction, prompt send, API, session binding, task state mutation or installation.
+
+## 2026-12-10 — D004 centered blank-chat composer crop
+
+- User supplied a screenshot of the exact ChatGPT Mac blank-chat landing screen. The visible composer is centered around 45–49% of display height, while the prior crop began at 78%; therefore the OCR crop was geometrically wrong.
+- The screenshot also visibly contained operator-entered text `OCR测试` in the composer. The field was not empty, so placeholder detection was not expected even with a correct crop.
+- Corrected only the composer capture rectangle to x=40%, y=43%, width=27%, height=10% of the selected monitor. This targets the input text area and excludes the model selector to the right. Navigation region unchanged. No OCR raw text, screenshot, click, prompt, API, session binding or task-state write.
+- Added geometry regression tests for the observed 1680x1050 monitor and to ensure the crop is centered rather than at the bottom.
+- Exact-candidate F004 and F005 review pending. Mac runtime test of this corrected crop pending.

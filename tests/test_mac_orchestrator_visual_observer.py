@@ -199,12 +199,34 @@ class VisualObserverTests(unittest.TestCase):
             frames = MSSCaptureProvider().capture_regions()
         self.assertEqual([c.args[0] for c in backend.grab.call_args_list], [
             {"left": -1000, "top": -50, "width": 340, "height": 128},
-            {"left": -800, "top": 574, "width": 700, "height": 176},
+            {"left": -600, "top": 294, "width": 270, "height": 80},
         ])
         self.assertEqual(set(frames.frames), {NAVIGATION, COMPOSER})
         self.assertEqual(len(frames.frames[NAVIGATION].rgb), 340 * 128 * 3)
-        self.assertEqual(len(frames.frames[COMPOSER].rgb), 700 * 176 * 3)
+        self.assertEqual(len(frames.frames[COMPOSER].rgb), 270 * 80 * 3)
         self.assertNotIn(monitor, [c.args[0] for c in backend.grab.call_args_list])
+
+
+    def test_blank_chat_composer_crop_targets_centered_input_not_bottom_dock(self):
+        monitor = {"left": 0, "top": 0, "width": 1680, "height": 1050}
+        backend, context = self.capture_mock(monitor)
+        with context:
+            captured = MSSCaptureProvider().capture_regions()
+        self.assertEqual(backend.grab.call_args_list[1].args[0], {
+            "left": 672, "top": 451, "width": 453, "height": 105,
+        })
+        self.assertLess(captured.diagnostics["regions"][COMPOSER]["top"], 600)
+        self.assertLess(captured.diagnostics["regions"][COMPOSER]["left"], 700)
+        self.assertEqual(captured.diagnostics["regions"][COMPOSER]["height"], 105)
+
+    def test_blank_chat_center_crop_excludes_right_side_model_picker(self):
+        monitor = {"left": 0, "top": 0, "width": 1680, "height": 1050}
+        backend, context = self.capture_mock(monitor)
+        with context:
+            captured = MSSCaptureProvider().capture_regions()
+        region = captured.diagnostics["regions"][COMPOSER]
+        self.assertEqual(region["left"] + region["width"], 1125)
+        self.assertLess(region["left"] + region["width"], 1680 * 68 // 100)
 
     def test_mss_accepts_bounded_retina_pixel_dimensions(self):
         monitor = {"left": 0, "top": 0, "width": 1000, "height": 800}

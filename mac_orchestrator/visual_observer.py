@@ -163,10 +163,13 @@ class MSSCaptureProvider:
                     NAVIGATION: {"left": left, "top": top,
                                  "width": width * 34 // 100,
                                  "height": height * 16 // 100},
-                    COMPOSER: {"left": left + width * 20 // 100,
-                               "top": top + height * 78 // 100,
-                               "width": width * 70 // 100,
-                               "height": height - height * 78 // 100},
+                    # The blank-chat landing screen centers its composer.
+                    # Keep this crop tight around the input text area and exclude
+                    # the model picker on the right and the greeting above.
+                    COMPOSER: {"left": left + width * 40 // 100,
+                               "top": top + height * 43 // 100,
+                               "width": width * 27 // 100,
+                               "height": height * 10 // 100},
                 }
                 for region in rectangles.values():
                     w, h = region["width"], region["height"]
