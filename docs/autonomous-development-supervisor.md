@@ -31,16 +31,29 @@ Module: \`mac_companion/supervisor.py\`.
 
 \`\`\`text
 create -> waiting_approval -> approve -> queued -> ready -> running
-                                      ^                    |
-                                      |                    v
-                                  changes_requested <- awaiting_evaluation
                                                            |
-                                      passed -> completed <-+
-                                      rejected/exhausted -> failed
+                                                           v
+                                                  awaiting_evaluation
+                                                    |       |       |
+                                      verdict=passed  |       | verdict=rejected
+                                                    v       |       v
+                                                completed   |     failed
+                                      verdict=changes_requested
+                                         | attempts remain
+                                         v
+                                        ready
+                                         |
+                                  attempts exhausted
+                                         v
+                                        failed
 
 running --lease expiry--> interrupted --explicit reconcile--> queued
 queued --failed dependency--> blocked
 \`\`\`
+
+
+
+Evaluation verdicts are not task lifecycle states. The allowed verdicts are `passed`, `changes_requested`, and `rejected`; F003 stores the verdict in the evaluation record/event and separately updates the task lifecycle state. `changes_requested` returns the task to `ready` if attempts remain, or `failed` if exhausted.
 
 The supervisor does not assume exactly-once execution. It preserves task/checkpoint state and requires explicit reconciliation after a lease expires. The next Builder may resume from a verified checkpoint only after the interruption has been reviewed.
 
