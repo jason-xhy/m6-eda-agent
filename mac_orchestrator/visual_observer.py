@@ -72,8 +72,15 @@ class OCRWord:
     line_id: tuple[int, int, int, int]
 
 
+@dataclass(frozen=True)
+class CaptureResult:
+    frames: dict[str, ScreenFrame]
+    # Safe geometry only; never contains pixels or OCR text.
+    diagnostics: dict
+
+
 class ScreenCaptureProvider(Protocol):
-    def capture_regions(self) -> dict[str, ScreenFrame]: ...
+    def capture_regions(self) -> CaptureResult: ...
 
 
 class OCRProvider(Protocol):
@@ -104,7 +111,33 @@ class MSSCaptureProvider:
             raise VisualAdapterError("INVALID_MONITOR_INDEX")
         self.monitor_index = monitor_index
 
-    def capture_regions(self) -> dict[str, ScreenFrame]:
+    @staticmethod
+    def list_monitors() -> tuple[dict, ...]:
+        """List physical monitor geometry only; never capture pixels."""
+        try:
+            from mss import MSS
+        except ImportError:
+            raise VisualAdapterError("MSS_NOT_INSTALLED") from None
+        try:
+            with MSS() as capture:
+                monitors = capture.monitors
+                result = []
+                for index, monitor in enumerate(monitors[1:], start=1):
+                    left, top, width, height = (monitor[key] for key in
+                                                ("left", "top", "width", "height"))
+                    if (any(type(value) is not int for value in (left, top, width, height))
+                            or not 1 <= width <= MAX_SCREEN_DIMENSION
+                            or not 1 <= height <= MAX_SCREEN_DIMENSION):
+                        raise VisualAdapterError("SCREEN_DIMENSION_UNSUPPORTED")
+                    result.append({"index": index, "left": left, "top": top,
+                                   "width": width, "height": height})
+                return tuple(result)
+        except VisualAdapterError:
+            raise
+        except Exception:
+            raise VisualAdapterError("SCREEN_ENUMERATION_FAILED") from None
+
+    def capture_regions(self) -> CaptureResult:
         try:
             from mss import MSS
         except ImportError:
@@ -142,6 +175,7 @@ class MSSCaptureProvider:
                         raise VisualAdapterError("INVALID_CAPTURE_GEOMETRY")
 
                 frames = {}
+                region_metadata = {}
                 for name, region in rectangles.items():
                     shot = capture.grab(region)
                     pixel_width, pixel_height = shot.width, shot.height
@@ -159,7 +193,20 @@ class MSSCaptureProvider:
                     if not isinstance(rgb, bytes) or len(rgb) != pixel_width * pixel_height * 3:
                         raise VisualAdapterError("INVALID_SCREENSHOT_BUFFER")
                     frames[name] = ScreenFrame(name, pixel_width, pixel_height, rgb)
-                return frames
+                    region_metadata[name] = {
+                        **region, "pixel_width": pixel_width, "pixel_height": pixel_height,
+                    }
+                return CaptureResult(
+                    frames=frames,
+                    diagnostics={
+                        "monitor_count": len(monitors) - 1,
+                        "selected_monitor_index": self.monitor_index,
+                        "selected_monitor": {
+                            "left": left, "top": top, "width": width, "height": height,
+                        },
+                        "regions": region_metadata,
+                    },
+                )
         except VisualAdapterError:
             raise
         except Exception:
@@ -236,8 +283,6 @@ class TesseractOCRProvider:
                 if (left < 0 or top < 0 or width <= 0 or height <= 0
                         or left + width > frame.width or top + height > frame.height):
                     raise ValueError
-                if confidence < self.minimum_confidence:
-                    continue
                 words.append(OCRWord(
                     text, confidence, left, top, width, height,
                     (int(row["page_num"]), int(row["block_num"]),
@@ -255,10 +300,11 @@ def _normalize(text: str) -> str:
     return re.sub(r"[\W_]+", "", normalized, flags=re.UNICODE)
 
 
-def contains_anchor(words: tuple[OCRWord, ...], phrases: tuple[str, ...]) -> bool:
+def contains_anchor(words: tuple[OCRWord, ...], phrases: tuple[str, ...],
+                    minimum_confidence: float = 65.0) -> bool:
     lines: dict[tuple[int, int, int, int], list[OCRWord]] = {}
     for word in words:
-        if word.confidence >= 65:
+        if word.confidence >= minimum_confidence:
             lines.setdefault(word.line_id, []).append(word)
     targets = tuple(_normalize(phrase) for phrase in phrases)
     for line_words in lines.values():
@@ -295,10 +341,25 @@ class VisualObserver:
     def __init__(self, capture: ScreenCaptureProvider, ocr: OCRProvider):
         self.capture, self.ocr = capture, ocr
 
-    def observe(self) -> dict:
+    @staticmethod
+    def _confidence_buckets(words: tuple[OCRWord, ...]) -> dict:
+        return {
+            "below_65": sum(word.confidence < 65 for word in words),
+            "65_to_84": sum(65 <= word.confidence < 85 for word in words),
+            "85_plus": sum(word.confidence >= 85 for word in words),
+        }
+
+    def observe(self, *, diagnostics: bool = False) -> dict:
         try:
-            frames = self.capture.capture_regions()
-            if set(frames) != {NAVIGATION, COMPOSER}:
+            captured = self.capture.capture_regions()
+            if isinstance(captured, CaptureResult):
+                frames = captured.frames
+                capture_diagnostics = captured.diagnostics
+            else:
+                # Compatibility for injected capture providers written against v1.
+                frames = captured
+                capture_diagnostics = None
+            if not isinstance(frames, dict) or set(frames) != {NAVIGATION, COMPOSER}:
                 raise VisualAdapterError("INVALID_CAPTURE_REGIONS")
             if frames[NAVIGATION].region != NAVIGATION or frames[COMPOSER].region != COMPOSER:
                 raise VisualAdapterError("INVALID_CAPTURE_REGIONS")
@@ -306,11 +367,27 @@ class VisualObserver:
             composer_words = self.ocr.recognize(frames[COMPOSER])
         except VisualAdapterError as exc:
             return _result("error", error_code=exc.code)
-        new_chat = contains_anchor(nav_words, NEW_CHAT_PHRASES)
-        placeholder = contains_anchor(composer_words, COMPOSER_PLACEHOLDERS)
+        minimum_confidence = getattr(self.ocr, "minimum_confidence", 65.0)
+        new_chat = contains_anchor(nav_words, NEW_CHAT_PHRASES, minimum_confidence)
+        placeholder = contains_anchor(composer_words, COMPOSER_PLACEHOLDERS, minimum_confidence)
         status = "ui_candidate" if new_chat and placeholder else (
             "partial" if new_chat or placeholder else "not_detected")
-        return _result(status, new_chat=new_chat, composer_placeholder=placeholder)
+        result = _result(status, new_chat=new_chat, composer_placeholder=placeholder)
+        if diagnostics:
+            result["diagnostics"] = {
+                "capture": capture_diagnostics,
+                "ocr": {
+                    "navigation": {
+                        "word_count": len(nav_words),
+                        "confidence_buckets": self._confidence_buckets(nav_words),
+                    },
+                    "composer": {
+                        "word_count": len(composer_words),
+                        "confidence_buckets": self._confidence_buckets(composer_words),
+                    },
+                },
+            }
+        return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -320,16 +397,38 @@ def main(argv: list[str] | None = None) -> int:
                         help="print static contract without screen capture")
     parser.add_argument("--confirm-capture", action="store_true",
                         help="confirm selected display contains only approved test UI")
+    parser.add_argument("--monitor-index", type=int, default=1,
+                        help="physical monitor index from --list-monitors (default: 1)")
+    parser.add_argument("--list-monitors", action="store_true",
+                        help="list physical monitor geometry only; does not capture pixels")
+    parser.add_argument("--diagnostics", action="store_true",
+                        help="include safe geometry, OCR word counts and confidence buckets")
     args = parser.parse_args(argv)
     if args.contract:
         print(json.dumps(_result("not_detected"), ensure_ascii=False, sort_keys=True, indent=2))
         return 0
+    if args.list_monitors:
+        try:
+            monitors = MSSCaptureProvider.list_monitors()
+            print(json.dumps({"status": "ok", "monitor_count": len(monitors),
+                              "monitors": monitors}, ensure_ascii=False,
+                             sort_keys=True, indent=2), flush=True)
+            return 0
+        except VisualAdapterError as exc:
+            print(json.dumps({"status": "error", "error_code": exc.code},
+                             sort_keys=True), flush=True)
+            return 2
     if not args.confirm_capture:
         result = _result("error", error_code="CAPTURE_CONFIRMATION_REQUIRED")
     elif os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
         result = _result("error", error_code="LOCAL_GUI_REQUIRED")
     else:
-        result = VisualObserver(MSSCaptureProvider(), TesseractOCRProvider()).observe()
+        try:
+            observer = VisualObserver(
+                MSSCaptureProvider(monitor_index=args.monitor_index), TesseractOCRProvider())
+            result = observer.observe(diagnostics=args.diagnostics)
+        except VisualAdapterError as exc:
+            result = _result("error", error_code=exc.code)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2), flush=True)
     return 0 if result["status"] in {"ui_candidate", "partial", "not_detected"} else 2
 

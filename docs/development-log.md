@@ -144,3 +144,11 @@ Downloaded and checked ZIP SHA-256 against job logs; parsed both report JSONs, w
 | 16384585692 | 1e289a2b8e7f92c84c3ae9935a107eb352cccefdce15286f91663f8dac1d663f | 08c6ce4212b92b772c2d103580e3d2e6dd0b3efebd69c8ba4787e2fd63b3f437 |
 
 Builder review: docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md. Independent evaluation and Mac visual observation pending. No downstream unlock.
+
+## 2026-12-10 — D004 safe monitor and OCR diagnostics
+
+- User's first Mac capture at candidate e3c4064d returned `not_detected` with both anchors missing and no error code. The permission prompt had appeared on first attempt and not on second; this does not independently prove the persisted permission state.
+- Implemented physical monitor inventory without pixel capture, explicit `--monitor-index`, and opt-in `--diagnostics` exposing only selected monitor/region geometry, OCR word counts and confidence buckets. No OCR words, screenshots, account labels, URLs or window metadata are emitted.
+- Tesseract TSV parser now retains bounded confidence-tagged word objects in memory so the observer can report aggregate confidence buckets; anchor matching still applies the configured minimum confidence. Raw text remains transient and is not included in diagnostics.
+- Multi-monitor capture remains opt-in per selected index; there is no automatic OCR scan across displays. F003/F002/B Registry remain untouched. No actual capture or permission change performed during implementation.
+- Exact-candidate F004 and F005 evidence pending.

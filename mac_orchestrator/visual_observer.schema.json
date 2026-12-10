@@ -55,7 +55,8 @@
         "OCR_WORD_LIMIT",
         "INVALID_CAPTURE_REGIONS",
         "CAPTURE_CONFIRMATION_REQUIRED",
-        "LOCAL_GUI_REQUIRED"
+        "LOCAL_GUI_REQUIRED",
+        "SCREEN_ENUMERATION_FAILED"
       ]
     },
     "visual_signature": {
@@ -105,6 +106,79 @@
     },
     "raw_ocr_returned": {
       "const": false
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capture",
+        "ocr"
+      ],
+      "properties": {
+        "capture": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "ocr": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "navigation",
+            "composer"
+          ],
+          "properties": {
+            "navigation": {
+              "$ref": "#/$defs/regionOcr"
+            },
+            "composer": {
+              "$ref": "#/$defs/regionOcr"
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "regionOcr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "word_count",
+        "confidence_buckets"
+      ],
+      "properties": {
+        "word_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4096
+        },
+        "confidence_buckets": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "below_65",
+            "65_to_84",
+            "85_plus"
+          ],
+          "properties": {
+            "below_65": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "65_to_84": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "85_plus": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
     }
   }
 }

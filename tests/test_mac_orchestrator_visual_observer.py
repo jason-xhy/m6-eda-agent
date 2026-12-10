@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from mac_orchestrator.visual_observer import (
-    MAX_TESSERACT_OUTPUT, COMPOSER, NAVIGATION, MSSCaptureProvider,
+    MAX_TESSERACT_OUTPUT, COMPOSER, NAVIGATION, CaptureResult, MSSCaptureProvider,
     OCRWord, ScreenFrame, TesseractOCRProvider, VisualAdapterError,
     VisualObserver, crop_rgb, contains_anchor, main,
 )
@@ -204,6 +204,94 @@ class VisualObserverTests(unittest.TestCase):
             with patch.dict("os.environ", {"SSH_TTY": "fixture"}):
                 self.assertEqual(main(["--confirm-capture"]), 2)
             capture.assert_not_called()
+
+    def test_monitor_inventory_lists_geometry_without_grabbing_pixels(self):
+        first = {"left": 0, "top": 0, "width": 1440, "height": 900}
+        second = {"left": 1440, "top": 0, "width": 1920, "height": 1080}
+        backend = Mock()
+        backend.monitors = [{"left": 0, "top": 0, "width": 3360, "height": 1080},
+                            first, second]
+        factory = Mock()
+        factory.return_value.__enter__ = Mock(return_value=backend)
+        factory.return_value.__exit__ = Mock(return_value=False)
+        with patch.dict("sys.modules", {"mss": SimpleNamespace(MSS=factory)}):
+            monitors = MSSCaptureProvider.list_monitors()
+        self.assertEqual(len(monitors), 2)
+        self.assertEqual(monitors[1], {"index": 2, **second})
+        backend.grab.assert_not_called()
+
+    def test_explicit_monitor_index_selects_only_that_display(self):
+        first = {"left": 0, "top": 0, "width": 1440, "height": 900}
+        second = {"left": 1440, "top": 0, "width": 1920, "height": 1080}
+        backend, context = self.capture_mock(first, additional=(second,))
+        with context:
+            captured = MSSCaptureProvider(monitor_index=2).capture_regions()
+        self.assertEqual(captured.diagnostics["monitor_count"], 2)
+        self.assertEqual(captured.diagnostics["selected_monitor_index"], 2)
+        self.assertEqual(captured.diagnostics["selected_monitor"], second)
+        self.assertEqual(backend.grab.call_args_list[0].args[0]["left"], 1440)
+
+    def test_diagnostics_include_only_safe_counts_and_geometry(self):
+        metadata = {
+            "monitor_count": 2,
+            "selected_monitor_index": 2,
+            "selected_monitor": {"left": 1440, "top": 0, "width": 1920, "height": 1080},
+            "regions": {
+                NAVIGATION: {"left": 1440, "top": 0, "width": 652, "height": 172,
+                             "pixel_width": 652, "pixel_height": 172},
+                COMPOSER: {"left": 1824, "top": 842, "width": 1344, "height": 238,
+                           "pixel_width": 1344, "pixel_height": 238},
+            },
+        }
+        nav = (word("private-account-label", confidence=40), word("New", confidence=70),
+               word("Chat", confidence=90, x=20))
+        composer = (word("secret-prompt", confidence=50), word("Message", confidence=75),
+                    word("ChatGPT", confidence=95, x=40))
+        observer = VisualObserver(
+            FakeCapture(CaptureResult(
+                {NAVIGATION: frame(NAVIGATION), COMPOSER: frame(COMPOSER)}, metadata)),
+            FakeOCR(nav=nav, composer=composer))
+        result = observer.observe(diagnostics=True)
+        diagnostic_text = json.dumps(result, ensure_ascii=False)
+        self.assertEqual(result["status"], "ui_candidate")
+        self.assertEqual(result["diagnostics"]["capture"]["selected_monitor_index"], 2)
+        self.assertEqual(result["diagnostics"]["ocr"]["navigation"]["word_count"], 3)
+        self.assertEqual(result["diagnostics"]["ocr"]["navigation"]["confidence_buckets"],
+                         {"below_65": 1, "65_to_84": 1, "85_plus": 1})
+        self.assertNotIn("private-account-label", diagnostic_text)
+        self.assertNotIn("secret-prompt", diagnostic_text)
+        self.assertNotIn("New", diagnostic_text)
+        self.assertNotIn("Message", diagnostic_text)
+        self.assertFalse(result["raw_ocr_returned"])
+        self.assertFalse(result["screenshot_persisted"])
+
+    def test_selected_monitor_without_anchors_stays_not_detected(self):
+        first = {"left": 0, "top": 0, "width": 1440, "height": 900}
+        second = {"left": 1440, "top": 0, "width": 1920, "height": 1080}
+        backend, context = self.capture_mock(first, additional=(second,))
+        with context:
+            captured = MSSCaptureProvider(monitor_index=2).capture_regions()
+        observer = VisualObserver(
+            FakeCapture(CaptureResult(captured.frames, captured.diagnostics)), FakeOCR())
+        result = observer.observe(diagnostics=True)
+        self.assertEqual(result["status"], "not_detected")
+        self.assertEqual(result["diagnostics"]["capture"]["selected_monitor_index"], 2)
+
+    def test_cli_monitor_index_and_diagnostics_are_wired(self):
+        with patch("mac_orchestrator.visual_observer.VisualObserver.observe",
+                   return_value={"status": "not_detected", "diagnostics": {"safe": True}}) as observe, \
+             patch("mac_orchestrator.visual_observer.MSSCaptureProvider") as provider, \
+             patch("sys.argv", ["visual_observer", "--confirm-capture", "--monitor-index", "2", "--diagnostics"]):
+            self.assertEqual(main(), 0)
+        provider.assert_called_once_with(monitor_index=2)
+        observe.assert_called_once_with(diagnostics=True)
+
+    def test_cli_list_monitors_does_not_capture(self):
+        with patch.object(MSSCaptureProvider, "list_monitors", return_value=(
+            {"index": 1, "left": 0, "top": 0, "width": 1440, "height": 900},
+        )) as list_monitors, patch("sys.argv", ["visual_observer", "--list-monitors"]):
+            self.assertEqual(main(), 0)
+        list_monitors.assert_called_once()
 
     def test_tesseract_missing_binary(self):
         with patch("mac_orchestrator.visual_observer.shutil.which", return_value=None):

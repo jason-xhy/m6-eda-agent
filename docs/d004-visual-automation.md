@@ -73,3 +73,14 @@ This is hosted CI evidence only. The user's Mac has not run the OCR observer yet
 The CLI now requires explicit `--confirm-capture` and refuses SSH sessions. `--contract` remains capture-free. The two rectangles are preflighted against monitor geometry and memory bounds before either grab. Only 1x or 2x expected pixel dimensions are accepted. These are fixed experimental regions on monitor index 1; app identity, display selection, layout and privacy must be checked by the operator. OCR anchors are not authorization to interact or proof of a verified session. No background deployment, model invocation or permission changes are included. MSS v10.2.0 reference: https://python-mss.readthedocs.io/v10.2.0/examples.html .
 
 Regional-capture source candidate `e3c4064d67ff4844e0c420d965942242df171164` passed hosted CI 48506563334. See [Builder review and evidence](architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md). Independent evaluation remains blocked; no real capture has been performed. The CLI requires manual `--confirm-capture`; this is not a window-identity or service authorization boundary.
+
+
+## Monitor selection and safe diagnostics (2026-12-10)
+
+The previous `not_detected` observation did not establish which physical display was selected or whether the fixed rectangles covered the ChatGPT window. The CLI now supports:
+
+- `--list-monitors`: lists physical monitor indices and geometry only; it does not call `grab`.
+- `--monitor-index N`: selects one physical monitor (default 1); no automatic OCR scan of other monitors.
+- `--diagnostics`: adds monitor geometry, the two requested region rectangles and pixel sizes, OCR word counts and confidence buckets. It never returns OCR text or screenshots.
+
+Example sequence: first run `python -m mac_orchestrator.visual_observer --list-monitors`; choose the display containing the blank test chat; then run with `--confirm-capture --monitor-index N --diagnostics`. The fixed crops are still experimental. If they do not cover the controls, remain `not_detected`; do not widen to the message-history region or log OCR text. The list operation only queries display geometry. A diagnostics capture still requires explicit operator confirmation and may contain content inside the selected rectangles; use only a blank, non-sensitive test screen.

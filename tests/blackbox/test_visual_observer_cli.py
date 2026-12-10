@@ -34,6 +34,17 @@ class VisualObserverCLIContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(json.loads(result.stdout)["error_code"], "CAPTURE_CONFIRMATION_REQUIRED")
 
+    def test_invalid_monitor_index_fails_before_mss_import(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "mac_orchestrator.visual_observer",
+             "--confirm-capture", "--monitor-index", "0"],
+            cwd=ROOT, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["status"], "error")
+        self.assertEqual(payload["error_code"], "INVALID_MONITOR_INDEX")
+        self.assertFalse(payload["ui_action_performed"])
+
     def test_confirmed_ssh_is_refused(self):
         result = subprocess.run(
             [sys.executable, "-m", "mac_orchestrator.visual_observer", "--confirm-capture"],
