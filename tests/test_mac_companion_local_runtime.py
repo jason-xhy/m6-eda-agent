@@ -169,7 +169,7 @@ class LocalRuntimeTests(unittest.TestCase):
             with patch("sys.argv", ["local_runtime", "--confirm-readonly", "--prepare-local"]):
                 self.assertEqual(r.main(), 0)
                 self.assertEqual(run.call_args.args[0], self.root)
-                preflight.assert_called_with(self.root, prepare_local=True)
+                preflight.assert_called_with(self.root, prepare_local=True, require_aqua=False)
             preflight.side_effect = r.RuntimeBlocked("EDA_BRIDGE_NOT_HEALTHY")
             with patch("sys.argv", ["local_runtime", "--check"]):
                 self.assertEqual(r.main(), 2)
@@ -291,3 +291,24 @@ class LocalRuntimeTests(unittest.TestCase):
             self.assertEqual((self.root / "cloud-probe").stat().st_mode & 0o777, 0o700)
             self.assertEqual(checks["control_repository"], "ok")
             bridge.assert_called_with(cli, prepare_local=True)
+
+
+    def test_required_aqua_context_is_checked_before_any_local_operations(self):
+        with patch.object(r.sys, "platform", "darwin"), patch.dict(os.environ, {}, clear=True), \
+             patch.object(r, "_aqua_session", return_value=False), \
+             patch.object(r, "verify_control") as verify, \
+             patch.object(r, "run_readonly_operation") as doctor:
+            with self.assertRaisesRegex(r.RuntimeBlocked, "AQUA_SESSION_REQUIRED"):
+                r.preflight(self.root, require_aqua=True)
+            verify.assert_not_called()
+            doctor.assert_not_called()
+
+    def test_aqua_probe_rejects_background_and_errors(self):
+        with patch.object(r.subprocess, "run") as run:
+            run.return_value = Mock(returncode=0, stdout="Aqua\n")
+            self.assertTrue(r._aqua_session())
+            self.assertEqual(run.call_args.args[0], ["/bin/launchctl", "managername"])
+            run.return_value = Mock(returncode=0, stdout="Background\n")
+            self.assertFalse(r._aqua_session())
+            run.side_effect = OSError("fixture")
+            self.assertFalse(r._aqua_session())

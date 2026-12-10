@@ -14,6 +14,7 @@ TARGETS = (
     "mac_companion/status_sync.py",
     "mac_companion/ci_evidence.py",
     "mac_companion/local_runtime.py",
+    "mac_companion/ssh_runtime.py",
 )
 MIN_STATEMENTS = 80
 MIN_BRANCHES = 65

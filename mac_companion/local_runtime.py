@@ -148,7 +148,16 @@ def _ensure_bridge(cli, *, prepare_local):
     raise RuntimeBlocked("EDA_BRIDGE_NOT_HEALTHY")
 
 
-def preflight(root, *, prepare_local=False):
+def _aqua_session():
+    try:
+        result = subprocess.run(["/bin/launchctl", "managername"],
+                                capture_output=True, text=True, check=False, timeout=8)
+        return result.returncode == 0 and result.stdout.strip() == "Aqua"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def preflight(root, *, prepare_local=False, require_aqua=False):
     """One report for prerequisites. Never start workers when any check fails."""
     checks = {}
     conflicts = []
@@ -168,6 +177,8 @@ def preflight(root, *, prepare_local=False):
         blocked("environment", "NON_ROOT_USER_REQUIRED")
     elif os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY") or not _console_session():
         blocked("environment", "LOCAL_GUI_TERMINAL_REQUIRED")
+    elif require_aqua and not _aqua_session():
+        blocked("environment", "AQUA_SESSION_REQUIRED")
     else:
         passed("environment")
     if failures:
@@ -327,6 +338,8 @@ def main():
                       help="start allowlisted A, local watchdog and private status mirror")
     parser.add_argument("--prepare-local", action="store_true",
                         help="with start consent, prepare owned state permissions and open EDA if needed")
+    parser.add_argument("--require-aqua", action="store_true",
+                        help="verify launchd GUI session for the SSH handoff")
     args = parser.parse_args()
     if args.prepare_local and not args.confirm_readonly:
         parser.error("--prepare-local requires --confirm-readonly")
@@ -334,7 +347,7 @@ def main():
                         format="%(asctime)s %(levelname)s %(message)s")
     root = state_root()
     try:
-        checks = preflight(root, prepare_local=args.prepare_local)
+        checks = preflight(root, prepare_local=args.prepare_local, require_aqua=args.require_aqua)
         if args.check:
             print(json.dumps({"status": "ready", "workers_started": False,
                               "checks": checks}), flush=True)

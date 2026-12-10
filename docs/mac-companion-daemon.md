@@ -125,3 +125,33 @@ and enums; help/doc output follows the existing bounded redaction policy.
 CI tests of this launcher are offline, not a Mac soak test. No launchd service
 is installed; separate reviewed process supervision, B, task authorization
 and signed update activation remain pending.
+
+
+## SSH-triggered temporary GUI trial
+
+From the same non-root account via SSH, run:
+
+    python3 -u -m mac_companion.ssh_runtime --confirm-readonly
+
+This requires the account to already own the logged-in Mac console. It checks
+the GUI launchd domain, checks for an existing job and known worker processes,
+and prepares a temporary job plist and private logs under the dedicated
+Application Support state directory (not Library/LaunchAgents). The job
+runs the fixed local_runtime command in the Aqua domain, with an explicit
+Aqua manager check, and performs the same consolidated preflight/EDA doctor.
+No sudo, TCC expansion, system LaunchDaemon, login auto-start, or KeepAlive
+is requested. It may continue after SSH disconnect while the GUI session
+exists; logout or reboot can stop it. No promise of persistent recovery.
+
+The SSH entry point checks a startup observation for a bounded period.
+launch_requested means the bootstrap request was accepted or reconciled,
+not that workers ran; preflight_passed means child checks passed;
+worker_observed means a new watchdog observation saw A recently;
+blocked gives a stable reason. Log paths refer to local private files.
+Run `python3 -m mac_companion.ssh_runtime --status` to check registration
+only. If the OS denies bootstrap from SSH or the GUI user is logged out,
+report the reason rather than using sudo or bypassing local permissions.
+An already registered service is not restarted automatically; inspect it
+before an explicit stop or replacement. The fixed label is
+io.m6eda.factory.readonly-pilot. Tests exercise the handoff contract using
+mocked launchctl and a separate CLI process, not the user's actual GUI.
