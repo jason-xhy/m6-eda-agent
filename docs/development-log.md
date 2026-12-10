@@ -51,4 +51,11 @@
 - F004 GitHub Actions run [48461626337](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48461626337) completed successfully on the exact candidate: black-box 23 passed/0 failed/0 skipped; white-box 194 passed/0 failed/10 skipped; aggregate coverage 90.10% statements / 79.84% branches; full suite 328 tests, 12 skipped; MCP 14 passed; updater 17 passed. Artifacts: black-box `16361077813`, white-box `16362215641`, coverage `16360524928`.
 - No new third-party dependency, database write, task-state transition, network access, GUI action, API call, or permission change was introduced.
 - Mac runtime test of this exact adapter remains pending. No New Chat click, session creation, prompt submission, LaunchAgent or background service was performed.
+## 2026-12-10 — D004 Daemon B foreground inbox worker (attempt 1)
 
+- Task: D004-B-FOREGROUND-INBOX-001. Base: 1e1b0381a0b75e6d98479b955fdaf08404e98bba. Candidate: 16acc746d0eb439cf9e8a75fdb43bfaf79cefb98.
+- Added mac_orchestrator/daemon.py: bounded foreground inbox polling with configurable interval, capped exponential backoff after expected poll failures, reset on success, and stop-event handling.
+- Refactored poll_once.py to expose run_once(supervisor_db=...) so the runner supplies the existing F003 SQLite path. Inbox tasks are imported into F003; no second task database was created. The poller explicitly reports sessions_created=0.
+- Registered Daemon B as a fourth worker in mac_companion.local_runtime alongside Daemon A, Watchdog and status-sync. All use the same F003 supervisor database and shared stop event. No LaunchAgent, background installation, UI interaction, New Chat click, prompt submission, server changes or API inference was performed.
+- F004 GitHub Actions run [48463082675](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48463082675) succeeded on the exact candidate: black-box 23 passed/0 failed/0 skipped; white-box 194 passed/0 failed/10 skipped; statements 90.11%, branches 79.84%; main suite 333 tests, 12 skipped; MCP 14 passed; updater 17 passed. Artifacts: black-box 16362935056, white-box 16361946709, coverage 16362710613.
+- Mac foreground-runner execution and private inbox access are not verified; this is source + hosted CI evidence only. Independent Evaluator review is pending, so the iteration is not accepted.

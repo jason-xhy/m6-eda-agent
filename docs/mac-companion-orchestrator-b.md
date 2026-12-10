@@ -1,6 +1,6 @@
 # D004 — Multi-Session Task Orchestrator (Daemon B)
 
-Status: architecture and task-intake implementation in progress. No B polling service, ChatGPT UI automation, Secure MCP Tunnel, or LaunchAgent has been installed or enabled.
+Status: task-intake worker source is implemented and wired into the Mac foreground runner; not yet Mac-runtime tested or independently accepted. ChatGPT UI session lifecycle, Secure MCP Tunnel, and LaunchAgent remain unimplemented/uninstalled.
 
 ## 1. User goal
 
@@ -235,12 +235,12 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - The user confirmed all Mac-local D004 tests passed on 2026-12-09; exact console output/count was not retained in the conversation.
 - MCP server CI run 48332901924: base suite passed 101 tests (two optional-SDK tests skipped in the dependency-free job); MCP contract job installed requirements-mcp.txt and passed 8 tests.
 - A read-only MCP server source is implemented in `mac_companion/mcp_server.py`; it exposes only `companion.health` and `companion.eda.doc_api`, binds to loopback, and uses the official MCP Python SDK v2. See `docs/mac-companion-mcp.md`.
-- D004 GitHub inbox adapter and one-shot poller are implemented as source, but have not been run on the user's Mac. They require a dedicated private control repository and local GitHub CLI authentication.
+- D004 GitHub inbox adapter and one-shot poller are implemented. The poller is now exposed as a bounded foreground worker with backoff and registered in the Mac runner; it imports validated tasks into the single F003 database. It has not been run on the user's Mac and still requires the dedicated private control repository plus local GitHub CLI authentication.
 - ChatGPT UI automation design is specified: Accessibility API first, verified keyboard shortcut second, OCR/mouse fallback third. No UI automation code has yet been enabled.
 - UI-only policy CI run 48337073992: 109 base tests passed (two optional-SDK skips); MCP contract job passed 8 tests.
 - Read-only UI probe CI run 48337667076: 113 base tests collected (111 passed, two optional-SDK skips); MCP contract job passed 8 tests.
 - A read-only macOS ChatGPT UI probe is implemented in `mac_orchestrator/ui_probe.py`; it inspects process/menu metadata only and does not create a chat or submit a prompt.
-- No B polling daemon, interactive ChatGPT UI automation, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
+- The B inbox polling worker source is implemented and registered with the foreground runner, but no B worker has been started on the user's Mac. Interactive ChatGPT UI automation, Secure MCP Tunnel, and LaunchAgent remain unimplemented/unenabled.
 - No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.
 - User decision (2026-12-09): use local ChatGPT UI automation only, with zero API model tokens and zero API charges; normal ChatGPT Chat-mode inference usage is permitted for authorized tasks. No fallback to paid API, Work, or Codex. Stop and queue tasks when an applicable ChatGPT usage limit or authentication/UI blocker is encountered.
 
