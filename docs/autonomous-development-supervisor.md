@@ -112,7 +112,7 @@ The foreground `mac_companion.watchdog` now has an independent scan loop (defaul
 
 Default thresholds are 180 seconds for worker observation freshness and 900 seconds for progress stagnation; existing task/message leases keep their own deadlines. A heartbeat is separate from progress: a running task can have a live lease but no recent claim/checkpoint. A stale observation is not proof a process died, especially if a poll blocks on network or the Mac sleeps. No automatic process kill or restart is performed.
 
-A's foreground loop can explicitly opt into the same F003 database via `--supervisor-db` or the local `M6_SUPERVISOR_DB` environment variable. It records polling/idle/degraded/stopped phases; B remains unobserved until its actual worker is integrated. A watchdog snapshot is not a verified cloud acknowledgement, and no status publisher is implemented in this step.
+A's foreground loop can explicitly opt into the same F003 database via `--supervisor-db` or the local `M6_SUPERVISOR_DB` environment variable. It records polling/idle/degraded/stopped phases; B's one-shot inbox intake now records polling/intake_complete/degraded; intake_complete is not evidence of a live GUI sender. A watchdog snapshot is not a verified cloud acknowledgement. The separate optional publisher below mirrors the sanitized observation.
 
 Local smoke test, from the existing repo checkout:
 
@@ -122,3 +122,10 @@ Local smoke test, from the existing repo checkout:
 Use the same private state directory for both processes. Existing default F003 path is ~/Library/Application Support/M6 EDA Agent/supervisor.sqlite3. F002 defaults to delivery.sqlite3 in that directory; if a different database is configured, use the same M6_DELIVERY_DB in all relevant processes. The state directory must already be private or be created privately by the program. Do not silently chmod shared directories or move existing ledgers.
 
 For a bounded foreground trial, start A with --supervisor-db pointing at the actual F003 DB and run the watchdog with --interval 30 in a separate GUI Terminal. No LaunchAgent is installed. The eventual separate, approved launchd configuration should supervise the Mac services, handle login/sleep/restart, and avoid simultaneous Builder claims. B message sending, session correlation, shared task-level A integration and cloud snapshot synchronization still require implementation and independent review.
+
+
+### Private cloud status mirror
+
+`python3 -m mac_companion.status_sync` publishes the existing fresh local watchdog snapshot once to the fixed private control repository path `status/mac-runtime.json`. `--interval 300` enables an explicitly started foreground mirror loop. The publisher runs separately from the local timer so GitHub retries cannot block lease expiration. It validates an exact schema (counts, timestamps and fixed enums only), checks private repo and actor identity, rejects stale/conflicting observations, uses the existing blob SHA on updates and verifies the bytes after a single PUT. It does not send prompts, run tasks, write the public repo or modify the task ledger.
+
+The cloud may read this mirror and write task manifests/approved inputs, but must never overwrite the Mac-owned status file. Missing/stale snapshots mean unobserved state, not proof of a dead worker. The mirror is observational and does not implement a distributed lease. Mac and cloud must not both dispatch the same model task. The hourly cloud development automation remains a transitional mechanism until Mac can perform and verify the complete dispatch lifecycle; do not activate competing dispatch loops. No installation or end-to-end Mac test has yet been performed.

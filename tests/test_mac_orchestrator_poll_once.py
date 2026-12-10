@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from mac_companion.supervisor import get_task
+from mac_companion.supervisor import get_task, runtime_summary
 from mac_orchestrator.github_inbox import PendingTask
 from mac_orchestrator.poll_once import main
 
@@ -68,6 +68,7 @@ class PollOnceSupervisorIntegrationTests(unittest.TestCase):
         task = get_task(self.db, self.item.task["task_id"], include_payload=True)
         self.assertEqual(task["status"], "ready")
         self.assertEqual(task["payload"]["manifest_sha256"], "b" * 64)
+        self.assertEqual(runtime_summary(self.db)["workers"]["daemon-b"]["phase"], "intake_complete")
 
     def test_duplicate_inbox_poll_is_idempotent(self):
         first_code, first = self.run_main()
@@ -88,3 +89,4 @@ class PollOnceSupervisorIntegrationTests(unittest.TestCase):
         code, result = self.run_main()
         self.assertEqual(code, 2)
         self.assertEqual(result["status"], "error")
+        self.assertEqual(runtime_summary(self.db)["workers"]["daemon-b"]["phase"], "degraded")

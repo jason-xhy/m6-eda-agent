@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
 from mac_orchestrator.github_inbox import GitHubContentsInbox, GitHubInboxConfig, InboxError
 from mac_orchestrator.supervisor_intake import import_cloud_task
+from mac_companion.supervisor import record_worker_heartbeat
 
 
 def main() -> int:
@@ -16,6 +18,7 @@ def main() -> int:
         print("M6_CONTROL_REPOSITORY is required; use a dedicated private control repository.", file=sys.stderr)
         return 2
 
+    db_path = None
     try:
         config = GitHubInboxConfig(
             control_repository=control_repository,
@@ -28,6 +31,7 @@ def main() -> int:
             "~/Library/Application Support/M6 EDA Agent/supervisor.sqlite3",
         )).expanduser()
 
+        record_worker_heartbeat(db_path, worker="daemon-b", phase="polling")
         pending = GitHubContentsInbox(config).fetch_pending()
         accepted = []
         duplicates = []
@@ -46,8 +50,14 @@ def main() -> int:
                 "supervisor_status": supervisor_task["status"],
             }
             (accepted if created else duplicates).append(summary)
-    except (InboxError, OSError, ValueError) as exc:
-        print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False))
+        record_worker_heartbeat(db_path, worker="daemon-b", phase="intake_complete")
+    except (InboxError, OSError, ValueError, sqlite3.Error) as exc:
+        if db_path is not None:
+            try:
+                record_worker_heartbeat(db_path, worker="daemon-b", phase="degraded")
+            except (OSError, ValueError, sqlite3.Error):
+                pass
+        print(json.dumps({"status": "error", "error_type": type(exc).__name__}, ensure_ascii=False))
         return 2
 
     print(json.dumps({
