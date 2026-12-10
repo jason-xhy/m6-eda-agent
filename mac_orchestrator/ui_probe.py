@@ -79,6 +79,8 @@ tell application "System Events"
 end tell
 '''
 
+SCHEMA_VERSION = "1"
+
 _ALLOWED_STATUS = {
     "ok", "not_running", "ambiguous_process", "accessibility_error",
 }
@@ -89,6 +91,7 @@ _MAX_LINES = 64
 def parse_probe_output(output: str) -> dict:
     """Parse a bounded allowlist of safe UI metadata; discard unknown fields."""
     result = {
+        "schema_version": SCHEMA_VERSION,
         "status": "unknown",
         "chatgpt_process_present": False,
         "chatgpt_frontmost": None,
@@ -98,7 +101,7 @@ def parse_probe_output(output: str) -> dict:
         "chat_mode": "unknown",
     }
     if not isinstance(output, str) or len(output) > _MAX_OUTPUT_CHARS:
-        return {"status": "invalid_output", "error_code": "OUTPUT_LIMIT"}
+        return {"schema_version": SCHEMA_VERSION, "status": "invalid_output", "error_code": "OUTPUT_LIMIT"}
     lines = output.splitlines()
     if len(lines) > _MAX_LINES or any(len(line) > 128 for line in lines):
         return {"status": "invalid_output", "error_code": "OUTPUT_LIMIT"}
@@ -114,7 +117,7 @@ def parse_probe_output(output: str) -> dict:
             if value in {"true", "false"}:
                 result["chatgpt_process_present"] = value == "true"
             else:
-                return {"status": "invalid_output", "error_code": "INVALID_BOOLEAN"}
+                return {"schema_version": SCHEMA_VERSION, "status": "invalid_output", "error_code": "INVALID_BOOLEAN"}
         elif key == "chatgpt_frontmost":
             if value in {"true", "false"}:
                 result["chatgpt_frontmost"] = value == "true"
@@ -127,7 +130,7 @@ def parse_probe_output(output: str) -> dict:
                 try:
                     count = int(value)
                 except ValueError:
-                    return {"status": "invalid_output", "error_code": "INVALID_WINDOW_COUNT"}
+                    return {"schema_version": SCHEMA_VERSION, "status": "invalid_output", "error_code": "INVALID_WINDOW_COUNT"}
                 if not 0 <= count <= 64:
                     return {"status": "invalid_output", "error_code": "INVALID_WINDOW_COUNT"}
                 result["window_count"] = count
@@ -136,7 +139,7 @@ def parse_probe_output(output: str) -> dict:
                 result["menus"].append(value)
         elif key == "new_chat_available":
             if value not in {"true", "false", "unknown"}:
-                return {"status": "invalid_output", "error_code": "INVALID_NEW_CHAT_STATE"}
+                return {"schema_version": SCHEMA_VERSION, "status": "invalid_output", "error_code": "INVALID_NEW_CHAT_STATE"}
             result["new_chat_available"] = {
                 "true": True, "false": False, "unknown": None,
             }[value]
@@ -159,10 +162,10 @@ def parse_probe_output(output: str) -> dict:
 def probe_chatgpt_ui(*, timeout: int = 8) -> dict:
     """Inspect ChatGPT's process/window/menu metadata without UI interaction."""
     if type(timeout) is not int or not 1 <= timeout <= 30:
-        return {"status": "invalid_request", "error_code": "INVALID_TIMEOUT"}
+        return {"schema_version": SCHEMA_VERSION, "status": "invalid_request", "error_code": "INVALID_TIMEOUT"}
     osascript = shutil.which("osascript")
     if not osascript:
-        return {"status": "unavailable", "error_code": "OSASCRIPT_NOT_FOUND"}
+        return {"schema_version": SCHEMA_VERSION, "status": "unavailable", "error_code": "OSASCRIPT_NOT_FOUND"}
     try:
         completed = subprocess.run(
             [osascript, "-e", _APPLESCRIPT],
@@ -175,12 +178,12 @@ def probe_chatgpt_ui(*, timeout: int = 8) -> dict:
             env={k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL") if k in os.environ},
         )
     except subprocess.TimeoutExpired:
-        return {"status": "timeout", "error_code": "AX_TIMEOUT"}
+        return {"schema_version": SCHEMA_VERSION, "status": "timeout", "error_code": "AX_TIMEOUT"}
     except OSError:
-        return {"status": "unavailable", "error_code": "OSASCRIPT_LAUNCH_FAILED"}
+        return {"schema_version": SCHEMA_VERSION, "status": "unavailable", "error_code": "OSASCRIPT_LAUNCH_FAILED"}
     if completed.returncode != 0:
         # Never echo AppleScript stderr: it may contain private UI details.
-        return {"status": "accessibility_error", "error_code": "AX_INSPECTION_FAILED"}
+        return {"schema_version": SCHEMA_VERSION, "status": "accessibility_error", "error_code": "AX_INSPECTION_FAILED"}
     return parse_probe_output(completed.stdout or "")
 
 

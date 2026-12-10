@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/d004-chatgpt-ui-probe-v1.schema.json",
+  "title": "D004 ChatGPT UI Read-only Probe Result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1"
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "partial",
+        "not_running",
+        "ambiguous_process",
+        "accessibility_error",
+        "timeout",
+        "unavailable",
+        "invalid_output",
+        "invalid_request"
+      ]
+    },
+    "error_code": {
+      "enum": [
+        "OUTPUT_LIMIT",
+        "INVALID_BOOLEAN",
+        "INVALID_WINDOW_COUNT",
+        "INVALID_NEW_CHAT_STATE",
+        "INVALID_TIMEOUT",
+        "OSASCRIPT_NOT_FOUND",
+        "AX_TIMEOUT",
+        "OSASCRIPT_LAUNCH_FAILED",
+        "AX_INSPECTION_FAILED"
+      ]
+    },
+    "chatgpt_process_present": {
+      "type": "boolean"
+    },
+    "chatgpt_frontmost": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "window_count": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 64
+    },
+    "menus": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 32
+      }
+    },
+    "new_chat_available": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "chat_mode": {
+      "const": "unknown"
+    },
+    "ssh_session": {
+      "type": "boolean"
+    }
+  }
+}

@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
-from mac_orchestrator.ui_probe import _APPLESCRIPT, main, parse_probe_output, probe_chatgpt_ui
+from mac_orchestrator.ui_probe import SCHEMA_VERSION, _APPLESCRIPT, main, parse_probe_output, probe_chatgpt_ui
 
 
 class ChatGPTUIProbeTests(unittest.TestCase):
@@ -14,6 +14,7 @@ class ChatGPTUIProbeTests(unittest.TestCase):
             "chat_mode=unknown\nitem=ChatGPT|Log Out Alice|q|0\n"
         )
         self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["schema_version"], SCHEMA_VERSION)
         self.assertFalse(result["chatgpt_frontmost"])
         self.assertEqual(result["window_count"], 1)
         self.assertTrue(result["new_chat_available"])
@@ -25,6 +26,7 @@ class ChatGPTUIProbeTests(unittest.TestCase):
     def test_no_chatgpt_process(self):
         result = parse_probe_output("status=not_running\n")
         self.assertEqual(result["status"], "not_running")
+        self.assertEqual(result["schema_version"], SCHEMA_VERSION)
         self.assertFalse(result["chatgpt_process_present"])
 
     def test_ambiguous_multiple_processes_fails_closed(self):
