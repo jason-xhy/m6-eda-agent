@@ -81,6 +81,11 @@ class GitHubInboxTests(unittest.TestCase):
         self.assertEqual(len(tasks), 1)
         self.assertEqual(tasks[0].task["task_id"], "M6-2026-000123")
         self.assertEqual(tasks[0].source_commit_sha, SOURCE)
+        import hashlib
+        original = base64.b64decode(data["repos/jason-xhy/m6-eda-agent-control/contents/inbox/M6-2026-000123.json?ref=main"]["content"])
+        self.assertEqual(tasks[0].raw_manifest, original)
+        self.assertEqual(tasks[0].manifest_sha256, hashlib.sha256(original).hexdigest())
+        self.assertNotIn("raw_manifest=", repr(tasks[0]))
 
     def test_rejects_public_control_repository(self):
         inbox = self.make_inbox()

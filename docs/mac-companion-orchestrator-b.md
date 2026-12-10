@@ -305,3 +305,43 @@ session/send adapter and its F002/F003 integration, then bounded Builder
 execution and independent Evaluator acceptance. Existing UI-only inference
 and no-API/no-Work/no-Codex constraints remain in force. This candidate does
 not authorize installation, automatic deployment or a remote SSH operation.
+
+### Bootstrap delivery boundary — candidate increment
+
+`mac_orchestrator/session_delivery.py` accepts existing F003 first-attempt
+and F002 delivery claims, original bytes from the authenticated inbox adapter,
+and an explicitly injected local submit adapter. It has no default adapter,
+CLI, live UI action, or runner registration. Before an effect, it checks the
+current leases, owner/workspace, task payload digest, original manifest digest
+and expiry, task scope and regenerated message. The raw manifest remains
+in-memory in the trusted adapter and is not added to cloud status.
+
+B durably records `creating` before invoking the injected adapter once. A
+verified observation must bind the exact message ID, prompt hash and stable
+session locator. Menu clicks do not qualify. B then records the session
+binding and acknowledges F002; the task remains running in F003. A proven
+absence of any effect is terminal for this one-shot bootstrap attempt;
+automatic retry is deliberately not enabled until the resume path is
+implemented. Ambiguous results, crashes, lease loss and persistence failures
+require reconciliation, not another send. A repeated invocation with an
+existing session reservation cannot recreate it or change another caller's
+in-flight lease. Old queue messages that do not match the current regenerated
+prompt (including the F005 instruction) are rejected rather than rewritten.
+
+The adapter contract requires an authorized normal Chat-mode target,
+available quota, valid deadline, correct composer and a visible message
+receipt. The caller is a trusted local composition boundary, not a cloud
+task selecting executable code or fabricating authentication. The three
+stores are deliberately separate; partial persistence is recoverable but
+not atomic across databases. An independently verified adapter, actual
+Mac GUI evidence, task/message claim scheduling, explicit resume and result
+collection still need implementation and acceptance. This source increment
+does not allow automatic source changes or claim completed tasks.
+
+F005 Builder scope: B runtime depends on the existing F003, F002, registry
+and inbox contracts, not vice versa; the authenticated manifest data,
+local authority, adapter execution and receipt storage remain separate.
+No new dependencies, permissions, network interfaces, workflow changes or
+installation. Tests use disposable local SQLite stores and explicit fixture
+adapters. Independent review is required before live activation; the existing
+Mac pilot is unchanged.

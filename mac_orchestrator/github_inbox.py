@@ -11,7 +11,7 @@ import json
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
 
@@ -63,6 +63,7 @@ class PendingTask:
     source_commit_sha: str
     blob_sha: str
     path: str
+    raw_manifest: bytes | None = field(default=None, repr=False, compare=False)
 
 
 class GitHubContentsInbox:
@@ -206,5 +207,6 @@ class GitHubContentsInbox:
                 source_commit_sha=source_sha,
                 blob_sha=blob_sha,
                 path=path,
+                raw_manifest=raw,
             ))
         return pending
