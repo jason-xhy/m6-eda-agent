@@ -112,3 +112,13 @@
 - Added requirements-visual.txt as an optional dependency declaration; no package or binary was installed. macOS Screen Recording permission has not been requested/granted. Actual Mac runtime capture remains pending.
 - The earlier Mac observation status=no_web_area remains evidence that the AXWebArea strategy is unavailable in this client. This OCR observer is a separate candidate and has not yet run on the Mac.
 - F004 and F005 exact-candidate verification pending.
+
+## 2026-12-10 — D004 OCR-first observer: exact-candidate validation
+
+- Final candidate: `8eb3f82dadceaf3b75439606a73a7811890a404d`.
+- F004 run [48493228913](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48493228913): black-box 43/43 pass; white-box 324 pass, 10 skipped, 0 failed; main suite 399 tests, 12 skipped; MCP 14 pass; updater 17 pass.
+- Coverage gate: aggregate 88.81% statements / 79.25% branches. The new `mac_orchestrator/visual_observer.py` is explicitly included and has 77.34% statement / 66.67% branch coverage; per-file floors 65% / 45% passed.
+- F004 harness updated so white-box discovery includes `test_mac_orchestrator*.py` and coverage targets include the visual observer. A regression test ensures the visual observer tests remain in white-box discovery.
+- Artifacts: black-box 16375676319 (SHA-256 `2fca4fb2fbdbf75ea1dce0f3492204044865badece51657574e81b0a043379d9`); white-box 16374344321 (SHA-256 `0f0987057254788834b7bc99618a8649869e583e82db0250473419e1be1b30a2`); coverage 16375871126 (SHA-256 `5770deb23affbcafafb0cf1526a5229ce82f5d200f160c8b6ddc753ae0268b03`). Downloaded evidence JSONs bind to the exact candidate.
+- Failed attempts are preserved: 48492064835 (CSV field-size error in direct parser path), 48492788780 (coverage target not yet wired), 48493051814 (nested TestSuite test helper bug). Fixes were followed by a fresh successful run; no old evidence was reused.
+- F005 builder review completed for all six dimensions; independent Evaluator remains blocked. No Mac runtime OCR, package installation, Screen Recording permission, click, prompt send, session binding, API call, LaunchAgent or server change has occurred.

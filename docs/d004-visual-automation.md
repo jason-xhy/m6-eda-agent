@@ -60,3 +60,10 @@ A visible placeholder is a UI signal, not proof of the expected account or mode.
 6. Keep session ID unverified unless a stable public locator is actually exposed. Ambiguous post-send outcomes remain `unknown`; never automatically replay.
 
 No software was installed in this iteration. If dependencies are missing, propose exact install commands and impact before installing them.
+
+
+## F004 validation status
+
+The exact candidate `8eb3f82dadceaf3b75439606a73a7811890a404d` passed GitHub Actions run [48493228913](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48493228913): black-box 43 passed; white-box 324 passed / 10 skipped; main suite 399 tests / 12 skipped; MCP 14 passed; updater 17 passed. Aggregate coverage is 88.81% statements / 79.25% branches. The visual observer itself is 77.34% statements / 66.67% branches and is now an explicit F004 coverage target.
+
+This is hosted CI evidence only. The user's Mac has not run the OCR observer yet; MSS/Tesseract availability and macOS Screen Recording permission remain unknown. Independent Evaluator review remains pending.
