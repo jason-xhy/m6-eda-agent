@@ -91,3 +91,25 @@ Example sequence: first run `python -m mac_orchestrator.visual_observer --list-m
 The CLI provides `--list-monitors` (geometry only, no pixel capture), `--monitor-index N` (one explicitly selected physical display; default 1), and `--diagnostics`. Diagnostics contain only selected monitor and region geometry, OCR word counts, confidence buckets, and a coarse pixel-activity bucket (`near_black`, `sparse`, `moderate`, `dense`). No OCR words, screenshot bytes, or image-derived color values are returned. The pixel bucket helps distinguish an almost-black capture from a populated region, but does not prove Screen Recording authorization or identify the app. It can also be affected by dark themes and blank content.
 
 The first Mac OCR attempt returned `not_detected` without a capture error. That result alone cannot distinguish wrong monitor, crop mismatch, OCR mismatch, or a blank/permission-limited capture. Use `--list-monitors` first, choose the physical display that contains the approved blank ChatGPT test window, then run a single `--diagnostics` capture after checking the trusted terminal's Screen Recording permission. Do not automatically scan every display.
+
+## Mac monitor selection and read-only diagnostics
+
+First list physical displays without requesting pixels:
+
+```bash
+export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
+"$HOME/.venvs/m6-eda-agent-visual/bin/python" -m mac_orchestrator.visual_observer --list-monitors
+```
+
+Choose the monitor index that contains the ChatGPT blank test window. The command reports only monitor index and geometry; it does not call `grab` or run OCR.
+
+Then, only after confirming the selected display shows the approved blank test chat and no sensitive material inside the two fixed regions, run one diagnostic capture:
+
+```bash
+"$HOME/.venvs/m6-eda-agent-visual/bin/python" -m mac_orchestrator.visual_observer \
+  --confirm-capture --monitor-index N --diagnostics
+```
+
+Replace `N` with the selected physical monitor index. Output includes the selected monitor geometry, the two requested rectangle and pixel dimensions, per-region OCR word counts, confidence buckets and coarse pixel-activity buckets. It never emits OCR text or screenshots. `near_black` can indicate a blank/permission-limited capture, but is not proof of a permission failure; dark themes and empty regions also affect this signal. `not_detected` means the allowlisted UI anchors were not found in the selected crops; it does not mean the app is absent.
+
+If the first permission dialog was dismissed or not enabled, check System Settings → Privacy & Security → Screen Recording (wording can vary) and verify the actual terminal app used to run Python is enabled. macOS may not show the prompt again after the first decision. Do not reset TCC permissions or change ownership of system directories. Fully quit/reopen the terminal only if macOS indicates a restart is needed after a permission change.
