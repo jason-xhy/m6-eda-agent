@@ -1,2 +1,0 @@
-# Optional dependency for the local MCP server (official Python SDK v2).
-mcp>=2,<3

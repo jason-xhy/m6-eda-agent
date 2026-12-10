@@ -1,7 +1,0 @@
-{
-  "schema": "m6-config-v1",
-  "provider": "mock",
-  "model": "synthetic-test",
-  "adapter": "synthetic",
-  "policy": "review-only"
-}
