@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -18,6 +19,7 @@ import stat
 import subprocess
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime
 
 JOBS = {"blackbox": "blackbox-contract", "whitebox": "whitebox-coverage"}
 WORKFLOW_PATH = ".github/workflows/test.yml"
@@ -161,7 +163,22 @@ def _gh(endpoint, *, binary=False):
         raise EvidenceError("GitHub read failed") from exc
 
 
-def verify_run(policy, *, commit, run_id, task_attempt, get=_gh):
+def _job_started_after(job, not_before):
+    if not_before is None:
+        return
+    _require(type(not_before) in (int, float) and math.isfinite(not_before)
+             and not_before >= 0, "invalid freshness threshold")
+    try:
+        value = datetime.fromisoformat(job["started_at"].replace("Z", "+00:00"))
+        _require(value.tzinfo is not None, "job start time has no timezone")
+        _require(value.timestamp() >= not_before, "test run predates current iteration")
+    except (KeyError, TypeError, AttributeError, ValueError, OverflowError) as exc:
+        if isinstance(exc, EvidenceError):
+            raise
+        raise EvidenceError("invalid job start timestamp") from exc
+
+
+def verify_run(policy, *, commit, run_id, task_attempt, get=_gh, not_before=None):
     """Fetch evidence from a pinned workflow; do not execute any candidate code."""
     _require(isinstance(commit, str) and _SHA.fullmatch(commit) and _positive(run_id)
              and _positive(task_attempt), "invalid candidate or attempt")
@@ -182,6 +199,7 @@ def verify_run(policy, *, commit, run_id, task_attempt, get=_gh):
         candidates = [a for a in artifacts["artifacts"] if isinstance(a, dict)
                       and a.get("name") == f"iteration-{suite}-{attempt}"]
         _require(len(matches) == len(candidates) == 1, "missing or ambiguous test evidence")
+        _job_started_after(matches[0], not_before)
         artifact = candidates[0]
         _require(_positive(artifact.get("id")) and type(artifact.get("size_in_bytes")) is int
                  and 0 < artifact["size_in_bytes"] <= MAX_ARCHIVE, "invalid artifact download pin")

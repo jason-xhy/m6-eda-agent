@@ -164,3 +164,14 @@ class EvidenceVerifierTests(unittest.TestCase):
             self.assertEqual(module.main(), 2)
             self.assertEqual(json.loads(printer.call_args.args[0]),
                              {"status": "blocked", "error_type": "EvidenceError"})
+
+
+    def test_job_freshness_rejects_old_or_missing_timestamp(self):
+        job = {"started_at": "1970-01-01T00:01:41Z"}
+        module._job_started_after(job, 101)
+        for value in ({}, {"started_at": "bad"}, {"started_at": "1970-01-01T00:01:41"},
+                      {"started_at": "1970-01-01T00:01:40Z"}):
+            with self.subTest(value=value), self.assertRaises(EvidenceError):
+                module._job_started_after(value, 101)
+        with self.assertRaises(EvidenceError):
+            module._job_started_after(job, float("nan"))

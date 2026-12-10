@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
+from mac_companion.ci_evidence import Policy, EvidenceError
 
 from mac_companion import supervisor as s
 
@@ -27,6 +29,18 @@ class IterationGateTests(unittest.TestCase):
                       title="test", objective="verify", acceptance_criteria=["both suites"],
                       now=100)
         self.claim()
+
+    def verify_fixture(self, attempt=1, role="builder", run_id=None, evidence=None):
+        s.configure_ci_policy(self.db, project_id="demo", policy=Policy("example/factory", 41, "b" * 40))
+        run_id = run_id if run_id is not None else 100 * attempt + (1 if role == "builder" else 2)
+        evidence = reports(attempt=attempt, role="builder" if role == "builder" else "eval") if evidence is None else evidence
+        with patch.object(s, "verify_run", return_value=evidence):
+            return s.verify_iteration_ci(self.db, task_id="ITER-001", attempt=attempt,
+                                         role=role, run_id=run_id, now=105)
+
+    def verify_both(self, attempt=1):
+        self.verify_fixture(attempt)
+        self.verify_fixture(attempt, "evaluator")
 
     def claim(self, now=100):
         return s.claim_next(self.db, builder_id="builder-a", workspace_id="builder-wt", now=now)
@@ -77,6 +91,7 @@ class IterationGateTests(unittest.TestCase):
             with self.subTest(evidence=evidence), self.assertRaises(s.SupervisorError):
                 self.review(evidence)
             self.assertEqual(self.state(), "awaiting_evaluation")
+        self.verify_both()
         done = self.review(reports(role="eval"))
         self.assertEqual(done["status"], "completed")
         event = s.task_events(self.db, "ITER-001")[-1]["details"]
@@ -100,6 +115,7 @@ class IterationGateTests(unittest.TestCase):
         with self.assertRaisesRegex(s.SupervisorError, "already used"):
             self.submit(stale, now=104)
         self.submit(reports(attempt=2), now=104)
+        self.verify_both(attempt=2)
         self.assertEqual(self.review(reports(attempt=2, role="eval"), now=105)["status"], "completed")
 
     def test_legacy_waiting_evaluation_can_only_be_disposed_as_nonpass(self):
@@ -126,4 +142,69 @@ class IterationGateTests(unittest.TestCase):
         data["iteration_tests"]["whitebox"]["run_ref"] = "builder:1:whitebox"
         with self.assertRaisesRegex(s.SupervisorError, "already used"):
             self.review(data)
+        self.verify_both()
         self.assertEqual(self.review(reports(role="eval"))["status"], "completed")
+
+
+    def test_green_metadata_is_not_a_completion_receipt(self):
+        self.submit(reports())
+        with self.assertRaisesRegex(s.SupervisorError, "verified CI evidence"):
+            self.review(reports(role="eval"))
+        self.verify_fixture()
+        with self.assertRaisesRegex(s.SupervisorError, "verified CI evidence"):
+            self.review(reports(role="eval"))
+        self.verify_fixture(role="evaluator")
+        altered = reports(role="eval")
+        altered["iteration_tests"]["blackbox"]["passed"] = 9
+        with self.assertRaisesRegex(s.SupervisorError, "verified CI evidence"):
+            self.review(altered)
+        self.assertEqual(self.review(reports(role="eval"))["status"], "completed")
+
+    def test_unconfigured_policy_and_changed_pin_fail_closed(self):
+        self.submit(reports())
+        with self.assertRaisesRegex(s.SupervisorError, "policy not configured"):
+            s.verify_iteration_ci(self.db, task_id="ITER-001", attempt=1, role="builder", run_id=51)
+        self.verify_fixture()
+        with self.assertRaisesRegex(s.SupervisorError, "already pinned"):
+            s.configure_ci_policy(self.db, project_id="demo", policy=Policy("other/repo", 41, "b" * 40))
+
+    def test_run_cannot_be_reused_and_exact_repeat_is_idempotent(self):
+        self.submit(reports())
+        self.verify_fixture(run_id=51)
+        self.verify_fixture(run_id=51)
+        with self.assertRaisesRegex(s.SupervisorError, "already used"):
+            self.verify_fixture(role="evaluator", run_id=51)
+        self.verify_fixture(role="evaluator", run_id=52)
+        with self.assertRaisesRegex(s.SupervisorError, "conflicting"):
+            self.verify_fixture(role="evaluator", run_id=53)
+        self.assertEqual(self.review(reports(role="eval"))["status"], "completed")
+
+    def test_verifier_failure_and_mismatched_builder_receipt(self):
+        self.submit(reports())
+        s.configure_ci_policy(self.db, project_id="demo", policy=Policy("example/factory", 41, "b" * 40))
+        with patch.object(s, "verify_run", side_effect=EvidenceError("bad artifact")):
+            with self.assertRaisesRegex(s.SupervisorError, "verification failed"):
+                s.verify_iteration_ci(self.db, task_id="ITER-001", attempt=1, role="builder", run_id=51)
+        with self.assertRaisesRegex(s.SupervisorError, "differ"):
+            self.verify_fixture(evidence=reports(role="different"))
+        self.assertEqual(self.state(), "awaiting_evaluation")
+
+    def test_verification_checks_freshness_for_each_role(self):
+        self.submit(reports())
+        s.configure_ci_policy(self.db, project_id="demo", policy=Policy("example/factory", 41, "b" * 40))
+        for role, start, run_id in (("builder", 100, 51), ("evaluator", 101, 52)):
+            evidence = reports(role="builder" if role == "builder" else "eval")
+            with patch.object(s, "verify_run", return_value=evidence) as verify:
+                s.verify_iteration_ci(self.db, task_id="ITER-001", attempt=1, role=role, run_id=run_id)
+                self.assertEqual(verify.call_args.kwargs["not_before"], start)
+
+    def test_state_change_during_verification_cannot_register_receipt(self):
+        self.submit(reports())
+        s.configure_ci_policy(self.db, project_id="demo", policy=Policy("example/factory", 41, "b" * 40))
+        def interrupted(*args, **kwargs):
+            self.review(reports(role="eval", status="failed"), verdict="changes_requested")
+            return reports()
+        with patch.object(s, "verify_run", side_effect=interrupted):
+            with self.assertRaisesRegex(s.SupervisorError, "current awaiting"):
+                s.verify_iteration_ci(self.db, task_id="ITER-001", attempt=1, role="builder", run_id=51)
+        self.assertEqual(self.state(), "ready")

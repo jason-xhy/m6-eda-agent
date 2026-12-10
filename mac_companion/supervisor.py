@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from mac_companion.ci_evidence import EvidenceError, Policy, verify_run
+
 _TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}$")
 _PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,79}$")
 _ACTOR_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]{1,127}$")
@@ -136,6 +138,25 @@ def _connect(path: Path) -> sqlite3.Connection:
             run_ref TEXT NOT NULL,
             PRIMARY KEY(task_id, run_ref),
             UNIQUE(task_id, attempt, role, suite)
+        );
+        CREATE TABLE IF NOT EXISTS ci_policies (
+            project_id TEXT PRIMARY KEY,
+            repository TEXT NOT NULL,
+            workflow_id INTEGER NOT NULL,
+            workflow_blob_sha TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS verified_iteration_ci (
+            task_id TEXT NOT NULL REFERENCES tasks(task_id),
+            attempt INTEGER NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('builder','evaluator')),
+            candidate_commit TEXT NOT NULL,
+            repository TEXT NOT NULL,
+            run_id INTEGER NOT NULL,
+            reports_sha256 TEXT NOT NULL,
+            submission_sha256 TEXT NOT NULL,
+            verified_at REAL NOT NULL,
+            PRIMARY KEY(task_id, attempt, role),
+            UNIQUE(repository, run_id)
         );
         CREATE TABLE IF NOT EXISTS worker_heartbeats (
             worker TEXT PRIMARY KEY,
@@ -546,6 +567,144 @@ def submit_for_evaluation(path: Path, *, task_id: str, builder_id: str,
         return digest
 
 
+def configure_ci_policy(path: Path, *, project_id: str, policy: Policy) -> None:
+    """Trusted local provisioning only. Never call from a cloud task or Builder."""
+    if (not isinstance(project_id, str) or not _PROJECT_ID.fullmatch(project_id)
+            or not isinstance(policy, Policy)):
+        raise SupervisorError("invalid local CI policy")
+    values = (policy.repository, policy.workflow_id, policy.workflow_blob_sha)
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        old = db.execute(
+            "SELECT repository, workflow_id, workflow_blob_sha FROM ci_policies WHERE project_id=?",
+            (project_id,),
+        ).fetchone()
+        if old is not None:
+            if old != values:
+                raise SupervisorError("CI policy already pinned; separate reviewed migration required")
+            return
+        db.execute(
+            "INSERT INTO ci_policies(project_id, repository, workflow_id, workflow_blob_sha) VALUES (?,?,?,?)",
+            (project_id, *values),
+        )
+
+
+def _verification_context(db, task_id, attempt, role):
+    row = db.execute(
+        """SELECT project_id, status, attempt_count, payload_json, payload_sha256
+           FROM tasks WHERE task_id=?""", (task_id,),
+    ).fetchone()
+    if row is None or row[1] != "awaiting_evaluation" or row[2] != attempt:
+        raise SupervisorError("CI verification requires current awaiting-evaluation attempt")
+    project_id, _, _, payload_json, payload_digest = row
+    if hashlib.sha256(payload_json.encode("utf-8")).hexdigest() != payload_digest:
+        raise SupervisorError("task payload digest mismatch")
+    pinned = db.execute(
+        "SELECT repository, workflow_id, workflow_blob_sha FROM ci_policies WHERE project_id=?",
+        (project_id,),
+    ).fetchone()
+    if pinned is None:
+        raise SupervisorError("locally reviewed CI policy not configured")
+    policy = Policy(*pinned)
+    payload = json.loads(payload_json)
+    if not isinstance(payload, dict) or ("repository" in payload and payload["repository"] != policy.repository):
+        raise SupervisorError("task repository differs from pinned policy")
+    submission = db.execute(
+        """SELECT candidate_commit, evidence_json, evidence_sha256
+           FROM iteration_submissions WHERE task_id=? AND attempt=?""", (task_id, attempt),
+    ).fetchone()
+    if submission is None:
+        raise SupervisorError("missing iteration submission")
+    commit, encoded, digest = submission
+    if hashlib.sha256(encoded.encode("utf-8")).hexdigest() != digest:
+        raise SupervisorError("iteration submission digest mismatch")
+    builder_reports = _iteration_reports(json.loads(encoded), attempt, candidate=commit)
+    event = "claimed" if role == "builder" else "submitted_for_evaluation"
+    observed = db.execute(
+        "SELECT created_at FROM events WHERE task_id=? AND event_type=? ORDER BY event_id DESC LIMIT 1",
+        (task_id, event),
+    ).fetchone()
+    if observed is None:
+        raise SupervisorError("missing iteration freshness event")
+    return policy, commit, digest, builder_reports, observed[0]
+
+
+def verify_iteration_ci(path: Path, *, task_id: str, attempt: int,
+                        role: str, run_id: int, now: float | None = None) -> dict:
+    """Fetch and persist CI evidence through the trusted local verifier.
+
+    No network request is performed while a SQLite write lock is held.
+    This is not an evaluator identity check; only the trusted local supervisor
+    may invoke it. The cloud is not allowed to provision policy or this API.
+    """
+    if (type(attempt) is not int or attempt < 1 or role not in ("builder", "evaluator")
+            or type(run_id) is not int or not 0 < run_id < 2**63):
+        raise SupervisorError("invalid CI verification request")
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN")
+        context = _verification_context(db, task_id, attempt, role)
+    policy, commit, submission_digest, builder_reports, not_before = context
+    try:
+        verified = verify_run(policy, commit=commit, run_id=run_id,
+                              task_attempt=attempt, not_before=not_before)
+    except EvidenceError as exc:
+        raise SupervisorError("CI evidence verification failed") from exc
+    reports = _iteration_reports(verified, attempt, candidate=commit)
+    if not _both_passed(reports):
+        raise SupervisorError("verified CI reports did not both pass")
+    if role == "builder" and reports != builder_reports:
+        raise SupervisorError("builder reports differ from verified CI evidence")
+    _, reports_digest = _canonical(reports, limit=65_536, field="verified CI reports")
+    stamp = _stamp(now)
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if _verification_context(db, task_id, attempt, role) != context:
+            raise SupervisorError("iteration changed during CI verification")
+        existing = db.execute(
+            """SELECT candidate_commit, repository, run_id, reports_sha256, submission_sha256
+               FROM verified_iteration_ci WHERE task_id=? AND attempt=? AND role=?""",
+            (task_id, attempt, role),
+        ).fetchone()
+        expected = (commit, policy.repository, run_id, reports_digest, submission_digest)
+        if existing is not None:
+            if existing != expected:
+                raise SupervisorError("conflicting verified CI evidence for iteration role")
+            return verified
+        if db.execute(
+            "SELECT 1 FROM verified_iteration_ci WHERE repository=? AND run_id=?",
+            (policy.repository, run_id),
+        ).fetchone():
+            raise SupervisorError("CI run already used for a task or role")
+        db.execute(
+            """INSERT INTO verified_iteration_ci
+               (task_id, attempt, role, candidate_commit, repository, run_id,
+                reports_sha256, submission_sha256, verified_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (task_id, attempt, role, *expected, stamp),
+        )
+        _event(db, task_id, "supervisor", "ci_evidence_verified", {
+            "attempt": attempt, "role": role, "run_id": run_id,
+            "candidate_commit": commit, "reports_sha256": reports_digest,
+        }, stamp)
+    return verified
+
+
+def _require_verified_ci(db, task_id, attempt, commit, submission_digest,
+                         builder_reports, evaluator_reports):
+    for role, reports in (("builder", builder_reports), ("evaluator", evaluator_reports)):
+        _, digest = _canonical(reports, limit=65_536, field="verified CI reports")
+        row = db.execute(
+            """SELECT reports_sha256, submission_sha256, candidate_commit, repository
+               FROM verified_iteration_ci WHERE task_id=? AND attempt=? AND role=?""",
+            (task_id, attempt, role),
+        ).fetchone()
+        if row is None or row[:3] != (digest, submission_digest, commit):
+            raise SupervisorError("current iteration requires verified CI evidence for both roles")
+        policy = _verification_context(db, task_id, attempt, role)[0]
+        if row[3] != policy.repository:
+            raise SupervisorError("verified CI repository differs from pinned policy")
+
+
 def evaluate_task(path: Path, *, task_id: str, evaluator_id: str,
                   evaluator_workspace_id: str, verdict: str,
                   evidence: dict[str, Any], now: float | None = None) -> dict:
@@ -591,6 +750,9 @@ def evaluate_task(path: Path, *, task_id: str, evaluator_id: str,
             if verdict == "passed" and not (_both_passed(builder_reports) and _both_passed(evaluator_reports)):
                 raise SupervisorError("both test suites must pass for Builder and Evaluator")
             _store_test_runs(db, task_id, attempts, "evaluator", evaluator_reports)
+            if verdict == "passed":
+                _require_verified_ci(db, task_id, attempts, candidate_commit, builder_digest,
+                                     builder_reports, evaluator_reports)
         db.execute(
             """INSERT INTO evaluations(task_id, evaluator_id, evaluator_workspace_id,
                verdict, evidence_json, evidence_sha256, created_at)

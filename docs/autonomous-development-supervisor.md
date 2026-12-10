@@ -139,3 +139,6 @@ Each Builder attempt must now submit black-box and white-box evidence metadata b
 ### F004 CI evidence producer and verifier
 
 The CI jobs now generate structured test outcomes and upload separate artifacts for each suite and GitHub run attempt. The new read-only CI verifier can derive F003 iteration_tests metadata from authenticated GitHub records and digest-checked ZIP bytes against a locally trusted workflow pin. See [F004](factory-testing.md). This is a prerequisite for replacing the existing metadata-only submission boundary, not an installed Evaluator or a new trust root.
+
+
+F004 completion now refuses a passing verdict unless Builder and Evaluator reports match separately fetched, freshness-checked CI receipts in the current attempt. Project workflow policy is provisioned locally and immutable through the normal API. See [F004](factory-testing.md); independent identity and real runner deployment are still required.

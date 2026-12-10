@@ -2,13 +2,22 @@
 
 Reports below are synthetic fixtures for the gate; no external CI is implied.
 """
+import base64
+import hashlib
+import io
+import json
+import os
+import sys
 import tempfile
+import zipfile
+from unittest.mock import patch
+from mac_companion.ci_evidence import Policy, verify_run
 import unittest
 from pathlib import Path
 
 from mac_companion.supervisor import (
     SupervisorError, create_task, claim_next, submit_for_evaluation,
-    evaluate_task, get_task,
+    evaluate_task, get_task, configure_ci_policy, verify_iteration_ci,
 )
 
 
@@ -23,6 +32,63 @@ def evidence(attempt, role, *, white="passed"):
     return {"iteration_tests": {"attempt": attempt,
                                "candidate_commit": ("a" if attempt == 1 else "c") * 40,
                                **records}}
+
+
+def gateway(root):
+    """External gh fixture; no supervisor/verifier functions are mocked."""
+    repo, pin, commit = "example/factory", "b" * 40, "c" * 40
+    prefix = "repos/" + repo
+    policy = Policy(repo, 41, pin)
+    responses = {prefix + "/contents/.github/workflows/test.yml?ref=" + commit:
+                 {"type": "file", "path": ".github/workflows/test.yml", "sha": pin}}
+    for run_id in (51, 52):
+        run = {"id": run_id, "head_sha": commit, "workflow_id": 41,
+               "path": ".github/workflows/test.yml", "event": "push", "status": "completed",
+               "conclusion": "success", "run_attempt": 1,
+               "repository": {"id": 71, "full_name": repo},
+               "head_repository": {"id": 71, "full_name": repo}}
+        responses[f"{prefix}/actions/runs/{run_id}"] = run
+        jobs, artifacts = [], []
+        for index, (suite, name) in enumerate(
+                (("blackbox", "blackbox-contract"), ("whitebox", "whitebox-coverage"))):
+            job_id = run_id * 10 + index
+            report = {"schema_version": "1", "suite": suite, "candidate_commit": commit,
+                      "run_id": run_id, "run_attempt": 1, "job": name, "status": "passed",
+                      "passed": 5, "failed": 0, "skipped": 0,
+                      "coverage_gate": True if suite == "whitebox" else None}
+            stream = io.BytesIO()
+            with zipfile.ZipFile(stream, "w") as archive:
+                archive.writestr(suite + "-evidence.json", json.dumps(report))
+            raw = stream.getvalue()
+            jobs.append({"id": job_id, "name": name, "head_sha": commit, "run_id": run_id,
+                         "run_attempt": 1, "status": "completed", "conclusion": "success",
+                         "started_at": "1970-01-01T00:01:49Z"})
+            artifacts.append({"id": job_id + 1000, "name": f"iteration-{suite}-1",
+                              "expired": False, "size_in_bytes": len(raw),
+                              "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+                              "workflow_run": {"id": run_id, "head_sha": commit,
+                                               "repository_id": 71, "head_repository_id": 71}})
+            responses[f"{prefix}/actions/artifacts/{job_id+1000}/zip"] = {
+                "binary": base64.b64encode(raw).decode()}
+        responses[f"{prefix}/actions/runs/{run_id}/attempts/1/jobs?per_page=100"] = {
+            "total_count": 2, "jobs": jobs}
+        responses[f"{prefix}/actions/runs/{run_id}/artifacts?per_page=100"] = {
+            "total_count": 2, "artifacts": artifacts}
+    (root / "fixture.json").write_text(json.dumps(responses))
+    gh = root / "gh"
+    gh.write_text("#!" + sys.executable + "\n" + """
+import os, sys, json, base64
+from pathlib import Path
+if sys.argv[1:6] != ["api","--hostname","github.com","--method","GET"]:
+    sys.exit(3)
+value = json.loads((Path(os.environ["HOME"]) / "fixture.json").read_text())[sys.argv[6]]
+if "binary" in value:
+    sys.stdout.buffer.write(base64.b64decode(value["binary"]))
+else:
+    print(json.dumps(value))
+""")
+    gh.chmod(0o700)
+    return policy, {"HOME": str(root), "PATH": str(root) + os.pathsep + os.environ.get("PATH", "")}
 
 
 class IterationContractTests(unittest.TestCase):
@@ -54,6 +120,19 @@ class IterationContractTests(unittest.TestCase):
             self.assertEqual(claim(105)["attempt_count"], 2)
             with self.assertRaises(SupervisorError):
                 submit(evidence(1, "builder"), 106)
-            submit(evidence(2, "builder"), 107)
-            self.assertEqual(review(evidence(2, "review"), "passed", 108)["status"], "completed")
-            self.assertEqual(claim(109)["task_id"], "ROUND-002")
+            policy, env = gateway(Path(directory))
+            configure_ci_policy(db, project_id="demo", policy=policy)
+            with patch.dict(os.environ, env):
+                builder = verify_run(policy, commit="c" * 40, run_id=51, task_attempt=2)
+                submit(builder, 107)
+                reviewer = verify_run(policy, commit="c" * 40, run_id=52, task_attempt=2)
+                with self.assertRaises(SupervisorError):
+                    review(reviewer, "passed", 110)
+                verify_iteration_ci(db, task_id="ROUND-001", attempt=2,
+                                    role="builder", run_id=51, now=110)
+                with self.assertRaises(SupervisorError):
+                    review(reviewer, "passed", 111)
+                verify_iteration_ci(db, task_id="ROUND-001", attempt=2,
+                                    role="evaluator", run_id=52, now=112)
+                self.assertEqual(review(reviewer, "passed", 113)["status"], "completed")
+            self.assertEqual(claim(114)["task_id"], "ROUND-002")

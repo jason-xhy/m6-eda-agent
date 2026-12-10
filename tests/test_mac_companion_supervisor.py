@@ -4,6 +4,9 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
+from mac_companion.ci_evidence import Policy
+from mac_companion.supervisor import configure_ci_policy, verify_iteration_ci
 
 from mac_companion.supervisor import (
     SupervisorError, approve_task, cancel_task, claim_next, create_task,
@@ -28,6 +31,12 @@ class SupervisorTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.db = Path(self.tmp.name) / "private" / "supervisor.sqlite3"
+
+    def verify_fixture(self, task_id, attempt=1):
+        configure_ci_policy(self.db, project_id="public-demo", policy=Policy("example/factory", 41, "b" * 40))
+        for number, role in enumerate(("builder", "evaluator"), 51):
+            with patch("mac_companion.supervisor.verify_run", return_value=fixture_reports(attempt, role)):
+                verify_iteration_ci(self.db, task_id=task_id, attempt=attempt, role=role, run_id=number)
 
     def create(self, task_id="EDA-001", **kwargs):
         options = {
@@ -71,6 +80,7 @@ class SupervisorTests(unittest.TestCase):
                         checkpoint={"phase": "done"}, now=checkpoint_time)
         submit_for_evaluation(self.db, task_id="EDA-BASE", builder_id="builder",
                               evidence=fixture_reports(), now=checkpoint_time)
+        self.verify_fixture("EDA-BASE")
         evaluate_task(self.db, task_id="EDA-BASE", evaluator_id="evaluator",
                       evaluator_workspace_id="eval-wt", verdict="passed",
                       evidence=fixture_reports(role="evaluator"), now=checkpoint_time)
@@ -124,6 +134,7 @@ class SupervisorTests(unittest.TestCase):
         with self.assertRaisesRegex(SupervisorError, "independent"):
             evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator",
                           evaluator_workspace_id="wt-builder", verdict="passed", evidence={})
+        self.verify_fixture(task["task_id"])
         done = evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator",
                              evaluator_workspace_id="wt-eval", verdict="passed",
                              evidence=fixture_reports(role="evaluator"))
