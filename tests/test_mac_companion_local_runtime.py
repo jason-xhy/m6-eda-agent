@@ -103,7 +103,8 @@ class LocalRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(r.RuntimeBlocked, "GUI_TERMINAL"):
                 r.preflight(self.root)
         with patch.object(r.sys, "platform", "darwin"), patch.dict(os.environ, {}, clear=True), \
-             patch.object(r, "DEFAULT_CLI", str(self.root / "missing")):
+             patch.object(r, "DEFAULT_CLI", str(self.root / "missing")), \
+             patch.object(r.shutil, "which", return_value=None):
             with self.assertRaisesRegex(r.RuntimeBlocked, "EDA_CLI"):
                 r.preflight(self.root)
 
@@ -158,7 +159,7 @@ class LocalRuntimeTests(unittest.TestCase):
 
     def test_main_check_and_start_are_distinct(self):
         with patch.object(r, "state_root", return_value=self.root), \
-             patch.object(r, "preflight") as preflight, \
+             patch.object(r, "preflight", return_value={"environment": "ok"}) as preflight, \
              patch.object(r, "run_foreground", return_value=0) as run, \
              patch.object(r.signal, "signal"), patch("builtins.print") as printer:
             with patch("sys.argv", ["local_runtime", "--check"]):
@@ -268,3 +269,25 @@ class LocalRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(r.RuntimeBlocked, "EDA_BRIDGE"):
                 r._ensure_bridge(cli, prepare_local=True)
             self.assertEqual(pause.call_count, 4)
+
+
+    def test_preflight_prepares_owned_state_permissions_and_collects_all_checks(self):
+        cli = self.root / "cli"
+        cli.touch()
+        cli.chmod(0o700)
+        self.root.chmod(0o755)
+        with patch.object(r.sys, "platform", "darwin"), patch.dict(os.environ, {}, clear=True), \
+             patch.object(r, "DEFAULT_CLI", str(cli)), \
+             patch.object(r.shutil, "which", return_value="/usr/bin/gh"), \
+             patch.object(r, "verify_control"), \
+             patch.object(r, "_ensure_bridge", return_value="healthy_after_open") as bridge:
+            with self.assertRaisesRegex(r.RuntimeBlocked, "STATE_DIRECTORY_NOT_PRIVATE") as error:
+                r.preflight(self.root)
+            self.assertEqual(error.exception.checks["eda_bridge"], "healthy_after_open")
+            self.assertEqual(self.root.stat().st_mode & 0o777, 0o755)
+            checks = r.preflight(self.root, prepare_local=True)
+            self.assertEqual(checks["state_directory"], "private_prepared")
+            self.assertEqual(self.root.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((self.root / "cloud-probe").stat().st_mode & 0o777, 0o700)
+            self.assertEqual(checks["control_repository"], "ok")
+            bridge.assert_called_with(cli, prepare_local=True)
