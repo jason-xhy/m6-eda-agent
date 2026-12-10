@@ -71,3 +71,5 @@ This is hosted CI evidence only. The user's Mac has not run the OCR observer yet
 ## Regional capture correction (2026-12-10)
 
 The CLI now requires explicit `--confirm-capture` and refuses SSH sessions. `--contract` remains capture-free. The two rectangles are preflighted against monitor geometry and memory bounds before either grab. Only 1x or 2x expected pixel dimensions are accepted. These are fixed experimental regions on monitor index 1; app identity, display selection, layout and privacy must be checked by the operator. OCR anchors are not authorization to interact or proof of a verified session. No background deployment, model invocation or permission changes are included. MSS v10.2.0 reference: https://python-mss.readthedocs.io/v10.2.0/examples.html .
+
+Regional-capture source candidate `e3c4064d67ff4844e0c420d965942242df171164` passed hosted CI 48506563334. See [Builder review and evidence](architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md). Independent evaluation remains blocked; no real capture has been performed. The CLI requires manual `--confirm-capture`; this is not a window-identity or service authorization boundary.

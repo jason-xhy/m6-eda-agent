@@ -128,3 +128,19 @@
 - Operator supplied actual dependency verification: MSS 10.2.0 import succeeded in an isolated virtual environment; Tesseract 5.5.5 via MacPorts with eng and chi_sim available on Intel macOS 15.8.3. No dependency upgrade requested.
 - Base: ccd037f9be8ee0858b2f513ed71b9f8f6802b6d2. Candidate changes only the OCR observation boundary, its tests, schema and documentation. The capture adapter now requests two validated rectangles directly, preflights both, bounds returned pixel dimensions and rejects malformed RGB; 1x/2x pixel scaling is supported. No application-level full-monitor grab. CLI requires explicit capture confirmation and rejects SSH; no screenshot or UI action was performed during development.
 - Fixed regions are not a verified window boundary. Actual screen content, screen permission, backend implementation and macOS runtime behavior remain unverified. F003/F002/B Registry untouched. F004 CI and F005 independent review pending; no deployment or downstream unlock.
+
+## F004 evidence — regional capture correction
+
+Exact source candidate: `e3c4064d67ff4844e0c420d965942242df171164`; baseline `ccd037f9be8ee0858b2f513ed71b9f8f6802b6d2`. Initial CI 48506435754 on 71da192b failed the synthetic memory-budget assertion because even the largest allowed logical rectangle was below 32 MiB. The test fixture was corrected to make only the second rectangle exceed a synthetic budget. Production limits and existing coverage gates were not weakened.
+
+Run [48506563334](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48506563334), attempt 1, all five jobs passed. Black-box 45 passed/0 skipped; white-box 331 passed/10 skipped; main suite 406 tests/12 skipped (394 passed); MCP 14 passed; updater 17 passed. Aggregate statement/branch coverage 90.28%/80.59%; visual observer 90.23%/80.77% (194/215 statements, 63/78 branches).
+
+Downloaded and checked ZIP SHA-256 against job logs; parsed both report JSONs, which bind the candidate and run above. Artifact evidence:
+
+| Artifact ID | ZIP SHA-256 | JSON SHA-256 |
+|---|---|---|
+| 16384416009 | 53e98585f493c3fc8ad114757b2b8ab747e0acc6b0eefcbedd7d2c1ac72bd5f2 | 70e7d440b3334b270bda0dbac46781419726a7dadf22c60fb0bae6d0bf1ff7c7 |
+| 16384960756 | abdc2d03fbc211d7585ce42330def8358145e8dd539108d9b8439c71c874bb0a | 2c1e67a9cd2881bca6589fb82fd6fc41b85cbaa2922575615ab7b1d9cf51db6d |
+| 16384585692 | 1e289a2b8e7f92c84c3ae9935a107eb352cccefdce15286f91663f8dac1d663f | 08c6ce4212b92b772c2d103580e3d2e6dd0b3efebd69c8ba4787e2fd63b3f437 |
+
+Builder review: docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md. Independent evaluation and Mac visual observation pending. No downstream unlock.
