@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 MAX_SCREEN_DIMENSION = 8192
 MAX_FRAME_BYTES = 32 * 1024 * 1024
 MAX_TESSERACT_OUTPUT = 256 * 1024

@@ -17,7 +17,7 @@ class VisualObserverCLIContractTests(unittest.TestCase):
         )
         self.assertEqual(process.returncode, 0, process.stderr)
         result = json.loads(process.stdout)
-        self.assertEqual(result["schema_version"], "1")
+        self.assertEqual(result["schema_version"], "2")
         self.assertEqual(result["status"], "not_detected")
         self.assertFalse(result["session_ref_verified"])
         self.assertFalse(result["prompt_submitted"])

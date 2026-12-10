@@ -13,12 +13,12 @@
 |---|---|---|
 | 1. Responsibility separation | passed | Tesseract provider parses words; pure classifier matches allowlisted whole lines; VisualObserver decides safe visual state; CLI only presents result. No interaction, task lifecycle or message delivery was added. |
 | 2. Architecture layering | passed | No OS-specific or vendor-specific API introduced. Composer matching remains in provider-neutral visual observer and has no F003/F002 dependency. |
-| 3. Interface decoupling | passed | Versioned schema adds `composer_match_tier` enum; thresholds are explicit constants; matching helper is deterministic and independently testable. No raw OCR text crosses the result interface. |
+| 3. Interface decoupling | passed | Versioned schema v2 adds `composer_match_tier` enum; thresholds are explicit constants; matching helper is deterministic and independently testable. No raw OCR text crosses the result interface. |
 | 4. State/data/process boundaries | passed | No database writes, F003 task state, B Registry, F002 delivery, session binding, UI actions, screenshots or API calls. Raw OCR words are transient and discarded after classification. |
 | 5. Security and independent acceptance | blocked | Independent Evaluator identity/workspace is unavailable. Real Mac run of this exact candidate is pending. The 50-64 tier is diagnostic only and cannot mark composer visible or authorize action. |
 | 6. Maintainability and replaceability | passed | Exact normalized full-line allowlist, line grouping, Unicode normalization, punctuation removal, confidence tiers, tests for false positives and line crossing. OCR engine remains replaceable behind OCRProvider. |
 
-## F004 exact-candidate evidence
+## F004 exact-candidate evidence (v1 implementation candidate 5874ec4d0d8ad823bc29685ed21d6be278a7604f)
 
 ## F004 exact-candidate evidence — composer matching
 
@@ -38,4 +38,4 @@ Code candidate: `5874ec4d0d8ad823bc29685ed21d6be278a7604f`. GitHub Actions run [
 
 ## Disposition
 
-**BLOCKED — builder-side review and hosted CI pass; independent Evaluator and actual Mac runtime verification are pending.** No composer state is declared verified unless exact allowlisted full-line match is >=65. No UI action, prompt send, session binding or downstream task unlock is authorized.
+**BLOCKED — builder-side review and hosted CI pass; independent Evaluator and actual Mac runtime verification are pending.** No composer state is declared verified unless exact allowlisted full-line match is >=65. The v2 contract bump is pending fresh CI. No UI action, prompt send, session binding or downstream task unlock is authorized.

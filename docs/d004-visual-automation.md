@@ -156,3 +156,8 @@ Code candidate: `5874ec4d0d8ad823bc29685ed21d6be278a7604f`. GitHub Actions run [
 - Downloaded ZIP SHA-256: black-box `cd463a322aa9f29fda5566780ef635d0b5a91b54f8f41eb1be7a5599d8b2c4f4`; white-box `311c2c0d5398b6a5e291e6ec70e20a51634106df024d3c7d18098517ff298da2`; coverage `acfaca475c44b3dbd41f367b7f712ef72cb52d194c8dc33153cf2382b1c2f659`. Evidence JSONs were extracted and confirm candidate `5874ec4d0d8ad823bc29685ed21d6be278a7604f`, run 48518626739, attempt 1. Coverage JSON confirms visual observer is included in the eight explicit targets.
 - Failed first run 48518420604 exposed a missing test import (`COMPOSER_PLACEHOLDERS`); fixed in `5874ec4d0d8ad823bc29685ed21d6be278a7604f` and rerun from a fresh commit. No failed evidence was reused.
 
+
+
+## Observation contract version 2
+
+The composer match tier is an externally visible result field. This is a schema change, so the observer contract is versioned as v2 rather than silently extending v1. Consumers must reject unknown versions and must not treat `matched_at_50` as a positive composer signal.

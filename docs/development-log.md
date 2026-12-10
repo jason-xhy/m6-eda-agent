@@ -183,3 +183,8 @@ Builder review: docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md. Indep
 - F004 run 48518626739 on exact candidate: black-box 46 passed; white-box 346 passed/10 skipped; main suite 421/12 skipped; MCP 14; updater 17; aggregate coverage 90.09% statements/81.25% branches; visual observer 88.05%/85.19%. Artifacts 16390972459, 16390348737, 16391483398. ZIP SHA-256: cd463a322aa9f29fda5566780ef635d0b5a91b54f8f41eb1be7a5599d8b2c4f4 (blackbox), 311c2c0d5398b6a5e291e6ec70e20a51634106df024d3c7d18098517ff298da2 (whitebox), acfaca475c44b3dbd41f367b7f712ef72cb52d194c8dc33153cf2382b1c2f659 (coverage). Extracted evidence JSONs bind to exact candidate and run.
 - Initial CI run 48518420604 failed because a regression test omitted the COMPOSER_PLACEHOLDERS import; fixed in 5874ec4d0d8ad823bc29685ed21d6be278a7604f and all suites rerun fresh. No earlier run substituted.
 - No UI interaction, prompt submission, API, session binding, F003/F002 write, package change or permission change. Independent Evaluator and actual Mac test of this exact candidate remain pending.
+
+## 2026-12-10 — D004 observation schema version 2
+
+- Follow-up contract correction: adding composer_match_tier changes the observation payload, so SCHEMA_VERSION and schema $id were advanced from v1 to v2. CLI contract tests were updated. No consumer silently assumes the v1 payload.
+- Code candidate before version correction: 5874ec4d0d8ad823bc29685ed21d6be278a7604f; its CI run 48518626739 passed. Current v2 candidate requires a fresh full F004 run.
