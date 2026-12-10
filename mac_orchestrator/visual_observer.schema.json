@@ -18,7 +18,8 @@
     "api_call_made",
     "ui_action_performed",
     "screenshot_persisted",
-    "raw_ocr_returned"
+    "raw_ocr_returned",
+    "composer_match_tier"
   ],
   "properties": {
     "schema_version": {
@@ -56,7 +57,6 @@
         "INVALID_CAPTURE_REGIONS",
         "CAPTURE_CONFIRMATION_REQUIRED",
         "LOCAL_GUI_REQUIRED",
-        "SCREEN_ENUMERATION_FAILED",
         "SCREEN_ENUMERATION_FAILED"
       ]
     },
@@ -260,6 +260,13 @@
           }
         }
       }
+    },
+    "composer_match_tier": {
+      "enum": [
+        "matched_at_65",
+        "matched_at_50",
+        "not_matched"
+      ]
     }
   },
   "$defs": {

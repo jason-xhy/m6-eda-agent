@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from mac_orchestrator.visual_observer import (
     MAX_TESSERACT_OUTPUT, COMPOSER, NAVIGATION, CaptureResult, MSSCaptureProvider,
     OCRWord, ScreenFrame, TesseractOCRProvider, VisualAdapterError,
-    VisualObserver, crop_rgb, contains_anchor, main,
+    VisualObserver, crop_rgb, contains_anchor, contains_exact_line_anchor, composer_match_tier, main,
 )
 
 
@@ -52,6 +52,71 @@ class VisualObserverTests(unittest.TestCase):
             FakeOCR(nav=[word("新聊天")], composer=[word("向ChatGPT发送消息")]),
         ).observe()
         self.assertEqual(result["status"], "ui_candidate")
+
+    def test_composer_allowlist_supports_exact_english_variants(self):
+        for phrase in ("Message", "Message ChatGPT", "Ask ChatGPT", "Ask anything",
+                       "Send a message", "Type a message"):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(contains_exact_line_anchor(
+                    (word(token, x=index * 20) for index, token in enumerate(phrase.split())),
+                    (phrase,), 65))
+
+    def test_composer_allowlist_supports_chinese_variants(self):
+        for phrase in ("向 ChatGPT 发送消息", "给 ChatGPT 发消息", "发送消息", "向 ChatGPT 提问"):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(contains_exact_line_anchor((word(phrase),), (phrase,), 65))
+
+    def test_composer_exact_line_matching_normalizes_case_punctuation_and_width(self):
+        words = (word("ＭＥＳＳＡＧＥ,"), word("ChatGPT!", x=100))
+        self.assertTrue(contains_exact_line_anchor(words, ("message chatgpt",), 65))
+
+    def test_composer_word_fragments_match_only_within_one_line(self):
+        same_line = (word("Mess", x=1), word("age", x=30))
+        other_lines = (word("Mess", x=1, line=1), word("age", x=30, line=2))
+        self.assertTrue(contains_exact_line_anchor(same_line, ("Message",), 65))
+        self.assertFalse(contains_exact_line_anchor(other_lines, ("Message",), 65))
+
+    def test_composer_matching_requires_whole_line_not_substring(self):
+        self.assertFalse(contains_exact_line_anchor(
+            (word("Message"), word("ChatGPT", x=60), word("support", x=150)),
+            COMPOSER_PLACEHOLDERS, 65))
+        self.assertFalse(contains_exact_line_anchor(
+            (word("please"), word("send", x=60), word("a", x=110),
+             word("message", x=130), word("now", x=220)),
+            COMPOSER_PLACEHOLDERS, 65))
+
+    def test_composer_low_confidence_match_is_review_only(self):
+        words = (word("Message", confidence=58), word("ChatGPT", confidence=61, x=80))
+        self.assertEqual(composer_match_tier(words), "matched_at_50")
+        result = VisualObserver(
+            FakeCapture({NAVIGATION: frame(NAVIGATION), COMPOSER: frame(COMPOSER)}),
+            FakeOCR(nav=[word("New"), word("Chat", x=20)], composer=words),
+        ).observe(diagnostics=True)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["composer_match_tier"], "matched_at_50")
+        self.assertEqual(result["composer_placeholder"], "not_detected")
+        self.assertEqual(result["composer_empty"], "unverified")
+        self.assertFalse(result["ui_action_performed"])
+
+    def test_composer_high_confidence_exact_match_is_positive(self):
+        words = (word("Message", confidence=70), word("ChatGPT", confidence=82, x=80))
+        result = VisualObserver(
+            FakeCapture({NAVIGATION: frame(NAVIGATION), COMPOSER: frame(COMPOSER)}),
+            FakeOCR(nav=[word("New"), word("Chat", x=20)], composer=words),
+        ).observe()
+        self.assertEqual(result["status"], "ui_candidate")
+        self.assertEqual(result["composer_match_tier"], "matched_at_65")
+        self.assertEqual(result["composer_placeholder"], "visible")
+
+    def test_composer_diagnostics_never_return_matched_or_unmatched_text(self):
+        words = (word("private-placeholder", confidence=70),)
+        result = VisualObserver(
+            FakeCapture({NAVIGATION: frame(NAVIGATION), COMPOSER: frame(COMPOSER)}),
+            FakeOCR(composer=words),
+        ).observe(diagnostics=True)
+        self.assertEqual(result["composer_match_tier"], "not_matched")
+        self.assertNotIn("private-placeholder", json.dumps(result))
+        self.assertNotIn("private-placeholder", repr(result))
 
     def test_one_anchor_is_partial_and_never_authorizes_interaction(self):
         result = VisualObserver(

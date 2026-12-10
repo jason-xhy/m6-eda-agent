@@ -31,9 +31,12 @@ NAVIGATION = "navigation"
 COMPOSER = "composer"
 NEW_CHAT_PHRASES = ("new chat", "new conversation", "新聊天", "新对话")
 COMPOSER_PLACEHOLDERS = (
-    "message chatgpt", "ask anything",
-    "向chatgpt发送消息", "给chatgpt发消息",
+    "message", "message chatgpt", "ask chatgpt", "ask anything",
+    "send a message", "type a message",
+    "向chatgpt发送消息", "给chatgpt发消息", "发送消息", "向chatgpt提问",
 )
+COMPOSER_CONFIDENCE_PRIMARY = 65.0
+COMPOSER_CONFIDENCE_REVIEW = 50.0
 
 
 class VisualAdapterError(RuntimeError):
@@ -314,6 +317,33 @@ def contains_anchor(words: tuple[OCRWord, ...], phrases: tuple[str, ...],
     return False
 
 
+def contains_exact_line_anchor(words: tuple[OCRWord, ...], phrases: tuple[str, ...],
+                               minimum_confidence: float = 65.0) -> bool:
+    """Match a whole OCR line, never a substring or text assembled across lines."""
+    lines: dict[tuple[int, int, int, int], list[OCRWord]] = {}
+    for word in words:
+        if word.confidence >= minimum_confidence:
+            lines.setdefault(word.line_id, []).append(word)
+    targets = {_normalize(phrase) for phrase in phrases}
+    for line_words in lines.values():
+        line = _normalize(" ".join(
+            word.text for word in sorted(line_words, key=lambda item: item.left)))
+        if line and line in targets:
+            return True
+    return False
+
+
+def composer_match_tier(words: tuple[OCRWord, ...]) -> str:
+    """Return safe confidence-tier metadata, never the matched OCR phrase."""
+    if contains_exact_line_anchor(words, COMPOSER_PLACEHOLDERS,
+                                   COMPOSER_CONFIDENCE_PRIMARY):
+        return "matched_at_65"
+    if contains_exact_line_anchor(words, COMPOSER_PLACEHOLDERS,
+                                   COMPOSER_CONFIDENCE_REVIEW):
+        return "matched_at_50"
+    return "not_matched"
+
+
 def _result(status: str, *, new_chat: bool = False,
             composer_placeholder: bool = False, error_code: str | None = None) -> dict:
     result = {
@@ -322,6 +352,7 @@ def _result(status: str, *, new_chat: bool = False,
         "visual_signature": "chatgpt_like" if new_chat and composer_placeholder else "unknown",
         "new_chat_anchor": "visible" if new_chat else "not_detected",
         "composer_placeholder": "visible" if composer_placeholder else "not_detected",
+        "composer_match_tier": "not_matched",
         "composer_empty": "placeholder_visible" if composer_placeholder else "unverified",
         "chat_mode": "unknown",
         "session_ref": None,
@@ -386,10 +417,14 @@ class VisualObserver:
             return _result("error", error_code=exc.code)
         minimum_confidence = getattr(self.ocr, "minimum_confidence", 65.0)
         new_chat = contains_anchor(nav_words, NEW_CHAT_PHRASES, minimum_confidence)
-        placeholder = contains_anchor(composer_words, COMPOSER_PLACEHOLDERS, minimum_confidence)
+        match_tier = composer_match_tier(composer_words)
+        # Only a whole-line exact match at >=65 is a positive placeholder signal.
+        # A 50-64 match is diagnostic evidence only and remains partial.
+        placeholder = match_tier == "matched_at_65"
         status = "ui_candidate" if new_chat and placeholder else (
-            "partial" if new_chat or placeholder else "not_detected")
+            "partial" if new_chat or match_tier == "matched_at_50" else "not_detected")
         result = _result(status, new_chat=new_chat, composer_placeholder=placeholder)
+        result["composer_match_tier"] = match_tier
         if diagnostics:
             result["diagnostics"] = {
                 "capture": capture_diagnostics,

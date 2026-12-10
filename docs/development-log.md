@@ -168,3 +168,10 @@ Builder review: docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md. Indep
 - Code candidate `35a71ee19ce8c37fdea92eb71a7d2f91f38d6727` passed F004 run 48512780700: black-box 46/0/0; white-box 338/0/10 skipped; main 413 tests/12 skipped; MCP 14; updater 17; aggregate 89.98% statements/80.94% branches; visual observer 88.26%/83.33%. Artifacts 16386428918, 16387107152, 16387347051; ZIP SHA-256 recorded in this log.
 - First run 48511998643 failed because newly added tests had stale CaptureResult fixtures and a missing json import; those were corrected. Candidate `afd2e41a92057a5d2c491633b14545a554092db1` then passed run 48512236742. A final coarse pixel-activity bucket was added and retested in run 48512780700.
 - No actual Mac screenshot was taken by the builder; no UI action, session binding, F003/F002 write, API call, package install, permission change, LaunchAgent, server change or automation resume. Independent Evaluator remains unavailable.
+
+## 2026-12-10 — D004 conservative composer placeholder matching
+
+- User-provided Mac diagnostic on candidate ddc34551af24f32e0e84f450e4bfdf60e8341301: navigation anchor visible; navigation OCR 20 words (6 below 65, 6 at 65-84, 8 at 85+); composer OCR 6 words (2 below 65, 4 at 65-84, 0 at 85+); composer placeholder not detected; overall partial. No screenshot or raw OCR text was provided.
+- Expanded exact-line allowlist for common English/Chinese composer placeholders. Composer classifier now reports only matched_at_65, matched_at_50 or not_matched. Exact full-line match at >=65 is required for positive placeholder; 50-64 match is diagnostic only and keeps status partial. Text fragments across different OCR lines are never combined.
+- No raw OCR text, image, screenshot or private UI content is logged or returned. No click, send, API, session binding, task state or F002/F003 changes.
+- Fresh F004 black-box/white-box and F005 review pending.

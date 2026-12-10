@@ -113,3 +113,17 @@ Then, only after confirming the selected display shows the approved blank test c
 Replace `N` with the selected physical monitor index. Output includes the selected monitor geometry, the two requested rectangle and pixel dimensions, per-region OCR word counts, confidence buckets and coarse pixel-activity buckets. It never emits OCR text or screenshots. `near_black` can indicate a blank/permission-limited capture, but is not proof of a permission failure; dark themes and empty regions also affect this signal. `not_detected` means the allowlisted UI anchors were not found in the selected crops; it does not mean the app is absent.
 
 If the first permission dialog was dismissed or not enabled, check System Settings → Privacy & Security → Screen Recording (wording can vary) and verify the actual terminal app used to run Python is enabled. macOS may not show the prompt again after the first decision. Do not reset TCC permissions or change ownership of system directories. Fully quit/reopen the terminal only if macOS indicates a restart is needed after a permission change.
+
+
+## Composer placeholder matching refinement (2026-12-10)
+
+The Mac diagnostic showed the navigation anchor was visible and the composer crop contained six OCR words, but no current placeholder phrase matched. The user did not provide the recognized words or screenshot; those remain private.
+
+The classifier now supports a conservative English/Chinese allowlist (including Message, Message ChatGPT, Ask ChatGPT, Ask anything, Send a message, Type a message, 向 ChatGPT 发送消息, 给 ChatGPT 发消息, 发送消息, 向 ChatGPT 提问). Composer matching is whole-line exact after Unicode normalization and punctuation removal; words from separate OCR lines are never joined.
+
+Two thresholds are reported without exposing text:
+- `matched_at_65`: exact allowlisted line at confidence >=65; this is the only positive composer placeholder signal.
+- `matched_at_50`: exact allowlisted line at confidence >=50 but not >=65; diagnostic only, overall status remains partial and composer emptiness remains unverified.
+- `not_matched`: no exact allowlisted line.
+
+Generic substring matches are deliberately rejected. No OCR text or image is logged or returned. A positive visual signature still does not establish Chat mode or session identity and never authorizes interaction.
