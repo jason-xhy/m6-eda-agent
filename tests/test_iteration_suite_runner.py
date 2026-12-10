@@ -21,7 +21,13 @@ class SuiteRunnerTests(unittest.TestCase):
             return code, json.loads(path.read_text())
 
     def test_whitebox_discovers_orchestrator_adapter_tests(self):
-        identifiers = [test.id() for test in runner._load("whitebox")]
+        def flatten(suite):
+            for item in suite:
+                if isinstance(item, unittest.TestSuite):
+                    yield from flatten(item)
+                else:
+                    yield item
+        identifiers = [test.id() for test in flatten(runner._load("whitebox"))]
         self.assertTrue(any("test_mac_orchestrator_visual_observer" in item for item in identifiers))
 
     def test_counts_actual_success(self):
