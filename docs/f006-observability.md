@@ -63,30 +63,26 @@ Relevant implementation contracts:
 
 ### 4.1 Logical data flow
 
-```text
-Mac (authoritative local state)
-  F003 task/event store ----  F002 delivery ledger -----+--> read-only local collector
-  Watchdog observations ----/          |
-                                        v
-                              normalized event envelope
-                                        |
-                               privacy / schema / digest
-                                        |
-                              durable local outbox/cursor
-                                        |
-                          authenticated, bounded publication
-                                        v
-Private cloud read model (projection only)
-  event deduplication -> ordering/reconciliation -> current snapshots
-                                        |
-                              authenticated read API
-                                        |
-                         mobile-first responsive dashboard
-                               iPhone / Mac / Web
-
-GitHub Actions artifacts, verified F004 receipts and independent
-F005/Evaluator reports enter through separate provenance-aware
-read-only evidence adapters; they do not write task lifecycle state.
+```mermaid
+flowchart TD
+  subgraph Mac["Mac：权威本地状态"]
+    F3["F003 task/event store"]
+    F2["F002 delivery ledger"]
+    WD["Watchdog observations"]
+    COL["Read-only local collector"]
+    F3 --> COL
+    F2 --> COL
+    WD --> COL
+    COL --> ENV["Normalized event envelope"]
+    ENV --> OUT["Privacy / schema / digest"]
+    OUT --> Q["Durable local outbox / cursor"]
+  end
+  Q -->|"authenticated bounded publish"| CLOUD["Private cloud read model"]
+  CI["GitHub Actions / verified F004 receipts"] --> PROOF["Provenance-aware evidence adapters"]
+  EV["Independent F005 / Evaluator reports"] --> PROOF
+  PROOF --> CLOUD
+  CLOUD --> API["Authenticated read API"]
+  API --> UI["Mobile-first dashboard：iPhone / Mac / Web"]
 ```
 
 The diagram is logical, not a claim that these collectors, APIs, or services already exist.
@@ -161,8 +157,8 @@ Stage is a separate, project-configurable dimension, e.g. `requirements`, `desig
 
 Represent observation freshness separately from reported phase.
 
-- Freshness: `recent`, `stale`, `unobserved`.
-- Phase: source-reported values such as `polling`, `idle`, `degraded`, `stopped`, `intake_complete`.
+- Canonical freshness: `fresh`, `stale`, `unobserved`; preserve the source's raw freshness value (the current mirror uses values such as `recent` and `unknown`) alongside the normalized value.
+- Phase: source-reported values such as `polling`, `idle`, `degraded`, `stopped`, `intake_complete`, or `unobserved`.
 - Include last heartbeat/observation time, last progress time, source and clock.
 - `idle` is not failure. `intake_complete` is not proof of a live GUI sender.
 - `unobserved` means no reliable observation was received; it does not mean stopped.
