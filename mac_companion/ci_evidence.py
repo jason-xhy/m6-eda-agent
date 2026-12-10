@@ -56,7 +56,8 @@ class Policy:
     workflow_blob_sha: str
 
     def __post_init__(self):
-        _require(isinstance(self.repository, str) and _REPO.fullmatch(self.repository),
+        _require(isinstance(self.repository, str) and _REPO.fullmatch(self.repository)
+                 and all(part not in (".", "..") for part in self.repository.split("/")),
                  "invalid repository")
         _require(_positive(self.workflow_id), "invalid workflow ID")
         _require(isinstance(self.workflow_blob_sha, str) and _SHA.fullmatch(self.workflow_blob_sha),
@@ -85,7 +86,7 @@ def _validate_run(policy, commit, run_id, run, workflow):
 
 def verify_report(policy, *, commit, run_id, suite, run, workflow, job, artifact, archive):
     """Validate an exact run/job/artifact and return actual F003-compatible test counts."""
-    _require(suite in JOBS, "unknown test suite")
+    _require(isinstance(suite, str) and suite in JOBS, "unknown test suite")
     attempt = _validate_run(policy, commit, run_id, run, workflow)
     _require(isinstance(job, dict) and _positive(job.get("id"))
              and job.get("name") == JOBS[suite] and job.get("head_sha") == commit
@@ -126,7 +127,8 @@ def verify_report(policy, *, commit, run_id, suite, run, workflow, job, artifact
               "job", "status", "passed", "failed", "skipped", "coverage_gate"}
     _require(isinstance(report, dict) and set(report) == fields
              and report["schema_version"] == "1" and report["suite"] == suite
-             and report["candidate_commit"] == commit and report["run_id"] == run_id
+             and report["candidate_commit"] == commit and _positive(report["run_id"])
+             and report["run_id"] == run_id and _positive(report["run_attempt"])
              and report["run_attempt"] == attempt and report["job"] == JOBS[suite]
              and report["status"] == "passed", "report identity or status mismatch")
     _require(all(type(report[k]) is int and 0 <= report[k] <= 1_000_000

@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 JOBS = {"blackbox": "blackbox-contract", "whitebox": "whitebox-coverage"}
 INCLUDE = ["*/mac_companion/" + name + ".py" for name in
-           ("supervisor", "delivery", "watchdog", "status_sync")]
+           ("supervisor", "delivery", "watchdog", "status_sync", "ci_evidence")]
 
 
 class Outcome(unittest.TextTestResult):
@@ -32,7 +32,10 @@ def _load(suite):
             unittest.TestLoader().discover(str(ROOT / "tests/blackbox")),
             unittest.TestLoader().discover(str(ROOT / "tests"), pattern="test_cli.py"),
         ])
-    return unittest.TestLoader().discover(str(ROOT / "tests"), pattern="test_mac_companion*.py")
+    return unittest.TestSuite([
+        unittest.TestLoader().discover(str(ROOT / "tests"), pattern=pattern)
+        for pattern in ("test_mac_companion*.py", "test_ci_evidence.py", "test_iteration_suite_runner.py")
+    ])
 
 
 def _identity(suite):

@@ -3,8 +3,11 @@ import io
 import json
 import unittest
 import zipfile
+import subprocess
+from unittest.mock import patch, Mock
 from copy import deepcopy
 
+from mac_companion import ci_evidence as module
 from mac_companion.ci_evidence import (
     EvidenceError, Policy, verify_report, verify_run, WORKFLOW_PATH, JOBS,
 )
@@ -110,3 +113,54 @@ class EvidenceVerifierTests(unittest.TestCase):
         responses[f"{prefix}/actions/runs/51/artifacts?per_page=100"]["total_count"] = 101
         with self.assertRaises(EvidenceError):
             verify_run(POLICY, commit=COMMIT, run_id=51, task_attempt=3, get=get)
+
+
+    def test_policy_and_unknown_suite_validation(self):
+        for repository, workflow_id, blob in (("../repo", 41, BLOB), ("example/..", 41, BLOB),
+                                                ("bad", 41, BLOB), (REPO, True, BLOB),
+                                                (REPO, 41, "main")):
+            with self.subTest(repository=repository), self.assertRaises(EvidenceError):
+                Policy(repository, workflow_id, blob)
+        f, _ = fixture()
+        f["suite"] = []
+        with self.assertRaises(EvidenceError):
+            verify_report(POLICY, **f)
+
+    def test_read_only_gh_wrapper_json_binary_errors_and_minimal_environment(self):
+        with patch.object(module.shutil, "which", return_value="/usr/bin/gh"), \
+             patch.object(module.subprocess, "run") as execute, \
+             patch.dict(module.os.environ, {"PATH": "/usr/bin", "HOME": "/home/test",
+                                            "OPENAI_API_KEY": "not forwarded"}, clear=True):
+            execute.return_value = Mock(returncode=0, stdout=b'{"id":1}')
+            self.assertEqual(module._gh("repos/example/factory"), {"id": 1})
+            self.assertEqual(module._gh("repos/example/factory", binary=True), b'{"id":1}')
+            args, kwargs = execute.call_args
+            self.assertEqual(args[0][:6], ["/usr/bin/gh", "api", "--hostname",
+                                          "github.com", "--method", "GET"])
+            self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
+            self.assertEqual(kwargs["timeout"], 30)
+            for response in (Mock(returncode=1, stdout=b"error"),
+                             Mock(returncode=0, stdout=b""), Mock(returncode=0, stdout=b"invalid")):
+                execute.return_value = response
+                with self.assertRaises(EvidenceError):
+                    module._gh("repos/example/factory")
+            execute.side_effect = subprocess.TimeoutExpired("gh", 30)
+            with self.assertRaises(EvidenceError):
+                module._gh("repos/example/factory")
+        with patch.object(module.shutil, "which", return_value=None):
+            with self.assertRaises(EvidenceError):
+                module._gh("repos/example/factory")
+
+    def test_cli_reports_success_and_failure_without_exception_text(self):
+        args = ["ci_evidence", "--repository", REPO, "--workflow-id", "41",
+                "--trusted-workflow-blob", BLOB, "--commit", COMMIT,
+                "--run-id", "51", "--task-attempt", "1"]
+        with patch("sys.argv", args), patch.object(module, "verify_run") as verify, \
+             patch("builtins.print") as printer:
+            verify.return_value = {"iteration_tests": {"attempt": 1}}
+            self.assertEqual(module.main(), 0)
+            self.assertEqual(json.loads(printer.call_args.args[0])["iteration_tests"]["attempt"], 1)
+            verify.side_effect = EvidenceError("private-path")
+            self.assertEqual(module.main(), 2)
+            self.assertEqual(json.loads(printer.call_args.args[0]),
+                             {"status": "blocked", "error_type": "EvidenceError"})
