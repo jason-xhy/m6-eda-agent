@@ -27,7 +27,8 @@ def run_forever(*, supervisor_db: Path, stop: threading.Event,
     delay = interval
     while not stop.is_set():
         result = poll_once_fn(supervisor_db=supervisor_db)
-        if not isinstance(result, dict) or result.get("status") != "ok":
+        if (not isinstance(result, dict) or result.get("schema_version") != "1"
+                or result.get("status") != "ok"):
             error_type = result.get("error_type", "InvalidPollResult") if isinstance(result, dict) else "InvalidPollResult"
             LOG.warning("inbox poll degraded error_type=%s retry_in=%s", error_type, delay)
             delay = min(max_interval, max(interval, delay * 2))

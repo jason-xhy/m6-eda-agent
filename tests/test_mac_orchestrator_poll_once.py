@@ -63,6 +63,7 @@ class PollOnceSupervisorIntegrationTests(unittest.TestCase):
     def test_inbox_poll_imports_task_into_f003_supervisor(self):
         code, result = self.run_main()
         self.assertEqual(code, 0)
+        self.assertEqual(result["schema_version"], "1")
         self.assertEqual(result["accepted_count"], 1)
         self.assertEqual(result["sessions_created"], 0)
         task = get_task(self.db, self.item.task["task_id"], include_payload=True)
@@ -89,4 +90,5 @@ class PollOnceSupervisorIntegrationTests(unittest.TestCase):
         code, result = self.run_main()
         self.assertEqual(code, 2)
         self.assertEqual(result["status"], "error")
+        self.assertEqual(result["schema_version"], "1")
         self.assertEqual(runtime_summary(self.db)["workers"]["daemon-b"]["phase"], "degraded")

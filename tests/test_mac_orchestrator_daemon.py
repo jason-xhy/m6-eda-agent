@@ -16,7 +16,7 @@ class DaemonBWorkerTests(unittest.TestCase):
 
     def test_successful_poll_uses_normal_interval(self):
         stop = threading.Event()
-        poll = Mock(return_value={"status": "ok", "accepted_count": 1, "duplicate_count": 0})
+        poll = Mock(return_value={"schema_version": "1", "status": "ok", "accepted_count": 1, "duplicate_count": 0})
         delays = []
         def wait(delay):
             delays.append(delay)
@@ -33,7 +33,7 @@ class DaemonBWorkerTests(unittest.TestCase):
         results = iter([
             {"status": "error", "error_type": "InboxError"},
             {"status": "error", "error_type": "Timeout"},
-            {"status": "ok", "accepted_count": 0, "duplicate_count": 0},
+            {"schema_version": "1", "status": "ok", "accepted_count": 0, "duplicate_count": 0},
         ])
         poll = Mock(side_effect=lambda **_: next(results))
         delays = []
@@ -47,6 +47,19 @@ class DaemonBWorkerTests(unittest.TestCase):
                     interval=30, max_interval=120, poll_once_fn=poll)
         self.assertEqual(delays, [60, 120, 30])
         self.assertEqual(poll.call_count, 3)
+
+    def test_unknown_result_schema_is_treated_as_degraded(self):
+        stop = threading.Event()
+        poll = Mock(return_value={"schema_version": "99", "status": "ok"})
+        delays = []
+        def wait(delay):
+            delays.append(delay)
+            stop.set()
+            return True
+        stop.wait = wait
+        run_forever(supervisor_db=Path("/tmp/supervisor.sqlite3"), stop=stop,
+                    interval=30, poll_once_fn=poll)
+        self.assertEqual(delays, [60])
 
     def test_invalid_interval_rejected(self):
         with self.assertRaises(ValueError):

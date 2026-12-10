@@ -10,6 +10,8 @@ from mac_orchestrator.github_inbox import GitHubContentsInbox, GitHubInboxConfig
 from mac_orchestrator.supervisor_intake import import_cloud_task
 from mac_companion.supervisor import record_worker_heartbeat
 
+POLL_SCHEMA_VERSION = "1"
+
 
 def run_once(*, supervisor_db: Path | None = None) -> dict:
     """Poll once and return a sanitized result; F003 remains the task authority."""
@@ -52,9 +54,10 @@ def run_once(*, supervisor_db: Path | None = None) -> dict:
             record_worker_heartbeat(db_path, worker="daemon-b", phase="degraded")
         except (OSError, ValueError, sqlite3.Error):
             pass
-        return {"status": "error", "error_type": type(exc).__name__}
+        return {"schema_version": POLL_SCHEMA_VERSION, "status": "error", "error_type": type(exc).__name__}
 
     return {
+        "schema_version": POLL_SCHEMA_VERSION,
         "status": "ok",
         "accepted_count": len(accepted),
         "duplicate_count": len(duplicates),
