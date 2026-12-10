@@ -36,6 +36,12 @@ The user creates a task in a cloud inbox. A second local Mac daemon, **B (Sessio
 
 D003's separate updater/supervisor maintains A. B and task sessions cannot replace A, alter updater trust roots, or activate an update without D003's signature and local approval gates.
 
+
+
+### B session registry ownership boundary
+
+Daemon B may persist a separate, private session-metadata registry containing only task ID, manifest digest, backend, UI session reference, session-only phase, stable error code and timestamps. It must not duplicate F003 task lifecycle states or own task acceptance/evaluation. F003 remains the sole authority for task status, attempts, leases, checkpoints and task events. B session phases are limited to registered/creating/created/bound/unknown/blocked/closed/cancelled. An ambiguous UI outcome becomes unknown and cannot be retried automatically; leaving unknown requires an explicit local reconciliation decision. The session registry is not a task queue and cannot claim/complete/replay F003 tasks.
+
 ## 3. Mandatory token-free session-creation policy
 
 The user's requirement is that **creating a ChatGPT session must not call an API model or incur API-token/API-billing charges**. D004 v1 therefore supports only the already-authenticated ChatGPT client UI.
