@@ -106,3 +106,32 @@ New allowlisted read-only CLI operations:
 These are exposed through Companion MCP and Daemon A's private inbox poller. The poller uses the existing authenticated GitHub CLI session and can run in the foreground; it has not been started or installed as a background service. The cloud result includes only bounded, redacted CLI help output. No JavaScript is executed, no session is enumerated, and no project is accessed by these two operations.
 
 Next: obtain the actual `invoke --help` and `functions --help` output from the Mac using the new cloud tasks. Then implement a local, fixed-template invocation bridge. It must accept a locally pinned dedicated demo session ID, never a task-supplied session ID or arbitrary JS source. First invocation should be a runtime-only self-test (editor version/client mode), before enabling any project data reads.
+
+
+## Automated Mac evidence — 2026-12-10
+
+The temporary same-user Aqua pilot running commit 07affc94 successfully returned the 11 prior documentation/help/Doctor receipts. Doctor task A-DOCTOR-AQUA-003 (source 9e18857abd6ab284a823676dfe17722d605a515a) returned exit code 0, bridge_connected=true, version_match=true and result_channel=true, elapsed 1098 ms. The user also reported granting Python 3.15 a file-access prompt; the causal relationship is unproven. A recent private status mirror observed A polling and B unobserved. This establishes the real read-only CLI roundtrip, not persistent installation, independent evaluation or project extraction.
+
+Six further immutable read-only documentation requests under control commit 35aad47e25f17b2453272c55d52f1053600e4212 all returned CLI exit code 0 and JSON ok:true:
+
+| Method | Return / invocation | Caveat |
+|---|---|---|
+| ISCH_PrimitiveComponent.getAllPins() | async Array<ISCH_PrimitiveComponentPin> | Beta. |
+| IPCB_PrimitiveComponent.getAllPins() | async Array<IPCB_PrimitiveComponentPad> | Beta. |
+| ISCH_PrimitiveComponent.getState_Footprint() | synchronous ISCH_LibraryObjectInfo; libraryUuid and uuid required in the object, name optional | Example notes unbound footprint may be undefined. |
+| IPCB_PrimitiveComponent.getState_Footprint() | synchronous IPCB_PrimitiveComponentLibraryItemInfo or undefined; libraryUuid and uuid required in the object, name optional | Reports editor-memory binding, not proof of persistence to disk. |
+| IPCB_PrimitivePad.getState_Net() | synchronous string or undefined | Missing net is not a named net. |
+| IPCB_PrimitivePad.getState_PadNumber() | synchronous string | Preserve string identifiers, including leading zeros. |
+
+Provenance (SHA-256 of the CLI stdout, in the same order; task IDs refer to the private control ledger, not public project data):
+
+| Task ID | stdout SHA-256 |
+|---|---|
+| A-DOC-SCH-PINS-002 | 43811a78af02bf85fb13ba780f37e981f41dd9d794ecb4bb1d42fdd383ee845a |
+| A-DOC-PCB-PINS-002 | 172044886eb5a0fbf6fb6820a77d907d8ddfd3842b3fdebd8aad57f41d77d25a |
+| A-DOC-SCH-FOOTPRINT-002 | 321c940237e0ae4b33a538506a766162613862305363d856af9214bf867da335 |
+| A-DOC-PCB-FOOTPRINT-002 | 527c6925cc3a450500481e5ce634e927cb24ba668c8160a3f6d043c6fdd36009 |
+| A-DOC-PCB-PAD-NET-002 | 31d91d1ec985f76d468cc3281acfa6b1cbfa573769a3ce55584048cfdbd7a123 |
+| A-DOC-PCB-PAD-NUMBER-002 | 7149a92703029689b9b7f84d5c8b71543b491fe3f242be3d7dae7bb1b5a718e8 |
+
+These were documentation lookups, not invocations of the methods. The vendor examples contain create/delete calls and were NOT executed. The adapter must preserve library identity separately from optional display names; distinguish unsaved editor-memory evidence from disk evidence; preserve unknown or missing net/footprint fields; and not assume inherited component-pad getter behavior until verified. No project or existing editor session was accessed. The next project-scoped probe still requires a separately pinned, authorized public synthetic demo session. Do not restart the functioning pilot merely to apply the queued delivery-source fix.
