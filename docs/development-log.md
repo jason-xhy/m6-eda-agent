@@ -25,3 +25,15 @@
 - HTML 报告 CI 48280982538 成功。Agent 新增只读网表比较工具；新增内存字节备份恢复及五项测试。CI 48281664659 成功。真实文件事务及安全专项审查尚未执行。
 
 - 四层解耦初版 CI 48282684012 成功。新增显式运行装配、独立摘要及两项测试；真实模型和 EDA 组合仍拒绝运行，不静默回退。新版 CI 待核实。
+
+## 2026-12-10 — F006.1 Factory Control Tower architecture
+
+- User requested a project-agnostic, mobile-first task-status and observability platform for iPhone, Mac and Web; Dotmail address `xy521521@dotmail.com` was provided for the optional notification design.
+- Added `docs/f006-observability.md` and linked it from README. Design contract covers Mac-local F003 as the only task-lifecycle authority; separate F002 delivery state; Watchdog observations; F004/F005/Evaluator evidence; versioned event envelope; freshness and progress semantics; privacy, owner-only read API, mobile dashboard, Dotmail boundaries, staged rollout and acceptance tests.
+- Changes are documentation-only. No runtime code, SQLite schema, workflow, permissions, Mac service, LaunchAgent, cloud endpoint, OAuth app or EDA project was changed or deployed.
+- Candidate documentation commit: `daa25ca5c6d1f36b9715be93c008b848c48fe3b1`. GitHub Actions run [48450438175](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48450438175) completed successfully on that exact candidate (Python 3.11.18 runner).
+- Black-box command: `python -m scripts.run_iteration_suite blackbox --output blackbox-evidence.json`; 23 passed, 0 failed, 0 skipped. Report JSON SHA-256: `78a13867e4adb560c2113f7b0f869c9a3b7c1897e58d96ce5086ecd4a7ed133e`; artifact ZIP SHA-256: `2229dcc4e32e7215a4bb2472cf2327a198d86e2674b9b10a1da7847094e51576`.
+- White-box command: `python -m scripts.run_iteration_suite whitebox --output whitebox-evidence.json --coverage-output coverage-runtime.json`; 194 passed, 0 failed, 10 skipped. Aggregate coverage: 90.10% statements, 79.84% branches; existing floors passed. Report JSON SHA-256: `6982ed71c0a7a53d051456dcffdc1f2ee0aab393db2c2e5427c0a1e367430ccb`; artifact ZIP SHA-256: `3e756650570ef734e3ed090827643fb58ed962210d10f6a9957c901e857cfe91`.
+- Main suite: 322 tests, 12 skipped, no failures. MCP contract: 14 passed. Updater contract: 17 passed. All five workflow jobs completed successfully.
+- Documentation checks: seven relative links resolve; four fenced-code markers are balanced; the JSON event-envelope example parses. F005 Builder self-review found the design preserves capability/data/policy/configuration separation, Core/Runtime/Adapter/Application direction, single-writer state ownership, read-only projection and no browser-held credentials. No code dependency or permission was added.
+- Acceptance limitation: no separate independent Evaluator identity/workspace reviewed this candidate; F005 independent review is blocked. CI success is not independent evaluation. No live Mac dashboard, cloud API, Dotmail automation or real EDA acceptance was performed. F006.1 is therefore documented and CI-checked, but not fully accepted and does not unlock F006.2.
