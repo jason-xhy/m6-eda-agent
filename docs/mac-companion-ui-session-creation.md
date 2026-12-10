@@ -105,3 +105,9 @@ and its tests. It adds no dependency, cross-layer imports, state store,
 network interface, installation, live sender, or authorization for model
 calls. Operator confirmation and execution observations remain distinct.
 No independent Evaluator acceptance or Mac smoke result is claimed.
+
+## 2026-12-10 — D004 operator-confirmed blank Chat and read-only session observer
+
+- Operator ran candidate `5a67e751e7651b280f1f639d8bcba024cdaf6a6a` in a detached clean worktree on the logged-in Mac GUI session. Actual CLI result: `status=menu_item_clicked`, `blank_chat_effect=requested`, `chatgpt_frontmost=true`, `window_count=1`, `session_ref_verified=false`, `prompt_submitted=false`, `model_request_sent=false`, `api_call_made=false`, `automatic_replay=false`.
+- Operator separately confirmed in ChatGPT UI that a new blank chat appeared and the composer was empty. This is human visual confirmation, not a machine-verified session ID and not a task/session binding. No prompt was sent.
+- Next adapter is intentionally read-only: it inspects only process/window counts, frontmost boolean and AXRole counts. It does not read AXValue, window title, URL, chat history, composer text, account labels or app storage. A text area is only a candidate control; composer emptiness and Chat mode remain unverified by the adapter. Session reference remains null/unverified.

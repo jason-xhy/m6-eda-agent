@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:m6-eda-agent:d004-chatgpt-session-observation:v1",
+  "title": "D004 ChatGPT UI Session Observation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status",
+    "chat_mode",
+    "composer_empty",
+    "session_ref_verified",
+    "prompt_submitted",
+    "api_call_made",
+    "ui_action_performed"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1"
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "not_running",
+        "ambiguous_process",
+        "no_window",
+        "ambiguous_window",
+        "tree_too_large",
+        "accessibility_error",
+        "gui_session_required",
+        "invalid_request",
+        "unavailable",
+        "timeout",
+        "invalid_output"
+      ]
+    },
+    "error_code": {
+      "enum": [
+        "OUTPUT_LIMIT",
+        "INVALID_FIELD",
+        "INVALID_BOOLEAN",
+        "INVALID_COUNT",
+        "LOCAL_GUI_REQUIRED",
+        "INVALID_TIMEOUT",
+        "OSASCRIPT_NOT_AVAILABLE",
+        "AX_TIMEOUT",
+        "OSASCRIPT_LAUNCH_FAILED",
+        "INVALID_ENCODING",
+        "AX_INSPECTION_FAILED"
+      ]
+    },
+    "chatgpt_frontmost": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "window_count": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 64
+    },
+    "accessibility_element_count": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 512
+    },
+    "text_area_count": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 512
+    },
+    "text_entry_candidate_state": {
+      "enum": [
+        "unknown",
+        "no_text_area",
+        "single_text_area_candidate",
+        "multiple_text_area_candidates"
+      ]
+    },
+    "composer_empty": {
+      "const": "unverified"
+    },
+    "chat_mode": {
+      "const": "unknown"
+    },
+    "session_ref": {
+      "type": "null"
+    },
+    "session_ref_verified": {
+      "const": false
+    },
+    "prompt_submitted": {
+      "const": false
+    },
+    "api_call_made": {
+      "const": false
+    },
+    "ui_action_performed": {
+      "const": false
+    },
+    "ssh_session": {
+      "type": "boolean"
+    }
+  }
+}

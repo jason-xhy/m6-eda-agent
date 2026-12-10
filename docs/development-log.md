@@ -75,3 +75,11 @@
 - The legacy tasks table, if present in an existing registry DB, is intentionally not dropped or migrated by this change; the new code does not read or write it. A controlled migration/backup plan is required before any existing local DB is repurposed.
 - F004 GitHub Actions run [48465264363](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48465264363) succeeded on exact candidate: black-box 23 passed/0 failed/0 skipped; white-box 194 passed/0 failed/10 skipped; statements 90.11%, branches 79.84%; main suite 336 tests, 12 skipped; MCP 14 passed; updater 17 passed. Artifacts: black-box 16362974630, white-box 16363187260, coverage 16363391780.
 - No Mac runtime, private inbox, ChatGPT UI, session creation, prompt submission, API inference, database migration, LaunchAgent or server change was performed. Independent Evaluator review remains blocked.
+
+## 2026-12-10 — D004 read-only ChatGPT session observer (attempt 1)
+
+- Task: D004-B-SESSION-OBSERVE-001. Base: `5a67e751e7651b280f1f639d8bcba024cdaf6a6a`.
+- Operator visual confirmation: a new blank Chat appeared and the composer was empty after the one-shot menu action. This is operator-supplied visual evidence only; no stable conversation identifier was obtained and no task/session binding is claimed.
+- Added `mac_orchestrator/ui_session_observe.py`, a read-only local GUI Accessibility adapter, JSON Schema v1 at `mac_orchestrator/ui_session_observe.schema.json`, unit tests and black-box CLI tests.
+- Adapter reads only process/window count, frontmost boolean, accessibility element count and AXRole=AXTextArea count. It does not read AXValue, text, titles, URLs, conversation history, clipboard, account labels, cookies or app storage. It never activates, clicks, types, pastes or submits. It reports `composer_empty=unverified`, `chat_mode=unknown`, `session_ref=null`, `session_ref_verified=false`.
+- Hosted CI and mocked AppleScript tests do not prove this adapter works on macOS. Actual Mac runtime observation remains pending. No prompt submission, session binding, F002 delivery claim, LaunchAgent or background service was performed.
