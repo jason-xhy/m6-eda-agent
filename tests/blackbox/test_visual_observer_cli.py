@@ -1,5 +1,6 @@
 """Black-box contract for the OCR-first visual observer CLI."""
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -24,6 +25,22 @@ class VisualObserverCLIContractTests(unittest.TestCase):
         self.assertFalse(result["ui_action_performed"])
         self.assertFalse(result["screenshot_persisted"])
         self.assertFalse(result["raw_ocr_returned"])
+
+
+    def test_unconfirmed_capture_is_refused(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "mac_orchestrator.visual_observer"],
+            cwd=ROOT, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["error_code"], "CAPTURE_CONFIRMATION_REQUIRED")
+
+    def test_confirmed_ssh_is_refused(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "mac_orchestrator.visual_observer", "--confirm-capture"],
+            cwd=ROOT, env=dict(os.environ, SSH_TTY="fixture"),
+            capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["error_code"], "LOCAL_GUI_REQUIRED")
 
 
 if __name__ == "__main__":

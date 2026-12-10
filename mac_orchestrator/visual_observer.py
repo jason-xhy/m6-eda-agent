@@ -1,8 +1,10 @@
 """Cross-platform, OCR-first, read-only visual observation for ChatGPT UI.
 
-Only two fixed screen crops are OCR'd: upper-left navigation and lower composer.
-The central message-history region is never sent to OCR. Raw screenshots and
-recognized words stay in memory and are never persisted, logged, or returned.
+The capture adapter requests only two bounded display rectangles; no full
+monitor image is constructed by application code. The rectangles can contain
+private content if the visible layout differs from expectations. Use only an
+operator-approved blank test chat on the selected display. Raw pixels and OCR
+words are not persisted, logged, uploaded or emitted by the CLI.
 This module performs no clicks, typing, pasting or sends.
 """
 from __future__ import annotations
@@ -95,7 +97,7 @@ def crop_rgb(rgb: bytes, screen_width: int, screen_height: int,
 
 
 class MSSCaptureProvider:
-    """MSS screen capture adapter; screenshots remain in memory and are cropped."""
+    """Request two bounded rectangles; no full-monitor grab or disk output."""
 
     def __init__(self, *, monitor_index: int = 1):
         if type(monitor_index) is not int or not 1 <= monitor_index <= 16:
@@ -113,27 +115,51 @@ class MSSCaptureProvider:
                 if self.monitor_index >= len(monitors):
                     raise VisualAdapterError("MONITOR_NOT_FOUND")
                 monitor = monitors[self.monitor_index]
-                width, height = int(monitor["width"]), int(monitor["height"])
-                if not 1 <= width <= MAX_SCREEN_DIMENSION or not 1 <= height <= MAX_SCREEN_DIMENSION:
+                left, top, width, height = (monitor[key] for key in
+                                            ("left", "top", "width", "height"))
+                if (any(type(value) is not int for value in (left, top, width, height))
+                        or not 320 <= width <= MAX_SCREEN_DIMENSION
+                        or not 240 <= height <= MAX_SCREEN_DIMENSION):
                     raise VisualAdapterError("SCREEN_DIMENSION_UNSUPPORTED")
-                screenshot = capture.grab(monitor)
-                rgb = screenshot.rgb
-                if len(rgb) != width * height * 3:
-                    raise VisualAdapterError("INVALID_SCREENSHOT_BUFFER")
-
-                nav_width, nav_height = max(1, int(width * .34)), max(1, int(height * .16))
-                composer_left, composer_top = int(width * .20), int(height * .78)
-                composer_width = max(1, width - composer_left - int(width * .10))
-                composer_height = max(1, height - composer_top)
-                return {
-                    NAVIGATION: ScreenFrame(
-                        NAVIGATION, nav_width, nav_height,
-                        crop_rgb(rgb, width, height, 0, 0, nav_width, nav_height)),
-                    COMPOSER: ScreenFrame(
-                        COMPOSER, composer_width, composer_height,
-                        crop_rgb(rgb, width, height, composer_left, composer_top,
-                                 composer_width, composer_height)),
+                # Rectangles use virtual-desktop coordinates, including negative
+                # origins. Preflight both before requesting any pixels.
+                rectangles = {
+                    NAVIGATION: {"left": left, "top": top,
+                                 "width": width * 34 // 100,
+                                 "height": height * 16 // 100},
+                    COMPOSER: {"left": left + width * 20 // 100,
+                               "top": top + height * 78 // 100,
+                               "width": width * 70 // 100,
+                               "height": height - height * 78 // 100},
                 }
+                for region in rectangles.values():
+                    w, h = region["width"], region["height"]
+                    if (not 0 < w < width or not 0 < h < height
+                            or region["left"] < left or region["top"] < top
+                            or region["left"] + w > left + width
+                            or region["top"] + h > top + height
+                            or w * h * 3 > MAX_FRAME_BYTES):
+                        raise VisualAdapterError("INVALID_CAPTURE_GEOMETRY")
+
+                frames = {}
+                for name, region in rectangles.items():
+                    shot = capture.grab(region)
+                    pixel_width, pixel_height = shot.width, shot.height
+                    # The backend can return 2x pixels for a logical Retina
+                    # rectangle. Reject any other size or excessive allocation
+                    # before accessing the converted RGB buffer.
+                    if (type(pixel_width) is not int or type(pixel_height) is not int
+                            or (pixel_width, pixel_height) not in {
+                                (region["width"], region["height"]),
+                                (region["width"] * 2, region["height"] * 2)}
+                            or max(pixel_width, pixel_height) > MAX_SCREEN_DIMENSION
+                            or pixel_width * pixel_height * 3 > MAX_FRAME_BYTES):
+                        raise VisualAdapterError("INVALID_SCREENSHOT_BUFFER")
+                    rgb = shot.rgb
+                    if not isinstance(rgb, bytes) or len(rgb) != pixel_width * pixel_height * 3:
+                        raise VisualAdapterError("INVALID_SCREENSHOT_BUFFER")
+                    frames[name] = ScreenFrame(name, pixel_width, pixel_height, rgb)
+                return frames
         except VisualAdapterError:
             raise
         except Exception:
@@ -292,11 +318,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Read-only OCR observation of ChatGPT UI anchors")
     parser.add_argument("--contract", action="store_true",
                         help="print static contract without screen capture")
+    parser.add_argument("--confirm-capture", action="store_true",
+                        help="confirm selected display contains only approved test UI")
     args = parser.parse_args(argv)
     if args.contract:
         print(json.dumps(_result("not_detected"), ensure_ascii=False, sort_keys=True, indent=2))
         return 0
-    result = VisualObserver(MSSCaptureProvider(), TesseractOCRProvider()).observe()
+    if not args.confirm_capture:
+        result = _result("error", error_code="CAPTURE_CONFIRMATION_REQUIRED")
+    elif os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
+        result = _result("error", error_code="LOCAL_GUI_REQUIRED")
+    else:
+        result = VisualObserver(MSSCaptureProvider(), TesseractOCRProvider()).observe()
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2), flush=True)
     return 0 if result["status"] in {"ui_candidate", "partial", "not_detected"} else 2
 

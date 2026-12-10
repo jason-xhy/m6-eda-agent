@@ -1,4 +1,5 @@
 import subprocess
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -109,6 +110,98 @@ class VisualObserverTests(unittest.TestCase):
         with patch.dict("sys.modules", {"mss": None}):
             with self.assertRaisesRegex(VisualAdapterError, "MSS_NOT_INSTALLED"):
                 MSSCaptureProvider().capture_regions()
+
+
+    def capture_mock(self, monitor, *, scale=1):
+        backend = Mock()
+        backend.monitors = [{"left": 0, "top": 0, "width": 1, "height": 1},
+                            monitor]
+        def grab(rect):
+            w, h = rect["width"] * scale, rect["height"] * scale
+            return SimpleNamespace(width=w, height=h, rgb=bytes(w * h * 3))
+        backend.grab.side_effect = grab
+        factory = Mock()
+        factory.return_value.__enter__ = Mock(return_value=backend)
+        factory.return_value.__exit__ = Mock(return_value=False)
+        return backend, patch.dict("sys.modules", {"mss": SimpleNamespace(MSS=factory)})
+
+    def test_mss_grabs_only_two_exact_regions_with_negative_monitor_origin(self):
+        monitor = {"left": -1000, "top": -50, "width": 1000, "height": 800}
+        backend, context = self.capture_mock(monitor)
+        with context:
+            frames = MSSCaptureProvider().capture_regions()
+        self.assertEqual([c.args[0] for c in backend.grab.call_args_list], [
+            {"left": -1000, "top": -50, "width": 340, "height": 128},
+            {"left": -800, "top": 574, "width": 700, "height": 176},
+        ])
+        self.assertEqual(set(frames), {NAVIGATION, COMPOSER})
+        self.assertEqual(len(frames[NAVIGATION].rgb), 340 * 128 * 3)
+        self.assertEqual(len(frames[COMPOSER].rgb), 700 * 176 * 3)
+        self.assertNotIn(monitor, [c.args[0] for c in backend.grab.call_args_list])
+
+    def test_mss_accepts_bounded_retina_pixel_dimensions(self):
+        monitor = {"left": 0, "top": 0, "width": 1000, "height": 800}
+        backend, context = self.capture_mock(monitor, scale=2)
+        with context:
+            frames = MSSCaptureProvider().capture_regions()
+        self.assertEqual((frames[NAVIGATION].width, frames[NAVIGATION].height), (680, 256))
+        self.assertEqual(backend.grab.call_count, 2)
+
+    def test_mss_rejects_invalid_monitors_before_grab(self):
+        for invalid in (0, 17, True, "1"):
+            with self.assertRaisesRegex(VisualAdapterError, "INVALID_MONITOR_INDEX"):
+                MSSCaptureProvider(monitor_index=invalid)
+        for w, h in ((319, 800), (1000, 239), (8193, 800), (1000.0, 800), (True, 800)):
+            backend, context = self.capture_mock(
+                {"left": 0, "top": 0, "width": w, "height": h})
+            with context, self.assertRaisesRegex(VisualAdapterError, "SCREEN_DIMENSION_UNSUPPORTED"):
+                MSSCaptureProvider().capture_regions()
+            backend.grab.assert_not_called()
+        backend, context = self.capture_mock({"left": 0, "top": 0, "width": 1000, "height": 800})
+        with context, self.assertRaisesRegex(VisualAdapterError, "MONITOR_NOT_FOUND"):
+            MSSCaptureProvider(monitor_index=2).capture_regions()
+        backend.grab.assert_not_called()
+
+    def test_mss_preflights_both_regions_before_grab(self):
+        backend, context = self.capture_mock(
+            {"left": 0, "top": 0, "width": 8192, "height": 8192})
+        with context, self.assertRaisesRegex(VisualAdapterError, "INVALID_CAPTURE_GEOMETRY"):
+            MSSCaptureProvider().capture_regions()
+        backend.grab.assert_not_called()
+
+    def test_mss_rejects_unexpected_dimensions_without_reading_rgb(self):
+        backend, context = self.capture_mock(
+            {"left": 0, "top": 0, "width": 1000, "height": 800})
+        class InvalidShot:
+            width, height = 1000, 800
+            @property
+            def rgb(self):
+                raise AssertionError("RGB must not be accessed")
+        backend.grab.side_effect = None
+        backend.grab.return_value = InvalidShot()
+        with context, self.assertRaisesRegex(VisualAdapterError, "INVALID_SCREENSHOT_BUFFER"):
+            MSSCaptureProvider().capture_regions()
+        self.assertEqual(backend.grab.call_count, 1)
+
+    def test_mss_rejects_malformed_rgb_and_sanitizes_backend_failure(self):
+        backend, context = self.capture_mock(
+            {"left": 0, "top": 0, "width": 1000, "height": 800})
+        backend.grab.side_effect = None
+        backend.grab.return_value = SimpleNamespace(width=340, height=128, rgb=b"")
+        with context, self.assertRaisesRegex(VisualAdapterError, "INVALID_SCREENSHOT_BUFFER"):
+            MSSCaptureProvider().capture_regions()
+        backend, context = self.capture_mock(
+            {"left": 0, "top": 0, "width": 1000, "height": 800})
+        backend.grab.side_effect = RuntimeError("private window name")
+        with context, self.assertRaisesRegex(VisualAdapterError, "^SCREEN_CAPTURE_FAILED$"):
+            MSSCaptureProvider().capture_regions()
+
+    def test_cli_requires_explicit_capture_and_refuses_ssh(self):
+        with patch("mac_orchestrator.visual_observer.MSSCaptureProvider.capture_regions") as capture:
+            self.assertEqual(main([]), 2)
+            with patch.dict("os.environ", {"SSH_TTY": "fixture"}):
+                self.assertEqual(main(["--confirm-capture"]), 2)
+            capture.assert_not_called()
 
     def test_tesseract_missing_binary(self):
         with patch("mac_orchestrator.visual_observer.shutil.which", return_value=None):

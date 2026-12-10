@@ -27,11 +27,11 @@ References:
 
 ## Privacy boundary
 
-The observer captures one display frame in memory and OCRs only:
+The observer requests two separate bounded rectangles from MSS and OCRs only:
 - upper-left navigation strip (top 16%, left 34%) for a New Chat anchor;
 - lower composer strip (bottom 22%, center/right area) for a known empty-composer placeholder.
 
-The central message-history region is not sent to OCR. Screenshots are never written to disk, uploaded, logged or returned. OCR words are transient; only allowlisted anchor booleans are exposed. Unknown text is discarded. The observer never returns or stores prompt text, message contents, account names, window titles, browser databases, cookies or app-private storage.
+Application code no longer requests or constructs a full-display image; the capture backend may internally access display buffers. Fixed rectangles do not guarantee the absence of message history or other private material when the layout changes. Use a single operator-approved blank test chat, hide other windows, and do not run against a sensitive display. The two captures are sequential, not an atomic UI snapshot. Screenshots are not written to disk, uploaded, logged or emitted by the CLI. OCR words are transient; only allowlisted anchor booleans are exposed. Unknown text is discarded. The observer never returns or stores prompt text, message contents, account names, window titles, browser databases, cookies or app-private storage.
 
 On macOS, screen capture may require Screen Recording permission for the chosen local runner/terminal. The permission is not granted automatically; the user must approve the specific trusted application in macOS Settings. No permission change is performed by this code.
 
@@ -66,4 +66,8 @@ No software was installed in this iteration. If dependencies are missing, propos
 
 The exact candidate `8eb3f82dadceaf3b75439606a73a7811890a404d` passed GitHub Actions run [48493228913](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48493228913): black-box 43 passed; white-box 324 passed / 10 skipped; main suite 399 tests / 12 skipped; MCP 14 passed; updater 17 passed. Aggregate coverage is 88.81% statements / 79.25% branches. The visual observer itself is 77.34% statements / 66.67% branches and is now an explicit F004 coverage target.
 
-This is hosted CI evidence only. The user's Mac has not run the OCR observer yet; MSS/Tesseract availability and macOS Screen Recording permission remain unknown. Independent Evaluator review remains pending.
+This is hosted CI evidence only. The user's Mac has not run the OCR observer yet. The operator subsequently verified MSS 10.2.0, Tesseract 5.5.5 and eng/chi_sim; Screen Recording permission and actual capture remain unverified. Independent Evaluator review remains pending.
+
+## Regional capture correction (2026-12-10)
+
+The CLI now requires explicit `--confirm-capture` and refuses SSH sessions. `--contract` remains capture-free. The two rectangles are preflighted against monitor geometry and memory bounds before either grab. Only 1x or 2x expected pixel dimensions are accepted. These are fixed experimental regions on monitor index 1; app identity, display selection, layout and privacy must be checked by the operator. OCR anchors are not authorization to interact or proof of a verified session. No background deployment, model invocation or permission changes are included. MSS v10.2.0 reference: https://python-mss.readthedocs.io/v10.2.0/examples.html .

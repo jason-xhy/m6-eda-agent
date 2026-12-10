@@ -53,7 +53,9 @@
         "OCR_INVALID_ENCODING",
         "OCR_INVALID_TSV",
         "OCR_WORD_LIMIT",
-        "INVALID_CAPTURE_REGIONS"
+        "INVALID_CAPTURE_REGIONS",
+        "CAPTURE_CONFIRMATION_REQUIRED",
+        "LOCAL_GUI_REQUIRED"
       ]
     },
     "visual_signature": {

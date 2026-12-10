@@ -122,3 +122,9 @@
 - Artifacts: black-box 16375676319 (SHA-256 `2fca4fb2fbdbf75ea1dce0f3492204044865badece51657574e81b0a043379d9`); white-box 16374344321 (SHA-256 `0f0987057254788834b7bc99618a8649869e583e82db0250473419e1be1b30a2`); coverage 16375871126 (SHA-256 `5770deb23affbcafafb0cf1526a5229ce82f5d200f160c8b6ddc753ae0268b03`). Downloaded evidence JSONs bind to the exact candidate.
 - Failed attempts are preserved: 48492064835 (CSV field-size error in direct parser path), 48492788780 (coverage target not yet wired), 48493051814 (nested TestSuite test helper bug). Fixes were followed by a fresh successful run; no old evidence was reused.
 - F005 builder review completed for all six dimensions; independent Evaluator remains blocked. No Mac runtime OCR, package installation, Screen Recording permission, click, prompt send, session binding, API call, LaunchAgent or server change has occurred.
+
+## 2026-12-10 — D004 regional capture privacy correction
+
+- Operator supplied actual dependency verification: MSS 10.2.0 import succeeded in an isolated virtual environment; Tesseract 5.5.5 via MacPorts with eng and chi_sim available on Intel macOS 15.8.3. No dependency upgrade requested.
+- Base: ccd037f9be8ee0858b2f513ed71b9f8f6802b6d2. Candidate changes only the OCR observation boundary, its tests, schema and documentation. The capture adapter now requests two validated rectangles directly, preflights both, bounds returned pixel dimensions and rejects malformed RGB; 1x/2x pixel scaling is supported. No application-level full-monitor grab. CLI requires explicit capture confirmation and rejects SSH; no screenshot or UI action was performed during development.
+- Fixed regions are not a verified window boundary. Actual screen content, screen permission, backend implementation and macOS runtime behavior remain unverified. F003/F002/B Registry untouched. F004 CI and F005 independent review pending; no deployment or downstream unlock.
