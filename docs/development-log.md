@@ -28,7 +28,7 @@
 
 ## 2026-12-10 — F006.1 Factory Control Tower architecture
 
-- User requested a project-agnostic, mobile-first task-status and observability platform for iPhone, Mac and Web; Dotmail address `xy521521@dotmail.com` was provided for the optional notification design.
+- User requested a project-agnostic, mobile-first task-status and observability platform for iPhone, Mac and Web; a Dotmail address was provided for optional notification design; the actual address is intentionally not stored in this public repository.
 - Added `docs/f006-observability.md` and linked it from README. Design contract covers Mac-local F003 as the only task-lifecycle authority; separate F002 delivery state; Watchdog observations; F004/F005/Evaluator evidence; versioned event envelope; freshness and progress semantics; privacy, owner-only read API, mobile dashboard, Dotmail boundaries, staged rollout and acceptance tests.
 - Changes are documentation-only. No runtime code, SQLite schema, workflow, permissions, Mac service, LaunchAgent, cloud endpoint, OAuth app or EDA project was changed or deployed.
 - Candidate documentation commit: `daa25ca5c6d1f36b9715be93c008b848c48fe3b1`. GitHub Actions run [48450438175](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48450438175) completed successfully on that exact candidate (Python 3.11.18 runner).
@@ -37,3 +37,7 @@
 - Main suite: 322 tests, 12 skipped, no failures. MCP contract: 14 passed. Updater contract: 17 passed. All five workflow jobs completed successfully.
 - Documentation checks: seven relative links resolve; four fenced-code markers are balanced; the JSON event-envelope example parses. F005 Builder self-review found the design preserves capability/data/policy/configuration separation, Core/Runtime/Adapter/Application direction, single-writer state ownership, read-only projection and no browser-held credentials. No code dependency or permission was added.
 - Acceptance limitation: no separate independent Evaluator identity/workspace reviewed this candidate; F005 independent review is blocked. CI success is not independent evaluation. No live Mac dashboard, cloud API, Dotmail automation or real EDA acceptance was performed. F006.1 is therefore documented and CI-checked, but not fully accepted and does not unlock F006.2.
+
+- Follow-up correction: removed the actual Dotmail address from the current public-tree version of the F006 design and development log. Historical commits may still contain the old text; this normal follow-up commit does not rewrite Git history.
+- Corrected the F006 task-state model against `mac_companion/supervisor.py`: `changes_requested` is an evaluation verdict, not a lifecycle state. F003 returns the task to `ready` when attempts remain, otherwise `failed`; `rejected` maps to `failed`, and `passed` maps to `completed`.
+- User supplied a successful GUI iTerm2 read-only UI probe: ChatGPT process present, Accessibility menu enumeration successful, File > New Chat identified, SSH session false, ChatGPT not frontmost. No click, chat creation, prompt submission, Screen Recording permission or other UI action was performed.
