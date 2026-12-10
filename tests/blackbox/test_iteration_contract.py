@@ -99,10 +99,15 @@ class IterationContractTests(unittest.TestCase):
                 create_task(db, task_id=task_id, project_id="demo", kind="engineering",
                             title="test", objective="verify", acceptance_criteria=["both pass"],
                             depends_on=deps, now=100)
+            attempt = None
             def claim(now):
-                return claim_next(db, builder_id="builder-a", workspace_id="wt-a", now=now)
+                nonlocal attempt
+                claimed = claim_next(db, builder_id="builder-a", workspace_id="wt-a", now=now)
+                attempt = claimed["attempt_count"]
+                return claimed
             def submit(report, now):
                 return submit_for_evaluation(db, task_id="ROUND-001", builder_id="builder-a",
+                                             workspace_id="wt-a", attempt=attempt,
                                              evidence=report, now=now)
             def review(report, verdict, now):
                 return evaluate_task(db, task_id="ROUND-001", evaluator_id="reviewer-a",

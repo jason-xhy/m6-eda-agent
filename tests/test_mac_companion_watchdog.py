@@ -64,9 +64,9 @@ class WatchdogTests(unittest.TestCase):
 
     def test_heartbeat_does_not_mask_lack_of_progress(self):
         self.task()
-        heartbeat(self.tasks, task_id="TASK-001", builder_id="builder-a", now=120, lease_seconds=300)
+        heartbeat(self.tasks, task_id="TASK-001", builder_id="builder-a", workspace_id="wt-a", attempt=1, now=120, lease_seconds=300)
         self.assertEqual(self.scan(121, progress_timeout=20)["running_without_progress"], 1)
-        save_checkpoint(self.tasks, task_id="TASK-001", builder_id="builder-a",
+        save_checkpoint(self.tasks, task_id="TASK-001", builder_id="builder-a", workspace_id="wt-a", attempt=1,
                         checkpoint={"private": "data"}, now=122)
         self.assertEqual(self.scan(123, progress_timeout=20)["running_without_progress"], 0)
 

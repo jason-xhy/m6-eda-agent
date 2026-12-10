@@ -422,7 +422,7 @@ def claim_next(path: Path, *, builder_id: str, workspace_id: str,
         _expire_running(db, stamp)
         _refresh_readiness(db, stamp)
         row = db.execute(
-            """SELECT task_id FROM tasks WHERE status='ready'
+            """SELECT task_id, attempt_count FROM tasks WHERE status='ready'
                ORDER BY priority DESC, created_at ASC, task_id ASC LIMIT 1"""
         ).fetchone()
         if row is None:
@@ -436,13 +436,24 @@ def claim_next(path: Path, *, builder_id: str, workspace_id: str,
         )
         _event(db, task_id, builder_id, "claimed", {
             "workspace_id": workspace_id, "lease_until": stamp + lease_seconds,
+            "attempt": row[1] + 1,
         }, stamp)
         db.execute("COMMIT")
         return get_task(path, task_id, include_payload=True)
 
 
-def heartbeat(path: Path, *, task_id: str, builder_id: str,
-              now: float | None = None, lease_seconds: int = 300) -> float:
+def _validate_lease_identity(builder_id: str, workspace_id: str, attempt: int) -> None:
+    """An attempt is a monotonic fence, not an authentication credential."""
+    if (not isinstance(builder_id, str) or not _ACTOR_ID.fullmatch(builder_id)
+            or not isinstance(workspace_id, str) or not _ACTOR_ID.fullmatch(workspace_id)):
+        raise SupervisorError("invalid builder or workspace identifier")
+    if type(attempt) is not int or not 1 <= attempt <= 10:
+        raise SupervisorError("invalid lease attempt")
+
+
+def heartbeat(path: Path, *, task_id: str, builder_id: str, workspace_id: str,
+              attempt: int, now: float | None = None, lease_seconds: int = 300) -> float:
+    _validate_lease_identity(builder_id, workspace_id, attempt)
     if type(lease_seconds) is not int or not 30 <= lease_seconds <= 86_400:
         raise SupervisorError("lease_seconds out of range")
     stamp = _stamp(now)
@@ -450,32 +461,36 @@ def heartbeat(path: Path, *, task_id: str, builder_id: str,
     with closing(_connect(path)) as db, db:
         cursor = db.execute(
             """UPDATE tasks SET lease_until=?, updated_at=?
-               WHERE task_id=? AND status='running' AND builder_id=? AND lease_until>?""",
-            (until, stamp, task_id, builder_id, stamp),
+               WHERE task_id=? AND status='running' AND builder_id=? AND workspace_id=?
+                 AND attempt_count=? AND lease_until>?""",
+            (until, stamp, task_id, builder_id, workspace_id, attempt, stamp),
         )
         if cursor.rowcount != 1:
-            raise SupervisorError("task lease is not owned or has expired")
+            raise SupervisorError("task lease is not owned, stale, or has expired")
         return until
 
 
-def save_checkpoint(path: Path, *, task_id: str, builder_id: str,
-                    checkpoint: dict[str, Any], now: float | None = None) -> str:
+def save_checkpoint(path: Path, *, task_id: str, builder_id: str, workspace_id: str,
+                    attempt: int, checkpoint: dict[str, Any], now: float | None = None) -> str:
+    _validate_lease_identity(builder_id, workspace_id, attempt)
     encoded, digest = _canonical(checkpoint, limit=65_536, field="checkpoint")
     stamp = _stamp(now)
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
-            "SELECT lease_until FROM tasks WHERE task_id=? AND status='running' AND builder_id=?",
-            (task_id, builder_id),
+            """SELECT lease_until FROM tasks WHERE task_id=? AND status='running'
+               AND builder_id=? AND workspace_id=? AND attempt_count=?""",
+            (task_id, builder_id, workspace_id, attempt),
         ).fetchone()
         if row is None or row[0] is None or row[0] <= stamp:
-            raise SupervisorError("task lease is not owned or has expired")
+            raise SupervisorError("task lease is not owned, stale, or has expired")
         db.execute(
             """UPDATE tasks SET checkpoint_json=?, checkpoint_sha256=?, updated_at=?
                WHERE task_id=?""",
             (encoded, digest, stamp, task_id),
         )
-        _event(db, task_id, builder_id, "checkpoint_saved", {"sha256": digest}, stamp)
+        _event(db, task_id, builder_id, "checkpoint_saved",
+               {"sha256": digest, "attempt": attempt}, stamp)
         return digest
 
 
@@ -535,19 +550,21 @@ def _both_passed(reports: dict) -> bool:
 
 
 def submit_for_evaluation(path: Path, *, task_id: str, builder_id: str,
+                          workspace_id: str, attempt: int,
                           evidence: dict[str, Any], now: float | None = None) -> str:
+    _validate_lease_identity(builder_id, workspace_id, attempt)
     encoded, digest = _canonical(evidence, limit=65_536, field="evidence")
     stamp = _stamp(now)
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
-            """SELECT lease_until, attempt_count FROM tasks
-               WHERE task_id=? AND status='running' AND builder_id=?""",
-            (task_id, builder_id),
+            """SELECT lease_until FROM tasks
+               WHERE task_id=? AND status='running' AND builder_id=?
+                 AND workspace_id=? AND attempt_count=?""",
+            (task_id, builder_id, workspace_id, attempt),
         ).fetchone()
         if row is None or row[0] is None or row[0] <= stamp:
-            raise SupervisorError("task lease is not owned or has expired")
-        attempt = row[1]
+            raise SupervisorError("task lease is not owned, stale, or has expired")
         reports = _iteration_reports(evidence, attempt)
         _store_test_runs(db, task_id, attempt, "builder", reports)
         db.execute(

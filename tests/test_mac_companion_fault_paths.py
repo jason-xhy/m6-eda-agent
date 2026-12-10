@@ -58,10 +58,10 @@ class FaultPathTests(unittest.TestCase):
         self.scan()
         with self.assertRaises(supervisor.SupervisorError):
             supervisor.heartbeat(self.tasks, task_id="FAULT-TASK",
-                                 builder_id="builder-a", now=131)
+                                 builder_id="builder-a", workspace_id="wt-a", attempt=1, now=131)
         with self.assertRaises(supervisor.SupervisorError):
             supervisor.save_checkpoint(self.tasks, task_id="FAULT-TASK",
-                                       builder_id="builder-a", checkpoint={}, now=131)
+                                       builder_id="builder-a", workspace_id="wt-a", attempt=1, checkpoint={}, now=131)
 
     def test_unknown_delivery_cannot_be_acknowledged_without_reconciliation(self):
         self.scan()

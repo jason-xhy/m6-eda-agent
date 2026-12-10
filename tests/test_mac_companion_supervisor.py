@@ -76,9 +76,9 @@ class SupervisorTests(unittest.TestCase):
         base = claim_next(self.db, builder_id="builder", workspace_id="wt")
         self.assertEqual(base["task_id"], "EDA-BASE")
         checkpoint_time = base["lease_until"] - 1
-        save_checkpoint(self.db, task_id="EDA-BASE", builder_id="builder",
+        save_checkpoint(self.db, task_id="EDA-BASE", builder_id="builder", workspace_id="wt", attempt=1,
                         checkpoint={"phase": "done"}, now=checkpoint_time)
-        submit_for_evaluation(self.db, task_id="EDA-BASE", builder_id="builder",
+        submit_for_evaluation(self.db, task_id="EDA-BASE", builder_id="builder", workspace_id="wt", attempt=1,
                               evidence=fixture_reports(), now=checkpoint_time)
         self.verify_fixture("EDA-BASE")
         evaluate_task(self.db, task_id="EDA-BASE", evaluator_id="evaluator",
@@ -100,13 +100,13 @@ class SupervisorTests(unittest.TestCase):
         task = claim_next(self.db, builder_id="builder-a", workspace_id="wt-a", now=100,
                           lease_seconds=30)
         self.assertEqual(save_checkpoint(
-            self.db, task_id=task["task_id"], builder_id="builder-a",
+            self.db, task_id=task["task_id"], builder_id="builder-a", workspace_id="wt-a", attempt=1,
             checkpoint={"step": 2}, now=110
         ), get_task(self.db, task["task_id"])["checkpoint_sha256"])
-        self.assertEqual(heartbeat(self.db, task_id=task["task_id"], builder_id="builder-a",
+        self.assertEqual(heartbeat(self.db, task_id=task["task_id"], builder_id="builder-a", workspace_id="wt-a", attempt=1,
                                    now=115, lease_seconds=60), 175)
         with self.assertRaisesRegex(SupervisorError, "not owned"):
-            save_checkpoint(self.db, task_id=task["task_id"], builder_id="builder-b",
+            save_checkpoint(self.db, task_id=task["task_id"], builder_id="builder-b", workspace_id="wt-a", attempt=1,
                             checkpoint={}, now=120)
 
     def test_expired_lease_becomes_interrupted_not_auto_replayed(self):
@@ -126,7 +126,7 @@ class SupervisorTests(unittest.TestCase):
     def test_evaluator_must_be_independent_and_pass_is_required_for_completion(self):
         self.create()
         task = claim_next(self.db, builder_id="builder", workspace_id="wt-builder")
-        submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder",
+        submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder", workspace_id="wt-builder", attempt=1,
                               evidence=fixture_reports())
         with self.assertRaisesRegex(SupervisorError, "independent"):
             evaluate_task(self.db, task_id=task["task_id"], evaluator_id="builder",
@@ -143,14 +143,14 @@ class SupervisorTests(unittest.TestCase):
     def test_changes_requested_requeues_until_attempt_limit(self):
         self.create("EDA-RETRY", max_attempts=2)
         task = claim_next(self.db, builder_id="builder", workspace_id="wt")
-        submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder",
+        submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder", workspace_id="wt", attempt=1,
                               evidence=fixture_reports(status="failed"))
         changed = evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator",
                                 evaluator_workspace_id="eval-wt", verdict="changes_requested",
                                 evidence=fixture_reports(role="evaluator", status="failed"))
         self.assertEqual(changed["status"], "ready")
         task = claim_next(self.db, builder_id="builder-2", workspace_id="wt-2")
-        submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder-2",
+        submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder-2", workspace_id="wt-2", attempt=2,
                               evidence=fixture_reports(attempt=2, status="failed"))
         failed = evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator-2",
                                evaluator_workspace_id="eval-wt-2", verdict="changes_requested",
@@ -161,7 +161,7 @@ class SupervisorTests(unittest.TestCase):
         self.create("EDA-BASE")
         self.create("EDA-NEXT", depends_on=["EDA-BASE"])
         base = claim_next(self.db, builder_id="builder", workspace_id="wt")
-        submit_for_evaluation(self.db, task_id=base["task_id"], builder_id="builder", evidence=fixture_reports())
+        submit_for_evaluation(self.db, task_id=base["task_id"], builder_id="builder", workspace_id="wt", attempt=1, evidence=fixture_reports())
         rejected = evaluate_task(self.db, task_id=base["task_id"], evaluator_id="evaluator",
                                  evaluator_workspace_id="eval-wt", verdict="rejected", evidence=fixture_reports(role="evaluator"))
         self.assertEqual(rejected["status"], "failed")

@@ -43,11 +43,14 @@ class IterationGateTests(unittest.TestCase):
         self.verify_fixture(attempt, "evaluator")
 
     def claim(self, now=100):
-        return s.claim_next(self.db, builder_id="builder-a", workspace_id="builder-wt", now=now)
+        claimed = s.claim_next(self.db, builder_id="builder-a", workspace_id="builder-wt", now=now)
+        self.attempt = claimed["attempt_count"]
+        return claimed
 
     def submit(self, evidence, now=101):
         return s.submit_for_evaluation(self.db, task_id="ITER-001",
-                                       builder_id="builder-a", evidence=evidence, now=now)
+                                       builder_id="builder-a", workspace_id="builder-wt",
+                                       attempt=self.attempt, evidence=evidence, now=now)
 
     def review(self, evidence, verdict="passed", now=102):
         return s.evaluate_task(self.db, task_id="ITER-001", evaluator_id="evaluator-a",
