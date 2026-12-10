@@ -102,3 +102,13 @@
 - No WebArea/URL, blank-chat root URL, unsupported path, untrusted host, multiple windows/WebAreas, or malformed ID returns no locator. Composer emptiness and Chat mode remain unverified. No prompt, model request, API call, UI action, F003 write or F002 delivery claim.
 - F004 GitHub Actions run [48485547877](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48485547877) succeeded on exact candidate: black-box 42 passed/0 failed/0 skipped; white-box 217 passed/0 failed/10 skipped; statements 90.22%, branches 80.41%; main suite 381 tests, 12 skipped; MCP 14 passed; updater 17 passed. Artifacts: black-box 16372526585, white-box 16371758184, coverage 16373115578.
 - Actual ChatGPT macOS AXURL exposure remains untested. A syntactically valid AXURL locator is not yet a verified task/session binding. Independent Evaluator review remains blocked.
+
+## 2026-12-10 — D004 OCR-first cross-platform visual observer (attempt 1)
+
+- Task: D004-B-OCR-OBSERVER-001. Base: 40ce3893f080435ccd8e7ba7b436ebcbb63517cf.
+- User directed that the native-app observer should use OCR because the previous design depended too heavily on macOS Accessibility/AXURL.
+- Added mac_orchestrator/visual_observer.py: provider-neutral ScreenCaptureProvider/OCRProvider protocols, MSS capture adapter, offline Tesseract TSV adapter, strict in-memory crops, allowlisted New Chat/composer-placeholder classification and versioned result contract.
+- Only two fixed regions are OCR'd: top-left navigation strip and lower composer strip. The central message-history region is not sent to OCR. Screenshots are never persisted; arbitrary OCR words are never returned or logged. No click, typing, paste, prompt submission, session binding, API call or task-state mutation is performed.
+- Added requirements-visual.txt as an optional dependency declaration; no package or binary was installed. macOS Screen Recording permission has not been requested/granted. Actual Mac runtime capture remains pending.
+- The earlier Mac observation status=no_web_area remains evidence that the AXWebArea strategy is unavailable in this client. This OCR observer is a separate candidate and has not yet run on the Mac.
+- F004 and F005 exact-candidate verification pending.

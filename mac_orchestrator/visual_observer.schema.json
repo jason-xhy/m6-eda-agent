@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:m6-eda-agent:d004-visual-observation:v1",
+  "title": "D004 OCR-first Visual Observation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status",
+    "visual_signature",
+    "new_chat_anchor",
+    "composer_placeholder",
+    "composer_empty",
+    "chat_mode",
+    "session_ref",
+    "session_ref_verified",
+    "prompt_submitted",
+    "api_call_made",
+    "ui_action_performed",
+    "screenshot_persisted",
+    "raw_ocr_returned"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1"
+    },
+    "status": {
+      "enum": [
+        "ui_candidate",
+        "partial",
+        "not_detected",
+        "error"
+      ]
+    },
+    "error_code": {
+      "enum": [
+        "INVALID_MONITOR_INDEX",
+        "MSS_NOT_INSTALLED",
+        "MONITOR_NOT_FOUND",
+        "SCREEN_DIMENSION_UNSUPPORTED",
+        "INVALID_SCREENSHOT_BUFFER",
+        "SCREEN_CAPTURE_FAILED",
+        "INVALID_CAPTURE_GEOMETRY",
+        "INVALID_FRAME",
+        "INVALID_OCR_LANGUAGE",
+        "INVALID_OCR_TIMEOUT",
+        "INVALID_OCR_CONFIDENCE",
+        "TESSERACT_NOT_INSTALLED",
+        "OCR_TIMEOUT",
+        "OCR_LAUNCH_FAILED",
+        "OCR_ENGINE_FAILED",
+        "OCR_OUTPUT_LIMIT",
+        "OCR_INVALID_ENCODING",
+        "OCR_INVALID_TSV",
+        "OCR_WORD_LIMIT",
+        "INVALID_CAPTURE_REGIONS"
+      ]
+    },
+    "visual_signature": {
+      "enum": [
+        "chatgpt_like",
+        "unknown"
+      ]
+    },
+    "new_chat_anchor": {
+      "enum": [
+        "visible",
+        "not_detected"
+      ]
+    },
+    "composer_placeholder": {
+      "enum": [
+        "visible",
+        "not_detected"
+      ]
+    },
+    "composer_empty": {
+      "enum": [
+        "placeholder_visible",
+        "unverified"
+      ]
+    },
+    "chat_mode": {
+      "const": "unknown"
+    },
+    "session_ref": {
+      "type": "null"
+    },
+    "session_ref_verified": {
+      "const": false
+    },
+    "prompt_submitted": {
+      "const": false
+    },
+    "api_call_made": {
+      "const": false
+    },
+    "ui_action_performed": {
+      "const": false
+    },
+    "screenshot_persisted": {
+      "const": false
+    },
+    "raw_ocr_returned": {
+      "const": false
+    }
+  }
+}
