@@ -100,6 +100,7 @@ class SessionRegistryTests(unittest.TestCase):
                 self.closed = True
 
         self.db.parent.mkdir(parents=True)
+        self.db.parent.chmod(0o700)
         self.db.write_text("not sqlite")
         db = sqlite3.connect(self.db, factory=TrackedConnection)
         with patch("mac_orchestrator.registry.sqlite3.connect", return_value=db):
