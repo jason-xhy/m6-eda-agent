@@ -161,3 +161,18 @@ Code candidate: `5874ec4d0d8ad823bc29685ed21d6be278a7604f`. GitHub Actions run [
 ## Observation contract version 2
 
 The composer match tier is an externally visible result field. This is a schema change, so the observer contract is versioned as v2 rather than silently extending v1. Consumers must reject unknown versions and must not treat `matched_at_50` as a positive composer signal.
+
+## F004 exact-candidate evidence — observation schema v2
+
+Exact candidate: `36032682fb8e65647a19180ae449eb3e041c70c9`. GitHub Actions run [48519465790](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48519465790), attempt 1, all five jobs succeeded:
+
+- Black-box: 46 passed, 0 failed, 0 skipped.
+- White-box: 346 passed, 0 failed, 10 skipped.
+- Main suite: 421 tests, 12 skipped (409 passed).
+- MCP contract: 14 passed.
+- Updater contract: 17 passed.
+- Aggregate coverage over eight explicit runtime targets: 90.09% statements / 81.25% branches.
+- `mac_orchestrator/visual_observer.py`: 89.07% statements / 85.19% branches.
+- Artifacts: black-box 16388809552; white-box 16390699951; coverage 16391129847.
+- Downloaded ZIP SHA-256: black-box `a809d967e3792c68a99a2ca121f4f6735dc63118240d95dfd402a9e59da3426d`; white-box `8ad74908974dc0409c794b0ac8f62d76d907935c29b1001525c0f9b582cb5d03`; coverage `ba7e42eedc764d7cf1ae3dc0b34659c5d22336ee2eff6651b8a58f5fdaf1f2b1`.
+- Extracted black-box and white-box evidence JSONs bind to candidate `36032682fb8e65647a19180ae449eb3e041c70c9`, run 48519465790, attempt 1. Coverage JSON includes the visual observer in the explicit target set; the workflow coverage gate passed.

@@ -188,3 +188,11 @@ Builder review: docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md. Indep
 
 - Follow-up contract correction: adding composer_match_tier changes the observation payload, so SCHEMA_VERSION and schema $id were advanced from v1 to v2. CLI contract tests were updated. No consumer silently assumes the v1 payload.
 - Code candidate before version correction: 5874ec4d0d8ad823bc29685ed21d6be278a7604f; its CI run 48518626739 passed. Current v2 candidate requires a fresh full F004 run.
+
+## 2026-12-10 — D004 observation contract v2 validation
+
+- Exact candidate: 36032682fb8e65647a19180ae449eb3e041c70c9. Schema version advanced to v2 when composer_match_tier was added; tests and JSON Schema assert v2.
+- F004 run 48519465790: black-box 46 passed; white-box 346 passed/10 skipped; main suite 421/12 skipped; MCP 14; updater 17; aggregate coverage 90.09% statements/81.25% branches; visual observer 89.07% statements/85.19% branches. All five jobs succeeded.
+- Artifacts 16388809552 (black-box), 16390699951 (white-box), 16391129847 (coverage). ZIP SHA-256: a809d967e3792c68a99a2ca121f4f6735dc63118240d95dfd402a9e59da3426d; 8ad74908974dc0409c794b0ac8f62d76d907935c29b1001525c0f9b582cb5d03; ba7e42eedc764d7cf1ae3dc0b34659c5d22336ee2eff6651b8a58f5fdaf1f2b1. Extracted suite evidence confirms exact candidate and run; coverage gate true.
+- The preceding v1 candidate 5874ec4d0d8ad823bc29685ed21d6be278a7604f passed run 48518626739. The schema v2 change was separately re-run on 36032682; no old evidence substituted.
+- Mac visual runtime for v2 remains pending. Independent Evaluator unavailable; blocked. No interaction, prompt send, API, session binding, task state mutation or installation.
