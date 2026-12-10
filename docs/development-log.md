@@ -204,3 +204,9 @@ Builder review: docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md. Indep
 - Corrected only the composer capture rectangle to x=40%, y=43%, width=27%, height=10% of the selected monitor. This targets the input text area and excludes the model selector to the right. Navigation region unchanged. No OCR raw text, screenshot, click, prompt, API, session binding or task-state write.
 - Added geometry regression tests for the observed 1680x1050 monitor and to ensure the crop is centered rather than at the bottom.
 - Exact-candidate F004 and F005 review pending. Mac runtime test of this corrected crop pending.
+
+## 2026-12-10 — Centered composer crop test correction
+
+- Candidate b119b2b3f760f4f93b862d616f8375e9df43761c changed the composer region from the bottom 70%x22% crop to a centered 27%x10% crop based on the user screenshot.
+- First F004 run 48522648074: black-box/updater/MCP succeeded; white-box failed because a pre-existing memory-budget test still assumed the old, much larger bottom composer region. The production geometry check behaved correctly; the fixture's claim that only the composer region exceeded the artificial limit was no longer true.
+- Corrected the test to assert the navigation region's budget is rejected before any grab (100,000-byte synthetic budget). No production limits were weakened. A fresh full F004 run is required.
