@@ -78,3 +78,36 @@ Once the foreground daemon is started, it will discover and publish these tasks 
 ## Outbox recovery independent of task expiry
 
 An already executed, locally recorded task result is now recovered from the SQLite ledger and its exact task-specific result file, with SHA-256, size, task ID, original commit and allowlisted operation checks. The publisher uses the same verified bytes, rather than reading an unchecked second copy. The private repository and actor are verified again at publication. An expired or removed inbox manifest no longer blocks delivery of previously saved evidence; it does not permit any new EDA execution. Inbox deletion is not a cancellation protocol for completed work. The poller processes a bounded batch of saved results before new work and never re-executes an executed or claimed task. Corrupt results and mismatched pins remain blocked. The regression tests simulate lost acknowledgement, unavailable original manifest, and damaged local result. No Mac deployment or independent evaluation is implied.
+
+
+## Unified foreground Mac trial
+
+The explicitly started local_runtime entry point runs A, watchdog and the
+private status mirror using the existing Mac Application Support directory
+and existing cloud-probe ledger. It does not run B or submit model requests.
+The preflight checks macOS, non-root non-SSH execution, local state directory
+permissions, the installed EDA CLI, GitHub private control repository and
+identity, and a healthy EDA doctor result. It does not install or change
+permissions. From an independently reviewed, pinned candidate checkout:
+
+    python3 -m mac_companion.local_runtime --check
+    python3 -u -m mac_companion.local_runtime --confirm-readonly
+
+Keep EasyEDA Pro running in the logged-in GUI session. Stop any previous
+standalone A/watchdog/status publisher before starting this trial; do not
+delete or reset the ledger. An exclusive lock prevents two instances of this
+launcher, not legacy standalone processes. The worker threads have independent
+loops, so GitHub status sync does not block the local watchdog timer. If a
+worker exits unexpectedly the launcher requests cooperative stop of its own
+workers; it does not kill EDA, auto-restart, or replay tasks. Ctrl-C requests
+the same stop; a currently running bounded poll may finish before exit.
+Do not run git pull or replace its code while it is active.
+
+If the dedicated state directory exists with non-private permissions, the
+preflight blocks; inspect ownership and paths before explicitly restricting
+that directory, never change unrelated Application Support permissions.
+The cloud status mirror only contains the already-defined sanitized counts
+and enums; help/doc output follows the existing bounded redaction policy.
+CI tests of this launcher are offline, not a Mac soak test. No launchd service
+is installed; separate reviewed process supervision, B, task authorization
+and signed update activation remain pending.

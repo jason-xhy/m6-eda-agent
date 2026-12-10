@@ -1,0 +1,166 @@
+import json
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mac_companion import local_runtime as r
+
+
+class LocalRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "state"
+        self.root.mkdir(mode=0o700)
+
+    def test_lock_is_exclusive_and_released(self):
+        with r.runtime_lock(self.root):
+            with self.assertRaisesRegex(r.RuntimeBlocked, "RUNTIME_ALREADY_RUNNING"):
+                with r.runtime_lock(self.root):
+                    pass
+        with r.runtime_lock(self.root):
+            self.assertTrue((self.root / "foreground-runtime.lock").exists())
+
+    def test_public_directory_and_symlink_lock_rejected(self):
+        self.root.chmod(0o755)
+        with self.assertRaisesRegex(r.RuntimeBlocked, "STATE_DIRECTORY_NOT_PRIVATE"):
+            with r.runtime_lock(self.root):
+                pass
+        self.root.chmod(0o700)
+        target = self.root / "target"
+        target.write_text("preserve")
+        (self.root / "foreground-runtime.lock").symlink_to(target)
+        with self.assertRaises(OSError):
+            with r.runtime_lock(self.root):
+                pass
+        self.assertEqual(target.read_text(), "preserve")
+
+    def test_unexpected_worker_exit_stops_group(self):
+        stop = threading.Event()
+        def exits():
+            return
+        self.assertEqual(r.run_foreground(self.root, stop,
+                         make_workers=lambda *_: {"test": exits}), 2)
+        self.assertTrue(stop.is_set())
+
+    def test_normal_shutdown_joins_owned_workers(self):
+        stop = threading.Event()
+        both = threading.Barrier(2, timeout=3)
+        finished = []
+        def first():
+            both.wait()
+            stop.wait(3)
+            finished.append("first")
+        def second():
+            both.wait()
+            stop.set()
+            finished.append("second")
+        code = r.run_foreground(self.root, stop,
+                    make_workers=lambda *_: {"first": first, "second": second})
+        self.assertEqual(code, 0)
+        self.assertCountEqual(finished, ["first", "second"])
+
+    def test_worker_exception_stops_and_returns_failure(self):
+        stop = threading.Event()
+        def fail():
+            raise RuntimeError("fixture")
+        self.assertEqual(r.run_foreground(self.root, stop,
+                         make_workers=lambda *_: {"test": fail}), 2)
+
+    def test_fixed_worker_scope_and_shared_state(self):
+        stop = threading.Event()
+        with patch.object(r.daemon, "run_forever") as a, \
+             patch.object(r.watchdog, "run_forever") as w, patch.object(r, "_mirror") as m:
+            jobs = r._workers(self.root, stop)
+            self.assertEqual(set(jobs), {"daemon-a", "watchdog", "status-sync"})
+            for job in jobs.values():
+                job()
+            self.assertEqual(a.call_args.args[0], self.root / "cloud-probe")
+            self.assertEqual(a.call_args.kwargs["supervisor_db"], w.call_args.args[0])
+            self.assertEqual(w.call_args.args[2], m.call_args.args[0])
+            self.assertIs(a.call_args.kwargs["stop"], stop)
+
+    def test_preflight_refuses_nonmac_root_ssh_and_unavailable_tools(self):
+        with patch.object(r.sys, "platform", "linux"):
+            with self.assertRaisesRegex(r.RuntimeBlocked, "MACOS_REQUIRED"):
+                r.preflight(self.root)
+        with patch.object(r.sys, "platform", "darwin"), patch.object(r.os, "getuid", return_value=0):
+            with self.assertRaisesRegex(r.RuntimeBlocked, "NON_ROOT"):
+                r.preflight(self.root)
+        with patch.object(r.sys, "platform", "darwin"), patch.dict(os.environ, {"SSH_TTY": "x"}):
+            with self.assertRaisesRegex(r.RuntimeBlocked, "GUI_TERMINAL"):
+                r.preflight(self.root)
+        with patch.object(r.sys, "platform", "darwin"), patch.dict(os.environ, {}, clear=True), \
+             patch.object(r, "DEFAULT_CLI", str(self.root / "missing")):
+            with self.assertRaisesRegex(r.RuntimeBlocked, "EDA_CLI"):
+                r.preflight(self.root)
+
+    def test_preflight_checks_identity_and_bridge_without_installing(self):
+        cli = self.root / "fixture-cli"
+        cli.touch()
+        cli.chmod(0o700)
+        with patch.object(r.sys, "platform", "darwin"), patch.dict(os.environ, {}, clear=True), \
+             patch.object(r, "DEFAULT_CLI", str(cli)), \
+             patch.object(r.shutil, "which", return_value=None) as which, \
+             patch.object(r, "verify_control") as verify, \
+             patch.object(r, "run_readonly_operation") as operation, \
+             patch.object(r, "bridge_health", return_value="degraded") as health:
+            with self.assertRaisesRegex(r.RuntimeBlocked, "GITHUB_CLI"):
+                r.preflight(self.root)
+            which.return_value = "/usr/bin/gh"
+            verify.side_effect = RuntimeError("fixture")
+            with self.assertRaisesRegex(r.RuntimeBlocked, "CONTROL_REPOSITORY"):
+                r.preflight(self.root)
+            verify.side_effect = None
+            with self.assertRaisesRegex(r.RuntimeBlocked, "EDA_BRIDGE"):
+                r.preflight(self.root)
+            health.return_value = "healthy"
+            r.preflight(self.root)
+            operation.assert_called_with("eda.doctor", {})
+            self.assertFalse((self.root / "cloud-probe").exists())
+
+    def test_mirror_retries_only_on_its_own_worker(self):
+        stop = threading.Event()
+        path = self.root / "status.json"
+        path.touch()
+        with patch.object(r.status_sync, "publish_snapshot",
+                          side_effect=[OSError("fixture"), {"status": "published"}]) as publish, \
+             patch.object(stop, "wait", side_effect=[False, True]) as wait:
+            def pause(*args):
+                if publish.call_count == 2:
+                    stop.set()
+                return stop.is_set()
+            wait.side_effect = pause
+            r._mirror(path, stop)
+            self.assertEqual(publish.call_count, 2)
+
+    def test_mirror_waits_for_initial_snapshot(self):
+        stop = threading.Event()
+        def pause(*args):
+            stop.set()
+            return True
+        with patch.object(stop, "wait", side_effect=pause), \
+             patch.object(r.status_sync, "publish_snapshot") as publish:
+            r._mirror(self.root / "missing.json", stop)
+            publish.assert_not_called()
+
+    def test_main_check_and_start_are_distinct(self):
+        with patch.object(r, "state_root", return_value=self.root), \
+             patch.object(r, "preflight") as preflight, \
+             patch.object(r, "run_foreground", return_value=0) as run, \
+             patch.object(r.signal, "signal"), patch("builtins.print") as printer:
+            with patch("sys.argv", ["local_runtime", "--check"]):
+                self.assertEqual(r.main(), 0)
+                self.assertFalse(json.loads(printer.call_args.args[0])["workers_started"])
+                run.assert_not_called()
+            with patch("sys.argv", ["local_runtime", "--confirm-readonly"]):
+                self.assertEqual(r.main(), 0)
+                self.assertEqual(run.call_args.args[0], self.root)
+            preflight.side_effect = r.RuntimeBlocked("EDA_BRIDGE_NOT_HEALTHY")
+            with patch("sys.argv", ["local_runtime", "--check"]):
+                self.assertEqual(r.main(), 2)
+                self.assertEqual(json.loads(printer.call_args.args[0])["reason"],
+                                 "EDA_BRIDGE_NOT_HEALTHY")

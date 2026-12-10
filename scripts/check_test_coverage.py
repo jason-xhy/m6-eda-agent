@@ -13,6 +13,7 @@ TARGETS = (
     "mac_companion/watchdog.py",
     "mac_companion/status_sync.py",
     "mac_companion/ci_evidence.py",
+    "mac_companion/local_runtime.py",
 )
 MIN_STATEMENTS = 80
 MIN_BRANCHES = 65

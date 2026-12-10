@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 JOBS = {"blackbox": "blackbox-contract", "whitebox": "whitebox-coverage"}
 INCLUDE = ["*/mac_companion/" + name + ".py" for name in
-           ("supervisor", "delivery", "watchdog", "status_sync", "ci_evidence")]
+           ("supervisor", "delivery", "watchdog", "status_sync", "ci_evidence", "local_runtime")]
 
 
 class Outcome(unittest.TextTestResult):

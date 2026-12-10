@@ -142,3 +142,6 @@ The CI jobs now generate structured test outcomes and upload separate artifacts 
 
 
 F004 completion now refuses a passing verdict unless Builder and Evaluator reports match separately fetched, freshness-checked CI receipts in the current attempt. Project workflow policy is provisioned locally and immutable through the normal API. See [F004](factory-testing.md); independent identity and real runner deployment are still required.
+
+
+The optional local_runtime foreground pilot starts existing A, Watchdog and status_sync loops together with explicit local confirmation and a local single-launcher lock. It preserves their existing state databases; B and independent evaluation are not started. It is not persistent launchd supervision. See [Mac Companion](mac-companion-daemon.md).
