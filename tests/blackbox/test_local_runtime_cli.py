@@ -37,3 +37,16 @@ class LocalRuntimeCLIContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("--confirm-readonly", result.stdout)
         self.assertIn("--check", result.stdout)
+
+
+    def test_single_start_command_does_all_checks_and_fails_closed(self):
+        result = self.cli("--confirm-readonly", "--prepare-local")
+        self.assertEqual(result.returncode, 2)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["checks"]["environment"], data["reason"])
+        self.assertNotIn("workers", data)
+
+    def test_check_only_cannot_prepare_or_launch(self):
+        result = self.cli("--check", "--prepare-local")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("requires --confirm-readonly", result.stderr)

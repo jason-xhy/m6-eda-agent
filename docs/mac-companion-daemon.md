@@ -90,22 +90,36 @@ permissions, the installed EDA CLI, GitHub private control repository and
 identity, and a healthy EDA doctor result. It does not install or change
 permissions. From an independently reviewed, pinned candidate checkout:
 
-    python3 -m mac_companion.local_runtime --check
-    python3 -u -m mac_companion.local_runtime --confirm-readonly
+    python3 -u -m mac_companion.local_runtime --confirm-readonly --prepare-local
 
-Keep EasyEDA Pro running in the logged-in GUI session. Stop any previous
-standalone A/watchdog/status publisher before starting this trial; do not
-delete or reset the ledger. An exclusive lock prevents two instances of this
-launcher, not legacy standalone processes. The worker threads have independent
+A single explicit invocation checks the current console user and SSH/root
+status, detects matching existing same-user Python worker processes (reports
+only PID and module), validates dedicated directory and existing state file
+ownership/types, verifies the installed EDA CLI and pinned GitHub control
+identity, and checks the EDA bridge. With --prepare-local it can restrict
+only owned dedicated state directories to 0700 and use LaunchServices to
+open the fixed EDA application if the initial doctor is unhealthy, followed
+by bounded doctor checks. It does not close, restart or open a project in EDA.
+The application itself may restore previous windows. Without this option,
+checks do not launch EDA or change directory permissions. --check remains
+diagnostic-only and cannot be combined with --prepare-local.
+
+If a conflicting worker is found, report all available check results and
+the PID/module, then stop before starting workers. Do not send signals to
+legacy workers, delete or reset the ledger. The process scan is advisory
+and recognizes known -m Python module invocations; it is not a security
+boundary or a guarantee against races with other processes. An exclusive
+lock prevents two instances of this launcher. The worker threads have independent
 loops, so GitHub status sync does not block the local watchdog timer. If a
 worker exits unexpectedly the launcher requests cooperative stop of its own
 workers; it does not kill EDA, auto-restart, or replay tasks. Ctrl-C requests
 the same stop; a currently running bounded poll may finish before exit.
 Do not run git pull or replace its code while it is active.
 
-If the dedicated state directory exists with non-private permissions, the
-preflight blocks; inspect ownership and paths before explicitly restricting
-that directory, never change unrelated Application Support permissions.
+If a directory is a symlink, belongs to another user, or a known state file
+is not a regular single-link owned file, stop for local review. Preparation
+may only modify the permissions of the two dedicated directories; never
+change unrelated Application Support permissions.
 The cloud status mirror only contains the already-defined sanitized counts
 and enums; help/doc output follows the existing bounded redaction policy.
 CI tests of this launcher are offline, not a Mac soak test. No launchd service

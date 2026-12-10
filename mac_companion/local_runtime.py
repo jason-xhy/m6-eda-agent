@@ -11,11 +11,14 @@ import fcntl
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -28,7 +31,10 @@ LOG = logging.getLogger("m6.local_runtime")
 
 
 class RuntimeBlocked(ValueError):
-    pass
+    def __init__(self, reason, *, checks=None, conflicts=None):
+        super().__init__(reason)
+        self.checks = checks or {}
+        self.conflicts = conflicts or []
 
 
 def state_root():
@@ -46,28 +52,187 @@ def _private_directory(path, *, create=False):
         raise RuntimeBlocked("STATE_DIRECTORY_NOT_PRIVATE")
 
 
-def preflight(root):
-    """Read-only checks. Do not change permissions or create tasks."""
+def _console_session():
+    try:
+        return os.stat("/dev/console").st_uid == os.getuid()
+    except OSError:
+        return False
+
+
+_LEGACY_MODULE = re.compile(
+    r"(?:^|\s)-m\s+(mac_companion\.(?:daemon|watchdog|status_sync|cloud_probe|local_runtime))(?=\s|$)"
+)
+_PYTHON_COMMAND = re.compile(r"(?:^|/)[Pp]ython(?:[0-9]+(?:\.[0-9]+)*)?(?=\s|$)")
+
+
+def existing_workers():
+    """Advisory process scan; return only same-user matching module names/PIDs."""
+    try:
+        p = subprocess.run(
+            ["/bin/ps", "-axww", "-o", "uid=", "-o", "pid=", "-o", "command="],
+            capture_output=True, text=True, check=False, timeout=8,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeBlocked("PROCESS_SCAN_UNAVAILABLE") from exc
+    if p.returncode != 0 or not p.stdout.strip():
+        raise RuntimeBlocked("PROCESS_SCAN_UNAVAILABLE")
+    matches = []
+    parsed = 0
+    for line in p.stdout.splitlines():
+        fields = line.strip().split(None, 2)
+        if len(fields) != 3 or not fields[0].isdigit() or not fields[1].isdigit():
+            continue
+        parsed += 1
+        uid, pid, command = int(fields[0]), int(fields[1]), fields[2]
+        if uid != os.getuid() or pid == os.getpid():
+            continue
+        match = _LEGACY_MODULE.search(command)
+        if match and _PYTHON_COMMAND.search(command[:match.start()]):
+            matches.append({"pid": pid, "module": match.group(1)})
+    if not parsed:
+        raise RuntimeBlocked("PROCESS_SCAN_UNAVAILABLE")
+    return sorted(matches, key=lambda x: x["pid"])
+
+
+def _prepare_private_directory(path):
+    """Tighten only the explicit dedicated directory; never follow symlinks."""
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise RuntimeBlocked("STATE_DIRECTORY_NOT_PRIVATE")
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+    _private_directory(path)
+
+
+def _state_files(root):
+    """Refuse unsafe existing state entries without touching their contents."""
+    paths = [root / "runtime-status.json", root / "foreground-runtime.lock"]
+    for database in (root / "supervisor.sqlite3", root / "delivery.sqlite3",
+                     root / "cloud-probe" / "ledger.sqlite3"):
+        paths.extend(Path(str(database) + suffix) for suffix in ("", "-wal", "-shm", "-journal"))
+    for path in paths:
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1):
+            raise RuntimeBlocked("UNSAFE_STATE_FILE")
+
+
+def _ensure_bridge(cli, *, prepare_local):
+    if bridge_health(run_readonly_operation("eda.doctor", {}, timeout=8)) == "healthy":
+        return "healthy"
+    if not prepare_local:
+        raise RuntimeBlocked("EDA_BRIDGE_NOT_HEALTHY")
+    app = cli.parents[2]
+    try:
+        opened = subprocess.run(
+            ["/usr/bin/open", "-g", "-a", str(app)], capture_output=True,
+            check=False, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeBlocked("EDA_LAUNCH_FAILED") from exc
+    if opened.returncode != 0:
+        raise RuntimeBlocked("EDA_LAUNCH_FAILED")
+    # No restart or project open: LaunchServices may activate an existing app.
+    for _ in range(4):
+        time.sleep(2)
+        if bridge_health(run_readonly_operation("eda.doctor", {}, timeout=8)) == "healthy":
+            return "healthy_after_open"
+    raise RuntimeBlocked("EDA_BRIDGE_NOT_HEALTHY")
+
+
+def preflight(root, *, prepare_local=False):
+    """One report for prerequisites. Never start workers when any check fails."""
+    checks = {}
+    conflicts = []
+    failures = []
+
+    def passed(name, value="ok"):
+        checks[name] = value
+
+    def blocked(name, reason):
+        checks[name] = reason
+        failures.append(reason)
+
+    # Unsupported environments must not invoke local EDA, gh or process scan.
     if sys.platform != "darwin":
-        raise RuntimeBlocked("MACOS_REQUIRED")
-    if os.getuid() == 0:
-        raise RuntimeBlocked("NON_ROOT_USER_REQUIRED")
-    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
-        raise RuntimeBlocked("LOCAL_GUI_TERMINAL_REQUIRED")
-    _private_directory(root)
-    _private_directory(root / "cloud-probe")
+        blocked("environment", "MACOS_REQUIRED")
+    elif os.getuid() == 0:
+        blocked("environment", "NON_ROOT_USER_REQUIRED")
+    elif os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY") or not _console_session():
+        blocked("environment", "LOCAL_GUI_TERMINAL_REQUIRED")
+    else:
+        passed("environment")
+    if failures:
+        raise RuntimeBlocked(failures[0], checks=checks)
+
+    try:
+        conflicts = existing_workers()
+        if conflicts:
+            blocked("existing_workers", "EXISTING_WORKERS_DETECTED")
+        else:
+            passed("existing_workers")
+    except RuntimeBlocked as exc:
+        blocked("existing_workers", str(exc))
+
+    try:
+        _private_directory(root)
+        _private_directory(root / "cloud-probe")
+        _state_files(root)
+        passed("state_directory")
+    except (RuntimeBlocked, OSError) as exc:
+        reason = str(exc) if isinstance(exc, RuntimeBlocked) else "STATE_CHECK_FAILED"
+        # Permission-only repair is allowed later, after all other prerequisites pass.
+        blocked("state_directory", reason)
+
     cli = Path(DEFAULT_CLI)
     if not cli.is_file() or not os.access(cli, os.X_OK):
-        raise RuntimeBlocked("EDA_CLI_UNAVAILABLE")
+        blocked("eda_cli", "EDA_CLI_UNAVAILABLE")
+    else:
+        passed("eda_cli")
     gh = shutil.which("gh")
     if not gh or not Path(gh).is_absolute():
-        raise RuntimeBlocked("GITHUB_CLI_UNAVAILABLE")
-    try:
-        verify_control()
-    except Exception as exc:
-        raise RuntimeBlocked("CONTROL_REPOSITORY_UNAVAILABLE") from exc
-    if bridge_health(run_readonly_operation("eda.doctor", {})) != "healthy":
-        raise RuntimeBlocked("EDA_BRIDGE_NOT_HEALTHY")
+        blocked("github_cli", "GITHUB_CLI_UNAVAILABLE")
+    else:
+        passed("github_cli")
+        try:
+            verify_control()
+            passed("control_repository")
+        except Exception:
+            blocked("control_repository", "CONTROL_REPOSITORY_UNAVAILABLE")
+
+    # Repair only an owned, actual dedicated directory, never an arbitrary file.
+    # A symlink, foreign owner, or unsafe state file remains a hard blocker.
+    if (prepare_local and failures == ["STATE_DIRECTORY_NOT_PRIVATE"]
+            and checks.get("existing_workers") == "ok"):
+        try:
+            for directory in (root, root / "cloud-probe"):
+                _prepare_private_directory(directory)
+            _state_files(root)
+            failures.clear()
+            passed("state_directory", "private_prepared")
+        except (RuntimeBlocked, OSError):
+            checks["state_directory"] = "STATE_PREPARATION_FAILED"
+            failures[:] = ["STATE_PREPARATION_FAILED"]
+
+    if checks.get("eda_cli") == "ok":
+        try:
+            passed("eda_bridge", _ensure_bridge(cli, prepare_local=prepare_local and not failures))
+        except (RuntimeBlocked, OSError, ValueError) as exc:
+            blocked("eda_bridge", str(exc) if isinstance(exc, RuntimeBlocked) else "EDA_DOCTOR_FAILED")
+    else:
+        checks["eda_bridge"] = "not_checked"
+
+    if failures:
+        raise RuntimeBlocked(failures[0], checks=checks, conflicts=conflicts)
+    return checks
 
 
 @contextmanager
@@ -160,26 +325,36 @@ def main():
                       help="check prerequisites only; no worker or status publication")
     mode.add_argument("--confirm-readonly", action="store_true",
                       help="start allowlisted A, local watchdog and private status mirror")
+    parser.add_argument("--prepare-local", action="store_true",
+                        help="with start consent, prepare owned state permissions and open EDA if needed")
     args = parser.parse_args()
+    if args.prepare_local and not args.confirm_readonly:
+        parser.error("--prepare-local requires --confirm-readonly")
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     root = state_root()
     try:
-        preflight(root)
+        checks = preflight(root, prepare_local=args.prepare_local)
         if args.check:
-            print(json.dumps({"status": "ready", "workers_started": False}), flush=True)
+            print(json.dumps({"status": "ready", "workers_started": False,
+                              "checks": checks}), flush=True)
             return 0
         stop = threading.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: stop.set())
         print(json.dumps({"status": "starting", "scope": "read_only",
                           "workers": ["daemon-a", "watchdog", "status-sync"],
-                          "model_dispatch": False, "persistent_install": False}), flush=True)
+                          "checks": checks, "model_dispatch": False,
+                          "persistent_install": False}), flush=True)
         return run_foreground(root, stop)
     except (RuntimeBlocked, OSError, ValueError) as exc:
-        print(json.dumps({"status": "blocked",
-                          "reason": str(exc) if isinstance(exc, RuntimeBlocked)
-                          else type(exc).__name__}), flush=True)
+        result = {"status": "blocked",
+                  "reason": str(exc) if isinstance(exc, RuntimeBlocked) else type(exc).__name__}
+        if isinstance(exc, RuntimeBlocked):
+            result["checks"] = exc.checks
+            if exc.conflicts:
+                result["conflicts"] = exc.conflicts
+        print(json.dumps(result, sort_keys=True), flush=True)
         return 2
 
 

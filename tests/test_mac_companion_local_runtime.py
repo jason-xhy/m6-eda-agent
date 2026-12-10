@@ -1,10 +1,11 @@
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 from mac_companion import local_runtime as r
 
@@ -15,6 +16,14 @@ class LocalRuntimeTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "state"
         self.root.mkdir(mode=0o700)
+        self.actual_workers = r.existing_workers
+        self.actual_console = r._console_session
+        console = patch.object(r, "_console_session", return_value=True)
+        workers = patch.object(r, "existing_workers", return_value=[])
+        self.console = console.start()
+        self.workers = workers.start()
+        self.addCleanup(console.stop)
+        self.addCleanup(workers.stop)
 
     def test_lock_is_exclusive_and_released(self):
         with r.runtime_lock(self.root):
@@ -119,7 +128,7 @@ class LocalRuntimeTests(unittest.TestCase):
                 r.preflight(self.root)
             health.return_value = "healthy"
             r.preflight(self.root)
-            operation.assert_called_with("eda.doctor", {})
+            operation.assert_called_with("eda.doctor", {}, timeout=8)
             self.assertFalse((self.root / "cloud-probe").exists())
 
     def test_mirror_retries_only_on_its_own_worker(self):
@@ -156,11 +165,106 @@ class LocalRuntimeTests(unittest.TestCase):
                 self.assertEqual(r.main(), 0)
                 self.assertFalse(json.loads(printer.call_args.args[0])["workers_started"])
                 run.assert_not_called()
-            with patch("sys.argv", ["local_runtime", "--confirm-readonly"]):
+            with patch("sys.argv", ["local_runtime", "--confirm-readonly", "--prepare-local"]):
                 self.assertEqual(r.main(), 0)
                 self.assertEqual(run.call_args.args[0], self.root)
+                preflight.assert_called_with(self.root, prepare_local=True)
             preflight.side_effect = r.RuntimeBlocked("EDA_BRIDGE_NOT_HEALTHY")
             with patch("sys.argv", ["local_runtime", "--check"]):
                 self.assertEqual(r.main(), 2)
                 self.assertEqual(json.loads(printer.call_args.args[0])["reason"],
                                  "EDA_BRIDGE_NOT_HEALTHY")
+
+
+    def test_actual_console_owner_is_checked(self):
+        from types import SimpleNamespace
+        with patch.object(r.os, "stat", return_value=SimpleNamespace(st_uid=os.getuid())):
+            self.assertTrue(self.actual_console())
+        with patch.object(r.os, "stat", return_value=SimpleNamespace(st_uid=os.getuid()+1)):
+            self.assertFalse(self.actual_console())
+        with patch.object(r.os, "stat", side_effect=OSError("fixture")):
+            self.assertFalse(self.actual_console())
+
+    def test_process_scan_returns_only_matching_same_user_workers(self):
+        # Exercise the original parser with a mocked ps result.
+        uid = os.getuid()
+        output = "\n".join([
+            f"{uid} {os.getpid()} python3 -m mac_companion.local_runtime --check",
+            f"{uid} 98765 /opt/homebrew/bin/python3 -u -m mac_companion.daemon",
+            f"{uid} 98766 /path with spaces/Python -m mac_companion.watchdog --once",
+            f"{uid+1} 98767 python3 -m mac_companion.status_sync",
+            f"{uid} 98768 python3 -m unrelated.module",
+        ])
+        with patch.object(r.subprocess, "run", return_value=Mock(returncode=0, stdout=output)):
+            self.assertEqual(self.actual_workers(),
+                             [{"pid": 98765, "module": "mac_companion.daemon"},
+                              {"pid": 98766, "module": "mac_companion.watchdog"}])
+
+    def test_scan_failure_blocks_instead_of_assuming_no_workers(self):
+        with patch.object(r.subprocess, "run", side_effect=subprocess.TimeoutExpired("ps", 8)):
+            with self.assertRaisesRegex(r.RuntimeBlocked, "PROCESS_SCAN"):
+                self.actual_workers()
+
+    def test_conflict_report_contains_pid_and_never_opens_eda(self):
+        cli = self.root / "cli"
+        cli.touch()
+        cli.chmod(0o700)
+        self.workers.return_value = [{"pid": 98765, "module": "mac_companion.daemon"}]
+        with patch.object(r.sys, "platform", "darwin"), patch.dict(os.environ, {}, clear=True), \
+             patch.object(r, "DEFAULT_CLI", str(cli)), \
+             patch.object(r.shutil, "which", return_value="/usr/bin/gh"), \
+             patch.object(r, "verify_control"), \
+             patch.object(r, "_ensure_bridge", return_value="healthy") as bridge:
+            with self.assertRaisesRegex(r.RuntimeBlocked, "EXISTING_WORKERS") as err:
+                r.preflight(self.root, prepare_local=True)
+            self.assertEqual(err.exception.conflicts[0]["pid"], 98765)
+            self.assertEqual(err.exception.checks["control_repository"], "ok")
+            bridge.assert_called_once_with(cli, prepare_local=False)
+
+    def test_prepare_only_owned_private_directory_and_never_follow_symlink(self):
+        self.root.chmod(0o755)
+        r._prepare_private_directory(self.root)
+        self.assertEqual(self.root.stat().st_mode & 0o777, 0o700)
+        target = self.root / "target"
+        target.mkdir(mode=0o755)
+        alias = self.root / "alias"
+        alias.symlink_to(target, target_is_directory=True)
+        with self.assertRaises(OSError):
+            r._prepare_private_directory(alias)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+
+    def test_existing_state_file_symlink_is_blocked(self):
+        target = self.root / "other"
+        target.write_text("preserve")
+        (self.root / "supervisor.sqlite3").symlink_to(target)
+        with self.assertRaisesRegex(r.RuntimeBlocked, "UNSAFE_STATE_FILE"):
+            r._state_files(self.root)
+        self.assertEqual(target.read_text(), "preserve")
+
+    def test_eda_is_opened_only_if_needed_and_ready_is_rechecked(self):
+        cli = Path("/Applications/Test.app/Contents/MacOS/Test")
+        with patch.object(r, "run_readonly_operation", return_value={}), \
+             patch.object(r, "bridge_health", side_effect=["healthy", "degraded", "degraded", "healthy"]), \
+             patch.object(r.subprocess, "run", return_value=Mock(returncode=0)) as launch, \
+             patch.object(r.time, "sleep"):
+            self.assertEqual(r._ensure_bridge(cli, prepare_local=True), "healthy")
+            launch.assert_not_called()
+            self.assertEqual(r._ensure_bridge(cli, prepare_local=True), "healthy_after_open")
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.args[0], ["/usr/bin/open", "-g", "-a", "/Applications/Test.app"])
+
+    def test_eda_open_error_and_bounded_wait(self):
+        cli = Path("/Applications/Test.app/Contents/MacOS/Test")
+        with patch.object(r, "run_readonly_operation", return_value={}), \
+             patch.object(r, "bridge_health", return_value="degraded"), \
+             patch.object(r.subprocess, "run", return_value=Mock(returncode=1)) as launch, \
+             patch.object(r.time, "sleep") as pause:
+            with self.assertRaisesRegex(r.RuntimeBlocked, "EDA_BRIDGE"):
+                r._ensure_bridge(cli, prepare_local=False)
+            launch.assert_not_called()
+            with self.assertRaisesRegex(r.RuntimeBlocked, "EDA_LAUNCH"):
+                r._ensure_bridge(cli, prepare_local=True)
+            launch.return_value = Mock(returncode=0)
+            with self.assertRaisesRegex(r.RuntimeBlocked, "EDA_BRIDGE"):
+                r._ensure_bridge(cli, prepare_local=True)
+            self.assertEqual(pause.call_count, 4)
