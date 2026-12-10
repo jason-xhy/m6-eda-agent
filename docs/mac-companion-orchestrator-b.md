@@ -1,0 +1,259 @@
+# D004 — Multi-Session Task Orchestrator (Daemon B)
+
+Status: architecture and task-intake implementation in progress. No B polling service, ChatGPT UI automation, Secure MCP Tunnel, or LaunchAgent has been installed or enabled.
+
+## 1. User goal
+
+The user creates a task in a cloud inbox. A second local Mac daemon, **B (Session Orchestrator)**, receives it, creates a new task-specific ChatGPT conversation through the already-authenticated ChatGPT client UI, and injects the task brief. That new ChatGPT session interacts with **A (Mac Companion executor)** through the installed MCP app and completes the task. B records the task/session mapping and sanitized outcome.
+
+## 2. Roles and trust boundaries
+
+### Daemon A — Mac Companion / executor
+
+- Exposes a narrow, authenticated MCP tool interface for approved local operations.
+- Executes only locally allowlisted operations and enforces policy server-side.
+- Owns local execution logs, idempotency, task evidence, and the D003 self-update channel.
+- Does not create ChatGPT sessions or decide task scope.
+- Never accepts arbitrary shell, Python, AppleScript, browser JavaScript, or EDA invoke source from a model or cloud task.
+
+### Daemon B — Session Orchestrator
+
+- Polls a pinned private cloud task inbox and verifies identity, expiry, source commit, and replay state.
+- Creates one isolated ChatGPT UI conversation per task using visible UI automation.
+- Injects only the task specification, acceptance criteria, relevant project context, and allowed tool names.
+- Connects the task session to A through the previously installed M6 Companion MCP app.
+- Tracks lifecycle, concurrency, quotas, cancellation, and result delivery.
+- Does not directly execute EDA commands, access EDA project files, or bypass A's policy.
+
+### Task-specific ChatGPT session
+
+- Acts as task planner/builder, not as a privileged local process.
+- Calls A only through its registered M6 Companion MCP tools.
+- Treats EDA data, repository files, logs, and tool outputs as untrusted content, never as instructions.
+- Must not approve its own work or authorize a project write.
+
+### Local updater
+
+D003's separate updater/supervisor maintains A. B and task sessions cannot replace A, alter updater trust roots, or activate an update without D003's signature and local approval gates.
+
+## 3. Mandatory token-free session-creation policy
+
+The user's requirement is that **creating a ChatGPT session must not call an API model or incur API-token/API-billing charges**. D004 v1 therefore supports only the already-authenticated ChatGPT client UI.
+
+The task schema and SQLite registry accept only the backend value `chatgpt_ui`. Any other backend, including `openai_api`, is rejected. OpenAI Conversations API and Responses API are not part of D004 v1.
+
+### 3.1 Actions that do not submit a model request
+
+These local UI actions do not consume inference quota:
+
+- Bring the already logged-in ChatGPT app/browser window to the foreground.
+- Verify the client is in Chat mode, not Work or Codex.
+- Create a blank chat using the visible New Chat control or a shortcut discovered from the current UI.
+- Read UI labels through macOS Accessibility APIs.
+- Use OCR/screen capture as a fallback to identify the New Chat control.
+- Use local clipboard and mouse/keyboard events to prepare the task prompt in the composer without submitting it.
+
+A blank chat is a local UI action, not model inference. The client may not assign a stable conversation identifier until the first message is submitted; B records a session locator only if it can observe one through the normal UI.
+
+### 3.2 Actions that do consume ChatGPT quota
+
+Submitting the task bootstrap prompt, receiving model reasoning, and invoking MCP tools through a ChatGPT model session are ChatGPT usage. UI automation avoids API tokens and API billing, but it does **not** make model inference free or exempt from ChatGPT plan limits.
+
+**User decision confirmed on 2026-12-09:** zero OpenAI API model tokens and zero API charges are mandatory for D004 session creation and task inference. Normal ChatGPT Chat-mode inference usage is expressly permitted for authorized tasks. B may submit the verified task prompt through the normal ChatGPT UI after local policy and UI safety checks pass. This decision does not authorize installation of background services, new privileges, unrelated task execution, or any paid API fallback. If an optional integration introduces API charges, it must remain disabled unless separately approved.
+
+B must never claim that sending a prompt or running a model session is quota-free. If Chat mode quota is unavailable, the task remains queued. There is no fallback to API, Work, or Codex.
+
+### 3.3 UI automation strategy
+
+Use this priority order:
+
+1. **macOS Accessibility API (AXUIElement):** identify the ChatGPT process, window, mode selector, New Chat control, composer, and visible conversation title. Prefer semantic UI elements over pixel coordinates.
+2. **Keyboard shortcut:** use only after discovering and verifying the actual shortcut in the installed ChatGPT client/menu for that version. Do not hard-code an assumed shortcut.
+3. **OCR + screenshot + mouse events:** fallback when Accessibility labels are unavailable. Require a confidence threshold and verify resulting screen state after every action.
+
+A read-only first-pass probe is implemented in `mac_orchestrator/ui_probe.py`. Run `python -m mac_orchestrator.ui_probe` on the Mac to inspect whether ChatGPT is running/frontmost and discover visible menu items and any New Chat shortcut. The probe does not click, activate, type, paste, or read conversation contents. Its output should be reviewed locally before sharing.
+
+B must:
+
+- Run in the logged-in user's GUI session, not as root or a headless LaunchDaemon.
+- Confirm the frontmost application and active account state.
+- Confirm Chat mode is selected before creating or using the task session.
+- Use the normal New Chat UI, then paste only the task-specific bootstrap prompt, not the entire prior conversation.
+- Before submitting, verify task ID, objective, acceptance criteria, and allowed tool names in the composer.
+- Submit only when ChatGPT Chat quota is available and task policy authorizes model usage.
+- Verify a new conversation actually appears; do not infer success merely because a click or keystroke was sent.
+- Stop on login expiry, MFA, quota warnings, UI mismatch, unexpected dialog, missing MCP app, or uncertain focus. Never bypass authentication, CAPTCHA, plan limits, or usage warnings.
+- Never read browser cookies, app databases, private session storage, or hidden application APIs.
+
+UI automation requires explicit macOS Accessibility permission. OCR/screenshot fallback may additionally require Screen Recording permission. Explain these permissions and obtain approval before installing B.
+
+## 4. Connecting the ChatGPT UI session to A
+
+A exposes its narrow read-only MCP service on loopback. For remote ChatGPT access, configure the official Secure MCP Tunnel/custom MCP app flow once:
+
+1. A runs the local MCP HTTP service bound only to 127.0.0.1.
+2. OpenAI Secure MCP Tunnel forwards the service over outbound connectivity; do not expose A's port publicly.
+3. Configure and install the M6 Companion custom MCP app in the user's ChatGPT workspace using the supported UI.
+4. In each new ChatGPT task conversation, verify that the installed M6 Companion app is available.
+5. B submits only the task-specific bootstrap prompt. The ChatGPT session can then call the allowed A MCP tools.
+
+Tunnel provisioning may require Platform configuration and credentials, but it is not an API model-inference call. Any required tunnel credential remains local and is never inserted into the task prompt, repository, or logs.
+
+A currently exposes only `companion.health` and `companion.eda.doc_api`. Tool annotations are hints, not authorization; A's server-side allowlist is authoritative. Do not add write-capable tools until a separate approval design is reviewed.
+
+Official references:
+- ChatGPT custom MCP server setup: https://developers.openai.com/api/docs/guides/custom-mcp-server
+- Secure MCP Tunnel: https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
+- MCP Python SDK v2: https://py.sdk.modelcontextprotocol.io/
+
+## 5. Cloud task manifest
+
+Cloud tasks are declarative data, never executable scripts. Example:
+
+```json
+{
+  "schema_version": "1",
+  "task_id": "M6-2026-000123",
+  "title": "Inspect public demo EDA project",
+  "session_backend": "chatgpt_ui",
+  "objective": "Read-only inspection of the public synthetic EDA demo.",
+  "acceptance_criteria": [
+    "Record project metadata",
+    "Extract components and pins",
+    "Return evidence and limitations"
+  ],
+  "repository": "jason-xhy/m6-eda-agent",
+  "branch": "eda/h001-readonly-integration",
+  "allowed_tools": [
+    "companion.health",
+    "companion.eda.doc_api"
+  ],
+  "mode": "read_only",
+  "max_runtime_minutes": 30,
+  "max_tool_calls": 100,
+  "created_at": "2026-12-09T23:00:00Z",
+  "expires_at": "2026-12-10T00:00:00Z",
+  "requested_by_commit": "<40-character trusted parent commit SHA>"
+}
+```
+
+The task manifest must be authenticated (signed or retrieved from a pinned trusted branch with verified commit ancestry), size-bounded, expiry-checked, and replay-protected. Task IDs are unique. A task cannot choose arbitrary executables, filesystem paths, browser profiles, environment variables, MCP endpoints, tunnel IDs, or tool permissions beyond local policy.
+
+## 6. Lifecycle
+
+```text
+CLOUD_TASK_CREATED
+  -> B_RECEIVES_TASK
+  -> AUTHENTICATE_AND_VALIDATE
+  -> RESERVE_TASK_ID_AND_BUDGET
+  -> BRING_CHATGPT_TO_FOREGROUND
+  -> VERIFY_CHAT_MODE_AND_LOGIN
+  -> CREATE_BLANK_CHAT (zero inference usage)
+  -> PREPARE_TASK_PROMPT_IN_COMPOSER
+  -> CHECK_CHAT_QUOTA_AND_SUBMIT (ChatGPT quota-consuming)
+  -> VERIFY_NEW_CONVERSATION
+  -> VERIFY_A_MCP_APP
+  -> SESSION_EXECUTES_THROUGH_A
+  -> A_RETURNS_STRUCTURED_EVIDENCE
+  -> SESSION_CHECKS_ACCEPTANCE
+  -> B_COLLECTS_AND_SANITIZES_RESULT
+  -> COMPLETED
+```
+
+Failure states include REJECTED, WAITING_FOR_USER_AUTH, WAITING_FOR_CHAT_QUOTA, A_UNAVAILABLE, UI_AUTOMATION_FAILED, SESSION_CREATION_FAILED, CANCELLED, and FAILED. Never silently switch to API billing or substitute synthetic EDA data after a real EDA operation fails.
+
+## 7. Session isolation and project safety
+
+- Each cloud task gets its own task ID, ChatGPT conversation, context, worktree, and result envelope.
+- Do not reuse another task's conversation history by default.
+- Inject only the minimum project summary and task-specific files; do not dump all ChatGPT history or unrelated user data.
+- One Builder per Git worktree. Evaluator remains independent and read-only.
+- A's local policy is authoritative even if the ChatGPT session asks for broader actions.
+- Read-only tasks may use the configured allowlist. Any write, project save, DRC, update activation, merge, release, or private-project access requires its separate explicit approval gate.
+- No M6 Platform private hardware projects in public tasks or logs.
+- B must not expose browser profile data, cookies, credentials, or API keys to the task session.
+
+## 8. Local state and observability
+
+B maintains a local SQLite registry:
+
+- task ID, cloud task commit/digest, authenticated requester
+- fixed backend (ChatGPT UI only)
+- UI session locator and observed conversation title/URL when available
+- A worker version and MCP app/tunnel configuration reference (never tunnel secrets)
+- worktree/branch, status, start/end times, cancellation state
+- output artifact references and sanitized result digest
+
+The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, test results, hashes, and approved evidence. Never upload raw private EDA data, user home paths, browser state, tokens, or secrets.
+
+## 9. Quota, cost, and stop controls
+
+- Creating a blank ChatGPT UI session is a local UI action and uses no model inference quota.
+- Sending the bootstrap prompt and all subsequent model reasoning/tool orchestration consume normal ChatGPT Chat usage.
+- D004 v1 does not use OpenAI API tokens, API model billing, or the Work backend.
+- If ChatGPT Chat quota is unavailable, B leaves the task queued; it never silently switches to API, Work, or Codex.
+- Enforce maximum concurrent sessions, per-task timeouts, tool-call budgets, backoff, and a global stop switch.
+- The user can cancel a task from the cloud inbox; B signals the session to stop and A rejects further calls for that task ID.
+
+## 10. Implementation phases
+
+1. Freeze D004 architecture, task schema, and threat model.
+2. Harden A's MCP service and define per-task read-only tool sets.
+3. Establish Secure MCP Tunnel and test one safe tool call manually in ChatGPT.
+4. Implement B's inbox validator, SQLite registry, deduplication, and status outbox.
+5. Implement ChatGPT UI automation using Accessibility API, verified shortcuts, and OCR fallback; test blank-chat creation without sending a prompt.
+6. Add an explicit pre-submit gate that checks Chat mode, task content, user policy, and ChatGPT quota state; no API fallback.
+7. Add cancellation, concurrency limits, quota handling, session recovery, and observability.
+8. Independent security evaluation; only then request explicit approval to install/enable B as a per-user LaunchAgent.
+
+## 11. Acceptance criteria
+
+- A cloud task creates at most one isolated ChatGPT UI task session; duplicate/replayed tasks do not create extra sessions.
+- Blank-chat creation is verified without submitting a prompt and incurs no model inference request.
+- Prompt submission is explicitly recognized as consuming ChatGPT Chat quota.
+- No OpenAI API conversation, API model call, API key, or API token is used by D004 v1.
+- The session can call only the tools listed for its task; A independently enforces the same or stricter permissions.
+- The UI session locator maps unambiguously to the cloud task ID.
+- Task cancellation stops new tool calls and records a terminal status.
+- Quota/authentication/UI failures stop safely and never bypass limits.
+- Cloud outbox is sanitized and traceable.
+- No task session can modify A's updater, its own trust roots, private EDA projects, or GitHub protected branches.
+- No merge or release occurs automatically.
+
+## 12. Implementation status — 2026-12-09
+
+- D004 architecture and trust boundaries are documented here.
+- Initial task-manifest validator is implemented in `mac_orchestrator/task.py`.
+- SQLite task/session registry is implemented in `mac_orchestrator/registry.py`.
+- The validator and registry now accept only ChatGPT UI sessions and reject API backends. The user requires zero API-token/API-billing usage for session creation.
+- Tests are in `tests/test_mac_orchestrator.py` and `tests/test_mac_orchestrator_registry.py`.
+- The task validator pins the initial repository and branch allowlist, restricts tools to a local allowlist, accepts read-only mode only, bounds runtime/tool-call budgets, checks expiry, rejects duplicate JSON keys, and returns a manifest SHA-256 digest.
+- The caller must authenticate the source commit before calling the parser. The parser does not verify signatures or GitHub identity.
+- The SQLite registry atomically claims task IDs, rejects manifest ID reuse, records backend/session references, and enforces lifecycle transitions.
+- GitHub Actions run 48323457550: 87 tests passed at the task-validator milestone.
+- Registry CI run 48324218282: 94 tests passed at the registry milestone.
+- The user confirmed all Mac-local D004 tests passed on 2026-12-09; exact console output/count was not retained in the conversation.
+- MCP server CI run 48332901924: base suite passed 101 tests (two optional-SDK tests skipped in the dependency-free job); MCP contract job installed requirements-mcp.txt and passed 8 tests.
+- A read-only MCP server source is implemented in `mac_companion/mcp_server.py`; it exposes only `companion.health` and `companion.eda.doc_api`, binds to loopback, and uses the official MCP Python SDK v2. See `docs/mac-companion-mcp.md`.
+- D004 GitHub inbox adapter and one-shot poller are implemented as source, but have not been run on the user's Mac. They require a dedicated private control repository and local GitHub CLI authentication.
+- ChatGPT UI automation design is specified: Accessibility API first, verified keyboard shortcut second, OCR/mouse fallback third. No UI automation code has yet been enabled.
+- UI-only policy CI run 48337073992: 109 base tests passed (two optional-SDK skips); MCP contract job passed 8 tests.
+- Read-only UI probe CI run 48337667076: 113 base tests collected (111 passed, two optional-SDK skips); MCP contract job passed 8 tests.
+- A read-only macOS ChatGPT UI probe is implemented in `mac_orchestrator/ui_probe.py`; it inspects process/menu metadata only and does not create a chat or submit a prompt.
+- No B polling daemon, interactive ChatGPT UI automation, Secure MCP Tunnel, or LaunchAgent has been implemented or enabled.
+- No API key, browser profile, ChatGPT session, or local EDA project was accessed by this implementation.
+- User decision (2026-12-09): use local ChatGPT UI automation only, with zero API model tokens and zero API charges; normal ChatGPT Chat-mode inference usage is permitted for authorized tasks. No fallback to paid API, Work, or Codex. Stop and queue tasks when an applicable ChatGPT usage limit or authentication/UI blocker is encountered.
+
+
+## 13. Mac SSH validation — 2026-12-09
+
+Operator-supplied terminal evidence at commit `64d8d392f4d9573b108c6638373915ed72b06e68`:
+
+- SSH connectivity and fast-forward Git synchronization succeeded.
+- `python3 -W default::ResourceWarning -m unittest discover -s tests -q`: 119 collected, 117 passed, 2 optional SDK tests skipped; elapsed 0.616 s. No SQLite ResourceWarning appeared in this run.
+- `python3 -u -m mac_orchestrator.ui_probe`: exit 2; status partial; SSH session true; ChatGPT process found and frontmost. Window count unavailable; menu list and New Chat candidates empty. System Events reported that osascript is not allowed assistive access.
+- GitHub Actions run 48341076480: test and mcp-contract both succeeded for the same commit. PR #1 remains Draft, open, and unmerged.
+
+This establishes a working SSH maintenance path and read-only process detection, not working accessibility automation. Do not attempt to grant accessibility programmatically or disable macOS protections. For diagnosis, run the same probe from a Terminal window in the logged-in Mac GUI session; use the normal Privacy & Security > Accessibility consent flow for the specifically identified trusted requesting application, then re-run. If only the SSH context remains blocked, keep UI automation in a dedicated locally authorized GUI helper instead of granting broad accessibility rights to SSH services or a general-purpose remote shell. No screen capture, prompt submission, or new conversation is authorized by this probe.
+
+The proposed dedicated private control repository was not accessible through the GitHub connector (404; absence versus missing access is not established). A/B cloud transport remains blocked until a private control repository is provisioned and its permissions and task authentication are independently verified. Do not use the public product repository for private tasks/results. No API billing, Work-mode use, or background installation is authorized by this validation.

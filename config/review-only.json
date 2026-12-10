@@ -1,0 +1,8 @@
+{
+  "schema": "m6-policy-v1",
+  "allowed_tools": [
+    "audit",
+    "connectivity"
+  ],
+  "max_steps": 5
+}

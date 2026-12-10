@@ -62,8 +62,8 @@ class ChatGPTUIProbeTests(unittest.TestCase):
         lowered = _APPLESCRIPT.lower()
         for forbidden in ("keystroke", "key code", "click ", "set value", "activate", "clipboard"):
             self.assertNotIn(forbidden, lowered)
-        self.assertIn('name of application process whose name is "chatgpt"', lowered)
-        self.assertIn('itemname is "new chat"', lowered)
+        self.assertIn('every application process whose name is "chatgpt"', lowered)
+        self.assertIn('itemname is not missing value and itemname is "new chat"', lowered)
 
     @patch("mac_orchestrator.ui_probe.shutil.which", return_value="/usr/bin/osascript")
     @patch("mac_orchestrator.ui_probe.subprocess.run")

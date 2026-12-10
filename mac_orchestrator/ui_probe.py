@@ -48,7 +48,7 @@ tell application "System Events"
                         end if
                     end repeat
                 on error
-                    set end of linesOut to "new_chat_available=unknown"
+                    return "status=accessibility_error"
                 end try
             end if
         end repeat
