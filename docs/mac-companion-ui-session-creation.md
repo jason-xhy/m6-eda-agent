@@ -67,3 +67,41 @@ GitHub Actions run `48342914054` completed successfully:
 - Both jobs succeeded.
 
 This is CI evidence only. The helper has not yet been run against the user's actual ChatGPT UI. The first local run must be done in the logged-in GUI Terminal, with Chat mode visibly selected, using both explicit confirmation flags. The result `menu_item_clicked` means the accessibility menu action was invoked; the operator must visually verify that a blank chat appeared. No prompt is sent.
+
+## 2026-12-10 — Hardened one-shot smoke entry point
+
+The operator's earlier read-only Accessibility probe is still evidence of
+menu discovery, not of an actual blank chat creation. The updated helper
+requires both explicit boolean confirmations, a non-root local macOS
+console owner, one ChatGPT process/window, and a unique enabled File >
+New Chat menu item. It invokes only the fixed /usr/bin/osascript executable
+and never enters text, submits a message, or uses model APIs.
+
+The output contract now reports schema_version=1 and blank_chat_effect:
+not_started (definite pre-click refusal), requested (menu action returned
+with a single foreground window), or unknown (timeout, process error,
+invalid output, or failed postcondition). Raw stderr and arbitrary output
+fields are not emitted. A requested action is not proof of a blank
+composer, a stable session locator or verified message delivery.
+session_ref_verified and automatic_replay are always false. Do not
+automatically repeat an uncertain action; visually reconcile first.
+
+Use an isolated checkout of the reviewed candidate in the logged-in
+Mac GUI Terminal, with Chat mode visibly selected, to run the same two
+confirmation flags. No pilot restart, database access or launchd changes
+are required. Stop after one invocation and record the bounded JSON and
+whether a blank Chat composer actually appeared. A permission refusal is
+a blocker, not grounds for expanding OS permissions automatically.
+
+F004 local preflight: 13 unit tests and 2 external CLI tests passed on
+Python 3.13.5 in an isolated Linux workspace; all four Python source/test
+blobs were compared to the tested local Git blob hashes. The external
+CLI tests only verify refusal, and subprocess/UI outcomes in the unit
+tests are explicit fixtures. AppleScript syntax and behavior require
+actual macOS execution. Full hosted CI evidence is separate.
+
+F005 Builder review: the patch stays in the existing UI adapter boundary
+and its tests. It adds no dependency, cross-layer imports, state store,
+network interface, installation, live sender, or authorization for model
+calls. Operator confirmation and execution observations remain distinct.
+No independent Evaluator acceptance or Mac smoke result is claimed.

@@ -1,32 +1,43 @@
-"""Explicit one-shot creation of a blank ChatGPT chat via the visible macOS UI.
+"""Operator-confirmed one-shot blank ChatGPT UI smoke test; never sends text.
 
-This does not submit a prompt or call a model. It must run in the logged-in GUI
-session, not over SSH. The user must confirm Chat mode before the first smoke
-test. The operation only activates ChatGPT and clicks File > New Chat.
+The returned observation is evidence about a menu action, not a verified chat
+ID or an autonomous sender. Timeout or invalid postconditions forbid replay.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
-import shutil
 import subprocess
+import sys
+from pathlib import Path
 
 
+_OSASCRIPT = Path('/usr/bin/osascript')
 _APPLESCRIPT = r'''
 tell application "System Events"
     set matchingProcesses to every application process whose name is "ChatGPT"
     if (count of matchingProcesses) is not 1 then
         return "status=chatgpt_process_not_unique"
     end if
-
     set p to item 1 of matchingProcesses
+    if (count of windows of p) is not 1 then
+        return "status=window_not_unique"
+    end if
     set frontmost of p to true
     delay 0.3
-
+    if (frontmost of p) is false then
+        return "status=foreground_unconfirmed"
+    end if
     tell p
-        set fileMenuBarItem to first menu bar item of menu bar 1 whose name is "File"
-        set fileMenu to menu 1 of fileMenuBarItem
+        if (count of windows) is not 1 then
+            return "status=window_not_unique"
+        end if
+        set fileItems to every menu bar item of menu bar 1 whose name is "File"
+        if (count of fileItems) is not 1 then
+            return "status=file_menu_not_unique"
+        end if
+        set fileMenu to menu 1 of item 1 of fileItems
         set newChatItems to every menu item of fileMenu whose name is "New Chat"
         if (count of newChatItems) is not 1 then
             return "status=new_chat_menu_item_not_unique"
@@ -35,97 +46,111 @@ tell application "System Events"
         if (enabled of newChatItem) is false then
             return "status=new_chat_menu_item_disabled"
         end if
+        if (frontmost of p) is false then
+            return "status=foreground_unconfirmed"
+        end if
         click newChatItem
     end tell
-
     delay 0.8
-    set activeNow to frontmost of p
-    set windowCountNow to count of windows of p
-    return "status=menu_item_clicked" & linefeed & "chatgpt_frontmost=" & (activeNow as text) & linefeed & "window_count=" & (windowCountNow as text)
+    return "status=menu_item_clicked" & linefeed & "chatgpt_frontmost=" & (frontmost of p as text) & linefeed & "window_count=" & ((count of windows of p) as text)
 end tell
 '''
+
+_NO_CLICK = frozenset(("chatgpt_process_not_unique", "window_not_unique",
+                      "foreground_unconfirmed", "file_menu_not_unique",
+                      "new_chat_menu_item_not_unique", "new_chat_menu_item_disabled"))
+
+
+def _result(status: str, effect: str = "not_started", **extra) -> dict:
+    return {"schema_version": "1", "status": status, "blank_chat_effect": effect,
+            "prompt_submitted": False, "model_request_sent": False, "api_call_made": False,
+            "session_ref_verified": False, "automatic_replay": False, **extra}
+
+
+def _local_gui() -> bool:
+    if (sys.platform != "darwin" or os.getuid() == 0
+            or os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY")):
+        return False
+    try:
+        return os.stat("/dev/console").st_uid == os.getuid()
+    except OSError:
+        return False
+
+
+def _parse_result(stdout: str) -> dict:
+    if not isinstance(stdout, str) or len(stdout) > 512:
+        return _result("invalid_output", "unknown")
+    values = {}
+    for line in stdout.splitlines():
+        key, sep, value = line.partition("=")
+        if (not sep or key in values or key not in
+                ("status", "chatgpt_frontmost", "window_count")):
+            return _result("invalid_output", "unknown")
+        values[key] = value
+    status = values.get("status")
+    if status in _NO_CLICK and set(values) == {"status"}:
+        return _result(status)
+    if status != "menu_item_clicked" or set(values) != {"status", "chatgpt_frontmost", "window_count"}:
+        return _result("invalid_output", "unknown")
+    if values["chatgpt_frontmost"] not in ("true", "false"):
+        return _result("invalid_output", "unknown")
+    raw_count = values["window_count"]
+    if not raw_count.isascii() or not raw_count.isdecimal() or len(raw_count) > 2:
+        return _result("invalid_output", "unknown")
+    count = int(raw_count)
+    if count > 64:
+        return _result("invalid_output", "unknown")
+    if values["chatgpt_frontmost"] != "true" or count != 1:
+        return _result("postcondition_unverified", "unknown", window_count=count,
+                       chatgpt_frontmost=values["chatgpt_frontmost"] == "true")
+    return _result("menu_item_clicked", "requested", blank_chat_requested=True,
+                   window_count=count, chatgpt_frontmost=True)
 
 
 def create_blank_chat(*, confirmed: bool = False,
                       chat_mode_confirmed: bool = False,
                       timeout: int = 8) -> dict:
-    """Create a blank chat only; never enters or submits any prompt."""
-    if not confirmed:
-        return {"status": "confirmation_required", "model_request_sent": False}
-    if not chat_mode_confirmed:
-        return {"status": "chat_mode_confirmation_required", "model_request_sent": False}
-    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
-        return {
-            "status": "gui_session_required",
-            "error": "Run this helper in a local Terminal window in the logged-in macOS GUI session.",
-            "model_request_sent": False,
-        }
+    """One local action after explicit operator confirmation of the Chat mode.
+
+    Never infers mode, a stable conversation locator or an empty composer from
+    a menu click. The operator must visually confirm the blank chat afterward.
+    """
+    if confirmed is not True:
+        return _result("confirmation_required")
+    if chat_mode_confirmed is not True:
+        return _result("chat_mode_confirmation_required")
+    if not _local_gui():
+        return _result("gui_session_required")
     if type(timeout) is not int or not 1 <= timeout <= 15:
-        return {"status": "invalid_timeout", "model_request_sent": False}
-    osascript = shutil.which("osascript")
-    if not osascript:
-        return {"status": "unavailable", "error": "osascript not found", "model_request_sent": False}
+        return _result("invalid_timeout")
+    if not _OSASCRIPT.is_file() or not os.access(_OSASCRIPT, os.X_OK):
+        return _result("unavailable")
     try:
-        result = subprocess.run(
-            [osascript, "-e", _APPLESCRIPT],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-            shell=False,
-            cwd="/",
-            env={k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL") if k in os.environ},
+        completed = subprocess.run(
+            [str(_OSASCRIPT), "-e", _APPLESCRIPT], capture_output=True, text=True,
+            timeout=timeout, check=False, shell=False, cwd="/",
+            env={k: os.environ[k] for k in ("HOME", "LANG", "LC_ALL") if k in os.environ},
         )
     except subprocess.TimeoutExpired:
-        return {"status": "timeout", "model_request_sent": False}
+        return _result("timeout", "unknown")
     except OSError:
-        return {"status": "unavailable", "error": "Unable to start osascript", "model_request_sent": False}
-
-    if result.returncode != 0:
-        message = (result.stderr or "System Events could not operate the ChatGPT UI").strip()
-        return {
-            "status": "permission_or_ui_error",
-            "error": message[:500],
-            "model_request_sent": False,
-        }
-    values = {}
-    for line in (result.stdout or "").splitlines():
-        if "=" in line:
-            key, value = line.split("=", 1)
-            values[key] = value
-    if values.get("status") != "menu_item_clicked":
-        return {
-            "status": values.get("status", "invalid_output"),
-            "model_request_sent": False,
-        }
-    try:
-        window_count = int(values.get("window_count", ""))
-    except ValueError:
-        window_count = None
-    return {
-        "status": "menu_item_clicked",
-        "chatgpt_frontmost": values.get("chatgpt_frontmost") == "true",
-        "window_count": window_count,
-        "blank_chat_requested": True,
-        "prompt_submitted": False,
-        "model_request_sent": False,
-        "api_call_made": False,
-    }
+        return _result("launch_error", "unknown")
+    except UnicodeError:
+        return _result("invalid_output", "unknown")
+    if completed.returncode != 0:
+        # A nonzero exit can happen after the click. Never echo raw stderr.
+        return _result("permission_or_ui_error", "unknown")
+    return _parse_result(completed.stdout)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Create a blank ChatGPT chat through the visible macOS UI; no prompt is submitted."
-    )
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--confirm", action="store_true",
-                        help="confirm that creating one blank chat is intended")
+                        help="confirm one blank chat menu action")
     parser.add_argument("--chat-mode-confirmed", action="store_true",
-                        help="confirm Chat mode (not Work/Codex) is selected in ChatGPT")
+                        help="operator has visually selected Chat, not Work or Codex")
     args = parser.parse_args()
-    result = create_blank_chat(
-        confirmed=args.confirm,
-        chat_mode_confirmed=args.chat_mode_confirmed,
-    )
+    result = create_blank_chat(confirmed=args.confirm, chat_mode_confirmed=args.chat_mode_confirmed)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2), flush=True)
     return 0 if result["status"] == "menu_item_clicked" else 2
 
