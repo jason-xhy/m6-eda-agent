@@ -93,6 +93,7 @@ class LocalRuntimeTests(unittest.TestCase):
             self.assertIs(a.call_args.kwargs["stop"], stop)
             jobs["daemon-b"]()
             self.assertEqual(b.call_args.kwargs["supervisor_db"], self.root / "supervisor.sqlite3")
+            self.assertEqual(b.call_args.kwargs["delivery_db"], self.root / "delivery.sqlite3")
             self.assertIs(b.call_args.kwargs["stop"], stop)
 
     def test_preflight_refuses_nonmac_root_ssh_and_unavailable_tools(self):

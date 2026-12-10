@@ -327,7 +327,8 @@ def _workers(root, stop):
             root / "cloud-probe", interval=30, max_tasks=10,
             supervisor_db=supervisor_db, stop=stop),
         "daemon-b": lambda: orchestrator_daemon.run_forever(
-            supervisor_db=supervisor_db, interval=30, max_interval=300, stop=stop),
+            supervisor_db=supervisor_db, delivery_db=delivery_db,
+            interval=30, max_interval=300, stop=stop),
     }
 
 
@@ -399,7 +400,7 @@ def main():
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: stop.set())
         print(json.dumps({"status": "starting", "scope": "read_only",
-                          "workers": ["daemon-a", "watchdog", "status-sync"],
+                          "workers": ["daemon-a", "daemon-b", "watchdog", "status-sync"],
                           "checks": checks, "model_dispatch": False,
                           "persistent_install": False}), flush=True)
         code = run_foreground(root, stop)

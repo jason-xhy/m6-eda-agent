@@ -76,8 +76,8 @@ def enqueue_ready_task(supervisor_db: Path, delivery_db: Path, *,
     task = get_task(supervisor_db, task_id, include_payload=True)
     if task is None:
         raise SupervisorError("unknown task_id")
-    if task["status"] != "ready":
-        raise SupervisorError("only ready tasks can be queued for ChatGPT")
+    if task["status"] != "ready" or task["attempt_count"] != 0:
+        raise SupervisorError("only ready first-attempt tasks can be queued for ChatGPT")
     if task["requires_approval"] and not task["approved_by"]:
         raise SupervisorError("task approval is required before ChatGPT dispatch")
     prompt = build_chat_prompt(task)

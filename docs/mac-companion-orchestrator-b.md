@@ -263,3 +263,45 @@ Operator-supplied terminal evidence at commit `64d8d392f4d9573b108c6638373915ed7
 This establishes a working SSH maintenance path and read-only process detection, not working accessibility automation. Do not attempt to grant accessibility programmatically or disable macOS protections. For diagnosis, run the same probe from a Terminal window in the logged-in Mac GUI session; use the normal Privacy & Security > Accessibility consent flow for the specifically identified trusted requesting application, then re-run. If only the SSH context remains blocked, keep UI automation in a dedicated locally authorized GUI helper instead of granting broad accessibility rights to SSH services or a general-purpose remote shell. No screen capture, prompt submission, or new conversation is authorized by this probe.
 
 The proposed dedicated private control repository was not accessible through the GitHub connector (404; absence versus missing access is not established). A/B cloud transport remains blocked until a private control repository is provisioned and its permissions and task authentication are independently verified. Do not use the public product repository for private tasks/results. No API billing, Work-mode use, or background installation is authorized by this validation.
+
+
+## 14. Mainline priority — 2026-12-10
+
+The user has prioritized the standalone autonomous engineering loop over a
+cross-device global coordinator. Retain the existing Mac-local F003 authority,
+F002 delivery ownership, and local single-instance lock. Defer distributed
+leases, cross-device execution attribution and other coordination optimizations.
+Do not weaken F004 or F005, or re-enable the paused ChatGPT scheduled automation.
+
+### Intake-to-bootstrap queue preparation
+
+The foreground runner supplies B with the same supervisor and delivery database
+paths used by Watchdog. After a successful, authenticated and schema-validated
+inbox poll, B prepares only newly imported or re-observed first-attempt ready
+tasks. It rechecks the stored manifest/source commit, task state and payload
+integrity. Repeated polls reuse the existing F002 message ID. Already delivered
+or ambiguous messages are not reset or automatically replayed. Malformed receipt
+batches fail before queue writes; expected per-task preparation errors are
+isolated, counted and reported without exposing the prompt or local paths.
+
+Queue preparation is not a task claim, permission to send, successful message
+delivery or a running ChatGPT session. F003 still owns task transitions and F002
+still owns delivery. Because the stores are separate, the eventual sender must
+revalidate the authenticated current task and manifest expiry, approval, lease
+and UI mode immediately before the side effect. A cancelled or changed task
+must not be sent just because an earlier snapshot prepared a message. A
+non-first attempt needs the future explicit resume/reconciliation path, not
+another bootstrap message.
+
+Acceptance cases include real disposable F003/F002 stores, repeated intake,
+stale observations after cancellation, ambiguous delivery quarantine, one bad
+task alongside a valid task, malformed/duplicate observations, failure
+redaction, unsuccessful intake and shutdown before preparation. No live
+GitHub inbox, Mac GUI action, model request or arbitrary code execution is
+part of these offline tests.
+
+The next mainline work is the actual Mac session smoke test, a safe verified
+session/send adapter and its F002/F003 integration, then bounded Builder
+execution and independent Evaluator acceptance. Existing UI-only inference
+and no-API/no-Work/no-Codex constraints remain in force. This candidate does
+not authorize installation, automatic deployment or a remote SSH operation.
