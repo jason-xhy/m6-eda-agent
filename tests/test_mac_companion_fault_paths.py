@@ -66,7 +66,7 @@ class FaultPathTests(unittest.TestCase):
     def test_unknown_delivery_cannot_be_acknowledged_without_reconciliation(self):
         self.scan()
         with self.assertRaises(delivery.DeliveryError):
-            delivery.acknowledge(self.messages, message_id="FAULT-MSG",
+            delivery.acknowledge(self.messages, message_id="FAULT-MSG", attempt=1,
                                  receipt="chat:late", now=131)
         self.assertEqual(delivery.get_delivery(self.messages, "FAULT-MSG")["status"], "unknown")
 

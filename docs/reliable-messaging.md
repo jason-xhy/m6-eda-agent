@@ -117,3 +117,24 @@ the loop's existing failure handling. Tests inject an initial failed upload,
 successful recovery, and an inbox outage, then verify the next poll does not
 execute or publish the same task again. No live Mac or GitHub write is used
 by the test.
+
+
+### Attempt fencing for B's future sender
+
+Every send claim already increments the durable attempt number. Sender-side
+acknowledge, retry_definite_failure and mark_ambiguous now require that
+exact attempt and an unexpired lease; a late action from an older or expired
+send cannot mutate a newer send. Duplicate ACK is idempotent only for the
+same delivered attempt and receipt. resolve_unknown also requires the
+specific quarantined attempt, so old reconciliation cannot resolve a new
+ambiguous outcome. Existing SQLite schema is preserved. This is local
+state fencing, not a capability token, authenticated sender identity or
+proof of remote delivery. The trusted B adapter still must stop touching the
+UI after lease loss and actually verify the target conversation before
+asserting non-delivery/receipt. No live UI sender or model call is added.
+
+The change is intentionally incompatible with legacy send mutation calls
+that omit attempt; current production A and watchdog do not call these
+mutation functions, and no B sender is installed. New public-API black-box
+and white-box tests exercise stale ACKs, retries, expired leases and late
+reconciliation. No restart of the running Mac pilot is required.

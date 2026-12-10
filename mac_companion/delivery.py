@@ -106,7 +106,10 @@ def enqueue(path: Path, *, message_id: str, transport: str,
 
 def claim_next(path: Path, *, transport: str, now: float | None = None,
                lease_seconds: int = 60) -> dict | None:
-    """Atomically claim one due message. Expired sends become unknown, never auto-replayed."""
+    """Atomically claim a due message and return its monotonic fencing attempt.
+
+    Watchdog recovery quarantines expired sending rows; claiming never replays them.
+    """
     if not isinstance(transport, str) or not _TRANSPORT.fullmatch(transport):
         raise DeliveryError("invalid transport")
     if type(lease_seconds) is not int or not 5 <= lease_seconds <= 3600:
@@ -150,26 +153,43 @@ def claim_next(path: Path, *, transport: str, now: float | None = None,
         }
 
 
-def acknowledge(path: Path, *, message_id: str, receipt: str,
+def _validate_attempt(attempt: int) -> None:
+    if type(attempt) is not int or not 1 <= attempt < 2**63:
+        raise DeliveryError("invalid delivery attempt")
+
+
+def _active_attempt(current: int, expected: int, lease_until: float | None,
+                    stamp: float) -> None:
+    if current != expected:
+        raise DeliveryError("stale delivery attempt")
+    if lease_until is None or lease_until <= stamp:
+        raise DeliveryError("delivery lease expired; reconcile before changing state")
+
+
+def acknowledge(path: Path, *, message_id: str, attempt: int, receipt: str,
                 now: float | None = None) -> None:
-    """Record a positive remote acknowledgement; duplicate identical ACKs are safe."""
+    """Record a receipt for the current unexpired send; exact ACK replay is safe."""
+    _validate_attempt(attempt)
     if not isinstance(receipt, str) or not _RECEIPT.fullmatch(receipt):
         raise DeliveryError("invalid delivery receipt")
-    stamp = _now(now)
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        stamp = _now(now)
         row = db.execute(
-            "SELECT status, receipt FROM deliveries WHERE message_id=?", (message_id,)
+            "SELECT status, receipt, attempts, lease_until FROM deliveries WHERE message_id=?", (message_id,)
         ).fetchone()
         if row is None:
             raise DeliveryError("unknown message_id")
-        status, old_receipt = row
+        status, old_receipt, current, lease_until = row
+        if current != attempt:
+            raise DeliveryError("stale delivery attempt")
         if status == "delivered":
             if old_receipt != receipt:
                 raise DeliveryError("conflicting delivery receipt")
             return
         if status != "sending":
             raise DeliveryError("message is not awaiting acknowledgement")
+        _active_attempt(current, attempt, lease_until, stamp)
         db.execute(
             """UPDATE deliveries SET status='delivered', receipt=?, lease_until=NULL,
                last_error_code=NULL, updated_at=? WHERE message_id=?""",
@@ -177,10 +197,11 @@ def acknowledge(path: Path, *, message_id: str, receipt: str,
         )
 
 
-def retry_definite_failure(path: Path, *, message_id: str, error_code: str,
+def retry_definite_failure(path: Path, *, message_id: str, attempt: int, error_code: str,
                            now: float | None = None, max_attempts: int = 5,
                            base_delay: int = 2, max_delay: int = 300) -> float | None:
-    """Retry only when the transport proves the message was not accepted."""
+    """Retry only the current unexpired send after proven non-acceptance."""
+    _validate_attempt(attempt)
     if not isinstance(error_code, str) or not _ERROR_CODE.fullmatch(error_code):
         raise DeliveryError("invalid error_code")
     if type(max_attempts) is not int or not 1 <= max_attempts <= 20:
@@ -189,17 +210,18 @@ def retry_definite_failure(path: Path, *, message_id: str, error_code: str,
         raise DeliveryError("base_delay out of range")
     if type(max_delay) is not int or not base_delay <= max_delay <= 86_400:
         raise DeliveryError("max_delay out of range")
-    stamp = _now(now)
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        stamp = _now(now)
         row = db.execute(
-            "SELECT status, attempts FROM deliveries WHERE message_id=?", (message_id,)
+            "SELECT status, attempts, lease_until FROM deliveries WHERE message_id=?", (message_id,)
         ).fetchone()
         if row is None:
             raise DeliveryError("unknown message_id")
-        status, attempts = row
+        status, attempts, lease_until = row
         if status != "sending":
             raise DeliveryError("only a sending message can be retried")
+        _active_attempt(attempts, attempt, lease_until, stamp)
         if attempts >= max_attempts:
             db.execute(
                 """UPDATE deliveries SET status='failed', last_error_code=?,
@@ -217,20 +239,23 @@ def retry_definite_failure(path: Path, *, message_id: str, error_code: str,
         return due
 
 
-def mark_ambiguous(path: Path, *, message_id: str, error_code: str = "ACK_UNKNOWN",
+def mark_ambiguous(path: Path, *, message_id: str, attempt: int, error_code: str = "ACK_UNKNOWN",
                    now: float | None = None) -> None:
-    """Quarantine an uncertain send. It must not be retried without reconciliation."""
+    """Quarantine only the current unexpired send; never automatically replay."""
+    _validate_attempt(attempt)
     if not isinstance(error_code, str) or not _ERROR_CODE.fullmatch(error_code):
         raise DeliveryError("invalid error_code")
-    stamp = _now(now)
     with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        stamp = _now(now)
         cursor = db.execute(
             """UPDATE deliveries SET status='unknown', last_error_code=?,
-               lease_until=NULL, updated_at=? WHERE message_id=? AND status='sending'""",
-            (error_code, stamp, message_id),
+               lease_until=NULL, updated_at=? WHERE message_id=? AND status='sending'
+               AND attempts=? AND lease_until>?""",
+            (error_code, stamp, message_id, attempt, stamp),
         )
         if cursor.rowcount != 1:
-            raise DeliveryError("message is not in sending state")
+            raise DeliveryError("message is not in sending state for this active attempt")
 
 
 def recover_expired_sends(path: Path, *, now: float | None = None) -> list[str]:
@@ -251,9 +276,10 @@ def recover_expired_sends(path: Path, *, now: float | None = None) -> list[str]:
         return ids
 
 
-def resolve_unknown(path: Path, *, message_id: str, delivered: bool,
+def resolve_unknown(path: Path, *, message_id: str, attempt: int, delivered: bool,
                     receipt: str | None = None, now: float | None = None) -> None:
-    """Resolve an ambiguous send only after external/UI reconciliation."""
+    """Resolve the specific ambiguous attempt after external/UI reconciliation."""
+    _validate_attempt(attempt)
     if type(delivered) is not bool:
         raise DeliveryError("delivered must be boolean")
     stamp = _now(now)
@@ -268,11 +294,12 @@ def resolve_unknown(path: Path, *, message_id: str, delivered: bool,
     with closing(_connect(path)) as db, db:
         cursor = db.execute(
             """UPDATE deliveries SET status=?, receipt=?, next_attempt_at=?,
-               last_error_code=NULL, updated_at=? WHERE message_id=? AND status='unknown'""",
-            (new_status, receipt if delivered else None, next_at, stamp, message_id),
+               last_error_code=NULL, updated_at=? WHERE message_id=? AND status='unknown'
+               AND attempts=?""",
+            (new_status, receipt if delivered else None, next_at, stamp, message_id, attempt),
         )
         if cursor.rowcount != 1:
-            raise DeliveryError("message is not in unknown state")
+            raise DeliveryError("message is not in unknown state for this attempt")
 
 
 def get_delivery(path: Path, message_id: str) -> dict | None:
