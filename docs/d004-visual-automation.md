@@ -127,3 +127,32 @@ Two thresholds are reported without exposing text:
 - `not_matched`: no exact allowlisted line.
 
 Generic substring matches are deliberately rejected. No OCR text or image is logged or returned. A positive visual signature still does not establish Chat mode or session identity and never authorizes interaction.
+
+## Composer placeholder recognition refinement (2026-12-10)
+
+The operator's real Mac result showed the navigation anchor visible and six words in the composer crop (four at confidence 65-84, two below 65), but no existing placeholder matched. The recognized words and screenshot were not shared and are not required.
+
+The allowlist now includes conservative English and Chinese variants: `Message`, `Message ChatGPT`, `Ask ChatGPT`, `Ask anything`, `Send a message`, `Type a message`, `向 ChatGPT 发送消息`, `给 ChatGPT 发消息`, `发送消息`, and `向 ChatGPT 提问`.
+
+Composer detection requires an exact normalized whole-line match; substrings and words across different OCR lines do not match. The output exposes only:
+- `matched_at_65`: exact allowlisted line with every selected word at confidence >=65; may set `composer_placeholder=visible`.
+- `matched_at_50`: exact line at confidence >=50 but below 65; diagnostic only, remains `partial` and `composer_empty=unverified`.
+- `not_matched`: no exact allowlisted line.
+
+No OCR words, images or user-authored content are returned. A visible placeholder is still only visual evidence, not proof of Chat mode, account identity or session binding.
+
+## F004 exact-candidate evidence — composer matching
+
+Code candidate: `5874ec4d0d8ad823bc29685ed21d6be278a7604f`. GitHub Actions run [48518626739](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48518626739), attempt 1:
+
+- Black-box: 46 passed, 0 failed, 0 skipped.
+- White-box: 346 passed, 0 failed, 10 skipped.
+- Main suite: 421 tests, 12 skipped (409 passed).
+- MCP contract: 14 passed.
+- Updater contract: 17 passed.
+- Aggregate coverage across the eight explicit targets: 90.09% statements / 81.25% branches.
+- `mac_orchestrator/visual_observer.py`: 88.05% statements / 85.19% branches.
+- Artifacts: black-box 16390972459, white-box suite 16390348737, coverage 16391483398.
+- Downloaded ZIP SHA-256: black-box `cd463a322aa9f29fda5566780ef635d0b5a91b54f8f41eb1be7a5599d8b2c4f4`; white-box `311c2c0d5398b6a5e291e6ec70e20a51634106df024d3c7d18098517ff298da2`; coverage `acfaca475c44b3dbd41f367b7f712ef72cb52d194c8dc33153cf2382b1c2f659`. Evidence JSONs were extracted and confirm candidate `5874ec4d0d8ad823bc29685ed21d6be278a7604f`, run 48518626739, attempt 1. Coverage JSON confirms visual observer is included in the eight explicit targets.
+- Failed first run 48518420604 exposed a missing test import (`COMPOSER_PLACEHOLDERS`); fixed in `5874ec4d0d8ad823bc29685ed21d6be278a7604f` and rerun from a fresh commit. No failed evidence was reused.
+
