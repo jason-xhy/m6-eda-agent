@@ -61,6 +61,7 @@ Execution rules:
 - Do not modify source, EDA projects, system settings, credentials, or persistent services.
 - Do not use OpenAI API, API keys, Work, or Codex. This task is submitted through the normal ChatGPT Chat UI.
 - Report actual commands, results, evidence hashes, limitations, and failures.
+- Run black-box and white-box checks on every iteration, including fixes; record both reports against the same candidate commit and current attempt. A blocked or failed suite cannot count as a pass.
 - Do not self-approve. Submit evidence for an independent Evaluator.
 - If required capability, Chat quota, or authentication is unavailable, stop safely and report a stable error code.
 """

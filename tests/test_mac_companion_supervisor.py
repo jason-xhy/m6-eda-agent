@@ -12,6 +12,17 @@ from mac_companion.supervisor import (
 )
 
 
+def fixture_reports(attempt=1, role="builder", status="passed", commit="a" * 40):
+    """Synthetic metadata for state-machine tests, not actual test evidence."""
+    return {"iteration_tests": {
+        "attempt": attempt, "candidate_commit": commit,
+        **{suite: {"status": status, "run_ref": f"{role}:{attempt}:{suite}",
+                   "report_sha256": "b" * 64, "passed": int(status == "passed"),
+                   "failed": int(status == "failed"), "skipped": 0}
+           for suite in ("blackbox", "whitebox")}
+    }}
+
+
 class SupervisorTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -59,10 +70,10 @@ class SupervisorTests(unittest.TestCase):
         save_checkpoint(self.db, task_id="EDA-BASE", builder_id="builder",
                         checkpoint={"phase": "done"}, now=checkpoint_time)
         submit_for_evaluation(self.db, task_id="EDA-BASE", builder_id="builder",
-                              evidence={"tests": "passed"}, now=checkpoint_time)
+                              evidence=fixture_reports(), now=checkpoint_time)
         evaluate_task(self.db, task_id="EDA-BASE", evaluator_id="evaluator",
                       evaluator_workspace_id="eval-wt", verdict="passed",
-                      evidence={"independent": True}, now=checkpoint_time)
+                      evidence=fixture_reports(role="evaluator"), now=checkpoint_time)
         self.assertEqual(get_task(self.db, "EDA-NEXT")["status"], "ready")
 
     def test_approval_gate_and_non_self_approval(self):
@@ -106,7 +117,7 @@ class SupervisorTests(unittest.TestCase):
         self.create()
         task = claim_next(self.db, builder_id="builder", workspace_id="wt-builder")
         submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder",
-                              evidence={"ci": "green"})
+                              evidence=fixture_reports())
         with self.assertRaisesRegex(SupervisorError, "independent"):
             evaluate_task(self.db, task_id=task["task_id"], evaluator_id="builder",
                           evaluator_workspace_id="wt-eval", verdict="passed", evidence={})
@@ -115,33 +126,33 @@ class SupervisorTests(unittest.TestCase):
                           evaluator_workspace_id="wt-builder", verdict="passed", evidence={})
         done = evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator",
                              evaluator_workspace_id="wt-eval", verdict="passed",
-                             evidence={"independent_tests": "passed"})
+                             evidence=fixture_reports(role="evaluator"))
         self.assertEqual(done["status"], "completed")
 
     def test_changes_requested_requeues_until_attempt_limit(self):
         self.create("EDA-RETRY", max_attempts=2)
         task = claim_next(self.db, builder_id="builder", workspace_id="wt")
         submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder",
-                              evidence={"tests": "failed"})
+                              evidence=fixture_reports(status="failed"))
         changed = evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator",
                                 evaluator_workspace_id="eval-wt", verdict="changes_requested",
-                                evidence={"finding": "missing source version"})
+                                evidence=fixture_reports(role="evaluator", status="failed"))
         self.assertEqual(changed["status"], "ready")
         task = claim_next(self.db, builder_id="builder-2", workspace_id="wt-2")
         submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder-2",
-                              evidence={"tests": "failed"})
+                              evidence=fixture_reports(attempt=2, status="failed"))
         failed = evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator-2",
                                evaluator_workspace_id="eval-wt-2", verdict="changes_requested",
-                               evidence={"finding": "still failing"})
+                               evidence=fixture_reports(attempt=2, role="evaluator", status="failed"))
         self.assertEqual(failed["status"], "failed")
 
     def test_dependency_failure_blocks_dependents(self):
         self.create("EDA-BASE")
         self.create("EDA-NEXT", depends_on=["EDA-BASE"])
         base = claim_next(self.db, builder_id="builder", workspace_id="wt")
-        submit_for_evaluation(self.db, task_id=base["task_id"], builder_id="builder", evidence={})
+        submit_for_evaluation(self.db, task_id=base["task_id"], builder_id="builder", evidence=fixture_reports())
         rejected = evaluate_task(self.db, task_id=base["task_id"], evaluator_id="evaluator",
-                                 evaluator_workspace_id="eval-wt", verdict="rejected", evidence={})
+                                 evaluator_workspace_id="eval-wt", verdict="rejected", evidence=fixture_reports(role="evaluator"))
         self.assertEqual(rejected["status"], "failed")
         self.assertEqual(get_task(self.db, "EDA-NEXT")["status"], "blocked")
 

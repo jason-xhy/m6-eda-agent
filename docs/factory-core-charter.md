@@ -145,3 +145,6 @@ No claim of universal capability is made until at least two materially different
 ## 12. Testing quality gates
 
 Every project must include requirements-driven black-box tests and implementation-driven white-box tests, with separately recorded evidence for the same candidate revision. The independent Evaluator reviews test selection, failures, skips, coverage gaps, and real-environment acceptance; Builder cannot self-approve. Runtime changes also require fault injection and regression tests. See [F004 — Factory Testing](factory-testing.md). Initial executable CI gates apply to the runtime pilot; not all project adapters are covered yet.
+
+
+Every iteration, including bug fixes, rework after a failed evaluation, adapter changes and self-update candidates, requires a fresh black-box and white-box test cycle before moving to the next iteration or unlocking a dependent task. A final project acceptance run adds evidence; it does not replace iteration-level testing.

@@ -40,6 +40,7 @@ class ChatDispatchTests(unittest.TestCase):
         self.assertIn("companion.eda.doc_api", prompt)
         self.assertIn("Do not use OpenAI API", prompt)
         self.assertIn("Do not self-approve", prompt)
+        self.assertIn("black-box and white-box checks on every iteration", prompt)
         self.assertNotIn("shell_command", prompt)
 
     def test_enqueue_is_durable_and_idempotent(self):
