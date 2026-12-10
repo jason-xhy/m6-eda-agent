@@ -90,14 +90,17 @@ def _observation(stdout):
         with os.fdopen(fd, "rb") as handle:
             info = os.fstat(handle.fileno())
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or info.st_nlink != 1):
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) & 0o077):
                 raise runtime.RuntimeBlocked("UNSAFE_STARTUP_LOG")
             raw = handle.read(MAX_LOG + 1)
     except FileNotFoundError:
         return None
     if len(raw) > MAX_LOG:
         raise runtime.RuntimeBlocked("STARTUP_LOG_TOO_LARGE")
-    starting = None
+    observation = None
+    checks = None
+    scan_errors = 0
+    last_error = None
     for line in raw.splitlines():
         try:
             data = json.loads(line)
@@ -106,16 +109,52 @@ def _observation(stdout):
         if not isinstance(data, dict):
             continue
         if data.get("status") == "blocked":
-            return {"status": "blocked", "reason": data.get("reason", "GUI_WORKER_BLOCKED"),
-                    "checks": data.get("checks", {}), "conflicts": data.get("conflicts", [])}
+            reason = data.get("reason")
+            if isinstance(reason, str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}", reason):
+                # Only the launcher's explicit reason denotes a terminal
+                # startup/worker-group failure. The old watchdog emitted
+                # {"status":"blocked","error_type":...} for one failed scan.
+                return {"status": "blocked", "reason": reason,
+                        "checks": data.get("checks", {}), "conflicts": data.get("conflicts", [])}
+            scan_errors += 1
+            error = data.get("error_type")
+            last_error = (error if isinstance(error, str) and
+                          re.fullmatch(r"[A-Za-z0-9_]{1,80}", error) else "UNKNOWN_SCAN_ERROR")
+            # A later failed scan supersedes the earlier observation of
+            # A, but is not proof the worker group exited.
+            if checks is not None:
+                observation = {"status": "preflight_passed", "checks": checks}
+            continue
         if data.get("status") == "starting":
-            starting = {"status": "preflight_passed", "checks": data.get("checks", {})}
-        if starting is not None and data.get("schema_version") == "1":
-            a = data.get("workers", {}).get("daemon-a", {})
-            if a.get("phase") in ("polling", "idle", "degraded") and a.get("freshness") == "recent":
-                return {"status": "worker_observed", "checks": starting["checks"],
-                        "daemon_a": a, "model_dispatch": False}
-    return starting
+            checks = data.get("checks", {})
+            observation = {"status": "preflight_passed", "checks": checks}
+        if checks is not None and data.get("schema_version") == "1":
+            workers = data.get("workers")
+            a = workers.get("daemon-a") if isinstance(workers, dict) else None
+            observation = {"status": "preflight_passed", "checks": checks}
+            if (isinstance(a, dict) and a.get("phase") in ("polling", "idle", "degraded")
+                    and a.get("freshness") == "recent"):
+                observation = {"status": "worker_observed", "checks": checks,
+                               "daemon_a": a, "model_dispatch": False}
+    if scan_errors:
+        if observation is None:
+            observation = {"status": "launch_requested"}
+        observation.update({"watchdog_scan_errors": scan_errors,
+                            "last_watchdog_error": last_error})
+    return observation
+
+
+def inspect_startup_log(root, path):
+    """Read a prior pilot log without starting, stopping or querying launchd."""
+    store = root / "ssh-pilot"
+    if (not path.is_absolute() or path.name != "stdout.jsonl"
+            or path.parent.parent != store
+            or not re.fullmatch(r"run-[A-Za-z0-9_-]{6,32}", path.parent.name)):
+        raise runtime.RuntimeBlocked("INVALID_STARTUP_LOG_PATH")
+    for directory in (root, store, path.parent):
+        runtime._private_directory(directory)
+    result = _observation(path)
+    return {**(result or {"status": "unobserved"}), "running_verified": False}
 
 
 def _wait_for_observation(stdout, wait_seconds):
@@ -262,6 +301,8 @@ def main():
     mode.add_argument("--confirm-readonly", action="store_true",
                       help="start a temporary read-only job in the logged-in GUI domain")
     mode.add_argument("--status", action="store_true", help="query registration, not liveness")
+    mode.add_argument("--inspect-log", type=Path,
+                      help="inspect one prior private pilot startup log, not current liveness")
     parser.add_argument("--wait-seconds", type=int, default=90,
                         help="bounded startup observation; job can continue afterwards")
     parser.add_argument("--recover-blocked", action="store_true",
@@ -274,6 +315,8 @@ def main():
     try:
         if args.status:
             output = registered_status()
+        elif args.inspect_log is not None:
+            output = inspect_startup_log(runtime.state_root(), args.inspect_log.expanduser())
         else:
             output = start(runtime.state_root(), Path(__file__).resolve().parents[1],
                            Path(sys.executable).absolute(), wait_seconds=args.wait_seconds,

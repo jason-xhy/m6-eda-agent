@@ -226,3 +226,63 @@ class SSHRuntimeTests(unittest.TestCase):
                               allow_bridge_degraded=True)
         recover.assert_called_once_with(self.root, self.service, registration)
         self.assertEqual(outcome["status"], "worker_observed")
+
+
+    def test_transient_watchdog_failure_does_not_report_terminal_startup(self):
+        _, log, _ = r._prepare_job(self.root, self.checkout, self.python)
+        start = {"status": "starting", "checks": {"eda_bridge": "degraded_readonly_discovery"}}
+        blocked = {"status": "blocked", "error_type": "OperationalError"}
+        healthy = {"schema_version": "1", "workers": {
+            "daemon-a": {"phase": "polling", "freshness": "recent"}}}
+        log.write_text("\n".join(map(json.dumps, (start, blocked))) + "\n")
+        observed = r._observation(log)
+        self.assertEqual(observed["status"], "preflight_passed")
+        self.assertEqual(observed["checks"], start["checks"])
+        self.assertEqual(observed["last_watchdog_error"], "OperationalError")
+        with log.open("a") as f:
+            f.write(json.dumps(healthy) + "\n")
+        observed = r._observation(log)
+        self.assertEqual(observed["status"], "worker_observed")
+        self.assertEqual(observed["watchdog_scan_errors"], 1)
+        with log.open("a") as f:
+            f.write(json.dumps(blocked) + "\n")
+        self.assertEqual(r._observation(log)["status"], "preflight_passed")
+        with log.open("a") as f:
+            f.write('{"status":"blocked","reason":"OWNED_WORKER_EXITED"}\n')
+        self.assertEqual(r._observation(log)["reason"], "OWNED_WORKER_EXITED")
+
+    def test_stale_snapshot_and_malformed_records_never_claim_worker_observed(self):
+        _, log, _ = r._prepare_job(self.root, self.checkout, self.python)
+        entries = [
+            {"status": "blocked", "error_type": "unexpected private text"},
+            {"status": "starting", "checks": {"environment": "ok"}},
+            {"schema_version": "1", "workers": {"daemon-a": {"phase": "idle", "freshness": "stale"}}},
+            {"schema_version": "1", "workers": []},
+            {"schema_version": "1", "workers": {"daemon-a": []}},
+        ]
+        log.write_text("\n".join(map(json.dumps, entries)) + "\n{")
+        result = r._observation(log)
+        self.assertEqual(result["status"], "preflight_passed")
+        self.assertEqual(result["last_watchdog_error"], "UNKNOWN_SCAN_ERROR")
+        self.assertNotIn("private text", json.dumps(result))
+        log.write_text('{"status":"blocked","error_type":"OperationalError"}\n')
+        self.assertEqual(r._observation(log)["status"], "launch_requested")
+
+    def test_readonly_inspection_requires_private_pilot_log_and_does_not_claim_liveness(self):
+        _, log, _ = r._prepare_job(self.root, self.checkout, self.python)
+        log.write_text('{"status":"starting","checks":{"environment":"ok"}}\n')
+        result = r.inspect_startup_log(self.root, log)
+        self.assertEqual(result["status"], "preflight_passed")
+        self.assertFalse(result["running_verified"])
+        with self.assertRaisesRegex(RuntimeBlocked, "INVALID_STARTUP_LOG_PATH"):
+            r.inspect_startup_log(self.root, self.root / "other.jsonl")
+        log.chmod(0o644)
+        with self.assertRaisesRegex(RuntimeBlocked, "UNSAFE_STARTUP_LOG"):
+            r.inspect_startup_log(self.root, log)
+
+    def test_wait_for_observation_continues_after_transient_scan_error(self):
+        transient = {"status": "preflight_passed", "last_watchdog_error": "OperationalError"}
+        recovered = {"status": "worker_observed", "watchdog_scan_errors": 1}
+        with patch.object(r, "_observation", side_effect=[transient, recovered]), \
+             patch.object(r.time, "monotonic", side_effect=[0, 0]), patch.object(r.time, "sleep"):
+            self.assertEqual(r._wait_for_observation(self.root / "fixture", 5), recovered)

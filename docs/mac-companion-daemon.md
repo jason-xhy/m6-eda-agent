@@ -183,3 +183,32 @@ are recorded; no simulated results or artificial healthy Bridge status.
 Other prerequisite failures continue to block startup. Future Bridge-
 dependent operations need their own per-operation health gate before
 being added to this pilot.
+
+
+## First read-only Mac trial: startup observation regression
+
+On 2026-12-10 the second real SSH invocation at 07affc94 returned
+GUI_WORKER_BLOCKED with empty checks. Independently, the private control
+repository received new successful CLI doc-api results and a real watchdog
+status mirror observing A in polling/recent. These establish real partial
+A/Watchdog/status-sync operation, not a healthy Bridge or live B session.
+Do not restart a functioning pilot merely because the SSH observer reported
+a startup failure.
+
+The previous observer classified every status=blocked line as terminal,
+including recoverable watchdog scan errors carrying error_type and no
+reason. The actual local startup log has not been inspected in this chat,
+so the exact original scan error is unknown. The revised observer preserves
+preflight checks, continues observing after such transient scan failures,
+reports the count and last sanitized error type, and recognizes later
+worker observations or an explicit terminal launcher reason. A later stale
+snapshot or scan failure does not inherit an earlier successful status.
+The launcher now emits OWNED_WORKER_EXITED for a nonzero worker-group exit.
+
+The read-only SSH CLI --inspect-log accepts only a private prior pilot
+stdout.jsonl path within the dedicated ssh-pilot/run-* directory, without
+launchctl calls or any process changes. It reports historical observation,
+not current liveness. Black-box external-process and white-box regression
+tests exercise the original false-negative pattern, recovery and genuine
+terminal failures. This patch is not activated in the already running
+07affc94 pilot; preserve that worktree and do not restart it to test logging.

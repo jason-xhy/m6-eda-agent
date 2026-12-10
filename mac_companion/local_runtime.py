@@ -399,7 +399,11 @@ def main():
                           "workers": ["daemon-a", "watchdog", "status-sync"],
                           "checks": checks, "model_dispatch": False,
                           "persistent_install": False}), flush=True)
-        return run_foreground(root, stop)
+        code = run_foreground(root, stop)
+        if code != 0:
+            print(json.dumps({"status": "blocked", "reason": "OWNED_WORKER_EXITED",
+                              "checks": checks}), flush=True)
+        return code
     except (RuntimeBlocked, OSError, ValueError) as exc:
         result = {"status": "blocked",
                   "reason": str(exc) if isinstance(exc, RuntimeBlocked) else type(exc).__name__}

@@ -350,3 +350,16 @@ class LocalRuntimeTests(unittest.TestCase):
             control.side_effect = OSError("fixture")
             with self.assertRaisesRegex(r.RuntimeBlocked, "CONTROL_REPOSITORY"):
                 r.preflight(self.root, allow_bridge_degraded=True)
+
+
+    def test_worker_group_failure_has_explicit_terminal_reason(self):
+        with patch.object(r, "state_root", return_value=self.root), \
+             patch.object(r, "preflight", return_value={"environment": "ok"}), \
+             patch.object(r, "run_foreground", return_value=2), \
+             patch.object(r.signal, "signal"), patch("builtins.print") as printer, \
+             patch("sys.argv", ["local_runtime", "--confirm-readonly"]):
+            self.assertEqual(r.main(), 2)
+            output = json.loads(printer.call_args.args[0])
+            self.assertEqual(output["status"], "blocked")
+            self.assertEqual(output["reason"], "OWNED_WORKER_EXITED")
+            self.assertEqual(output["checks"], {"environment": "ok"})
