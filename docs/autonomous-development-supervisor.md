@@ -134,3 +134,8 @@ The cloud may read this mirror and write task manifests/approved inputs, but mus
 ## F004 iteration gate
 
 Each Builder attempt must now submit black-box and white-box evidence metadata bound to its exact candidate commit and attempt. Each independent evaluation must provide its own two reports for the same candidate; failures or blockers prevent a passing verdict. A new attempt cannot reuse a previous run reference. See [F004](factory-testing.md) for the schema, migration behavior and the outstanding trusted-runner/provenance boundary. This is a local state-machine guard, not proof of an independently executed evaluation.
+
+
+### F004 CI evidence producer and verifier
+
+The CI jobs now generate structured test outcomes and upload separate artifacts for each suite and GitHub run attempt. The new read-only CI verifier can derive F003 iteration_tests metadata from authenticated GitHub records and digest-checked ZIP bytes against a locally trusted workflow pin. See [F004](factory-testing.md). This is a prerequisite for replacing the existing metadata-only submission boundary, not an installed Evaluator or a new trust root.
