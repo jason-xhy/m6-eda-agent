@@ -210,3 +210,12 @@ Builder review: docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md. Indep
 - Candidate b119b2b3f760f4f93b862d616f8375e9df43761c changed the composer region from the bottom 70%x22% crop to a centered 27%x10% crop based on the user screenshot.
 - First F004 run 48522648074: black-box/updater/MCP succeeded; white-box failed because a pre-existing memory-budget test still assumed the old, much larger bottom composer region. The production geometry check behaved correctly; the fixture's claim that only the composer region exceeded the artificial limit was no longer true.
 - Corrected the test to assert the navigation region's budget is rejected before any grab (100,000-byte synthetic budget). No production limits were weakened. A fresh full F004 run is required.
+
+## 2026-12-10 — D004 screenshot-grounded centered composer correction
+
+- User supplied screenshot of ChatGPT macOS blank-chat landing screen. The navigation anchor is visible. The composer is centered around 45–49% screen height; previous crop started at 78%, so it did not include the composer.
+- Screenshot also shows operator-entered text `OCR测试` in the composer. The composer was not empty; placeholder matching should not succeed until that text is cleared. No screenshot was stored by the observer; screenshot is user-provided evidence.
+- Candidate `9e0a99220f675d253614117092d0a7401ea724ad` changes composer region to x=40%, y=43%, width=27%, height=10%; excludes right-side model picker. Navigation crop unchanged. Active conversation bottom composer remains outside scope.
+- F004 run 48522881268: black-box 46 pass; white-box 348 pass/10 skipped; main suite 423 tests/12 skipped; MCP 14; updater 17; aggregate 90.09%/81.25%; visual observer 89.07%/85.19%. Artifacts 16391812727, 16393636425, 16392039570. Downloaded ZIP SHA-256: 24bb7c5ff9ea7e23d9c8964b34747ac716b11c27cba9a54ddeeb66afd8b5d597, 5e7828240b5da315f94529360a8d4f56d9527fc488556578bce082fc25bd4b0d, 16fbb3838bf327bf7ebace3b3c194e4a383b358fbe79d0b1999eba4545456929. Evidence JSONs bind to exact candidate/run.
+- Initial run 48522648074 failed one white-box fixture after the region became smaller. Corrected test only; no production limits lowered. Fresh full run 48522881268 passed.
+- No UI action, prompt send, API, session binding, F003/F002 write, package or permission change. Independent Evaluator and Mac runtime on this exact crop pending.

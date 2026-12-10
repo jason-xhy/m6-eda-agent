@@ -185,3 +185,26 @@ The operator supplied a screenshot of the exact ChatGPT macOS blank-chat landing
 The previous fixed composer crop began at 78% of display height and therefore missed the actual composer entirely; the two OCR words from that lower strip were not valid evidence about the composer. The navigation crop correctly found the New Chat anchor.
 
 The crop is now centered at x=40%, y=43%, width=27%, height=10% of the selected physical display. It is deliberately narrow: it includes the left input-text area, excludes the right-side model picker, and avoids the greeting above. This layout is specifically for the blank-chat landing screen. An active conversation's bottom-docked composer is a separate layout and is not yet supported by this crop. No OCR text or image is logged or returned.
+
+## Screenshot-grounded blank-chat crop correction
+
+The operator supplied a screenshot of the ChatGPT macOS blank-chat landing page. The New Chat navigation anchor was visible. The composer was centered at approximately 45–49% of screen height, while the prior composer crop started at 78% and captured the wrong area. The composer contained operator-entered text `OCR测试`, so placeholder matching was not expected even if the crop had been correct.
+
+The capture geometry now targets the blank-chat center input text area at x=40%, y=43%, width=27%, height=10% of the selected monitor. This covers the input's left text area, excludes the model picker at the right, and avoids the greeting above. The region is monitor-relative and remains a fixed experimental layout. Active-chat bottom composers are not supported by this specific crop.
+
+## F004 exact-candidate evidence — centered blank-chat composer crop
+
+Code candidate: `9e0a99220f675d253614117092d0a7401ea724ad`. GitHub Actions run [48522881268](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48522881268), attempt 1, all five jobs succeeded after one test-fixture correction:
+
+- Black-box: 46 passed, 0 failed, 0 skipped.
+- White-box: 348 passed, 0 failed, 10 skipped.
+- Main suite: 423 tests, 12 skipped (411 passed).
+- MCP contract: 14 passed.
+- Updater contract: 17 passed.
+- Aggregate coverage: 90.09% statements / 81.25% branches.
+- `mac_orchestrator/visual_observer.py`: 89.07% statements / 85.19% branches.
+- Artifacts: black-box 16391812727, white-box 16393636425, coverage 16392039570.
+- Downloaded ZIP SHA-256: black-box `24bb7c5ff9ea7e23d9c8964b34747ac716b11c27cba9a54ddeeb66afd8b5d597`; white-box `5e7828240b5da315f94529360a8d4f56d9527fc488556578bce082fc25bd4b0d`; coverage `16fbb3838bf327bf7ebace3b3c194e4a383b358fbe79d0b1999eba4545456929`.
+- Extracted black-box and white-box JSON reports bind to exact candidate `9e0a99220f675d253614117092d0a7401ea724ad`, run 48522881268, attempt 1. Coverage report has all eight required targets and explicit visual observer coverage.
+- Initial run 48522648074 had one white-box failure because a legacy synthetic memory-budget test assumed the previous large bottom composer crop. The test was corrected to exercise preflight rejection against the larger navigation crop; production thresholds were not relaxed. Candidate `9e0a9922...` then passed a fresh complete run.
+
