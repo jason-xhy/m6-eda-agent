@@ -26,6 +26,7 @@ from mac_companion import daemon, watchdog, status_sync
 from mac_companion.cloud_probe import verify_control
 from mac_companion.runner import DEFAULT_CLI
 from mac_companion.tools import run_readonly_operation, bridge_health, bridge_flags
+from mac_orchestrator import daemon as orchestrator_daemon
 
 LOG = logging.getLogger("m6.local_runtime")
 
@@ -325,6 +326,8 @@ def _workers(root, stop):
         "daemon-a": lambda: daemon.run_forever(
             root / "cloud-probe", interval=30, max_tasks=10,
             supervisor_db=supervisor_db, stop=stop),
+        "daemon-b": lambda: orchestrator_daemon.run_forever(
+            supervisor_db=supervisor_db, interval=30, max_interval=300, stop=stop),
     }
 
 

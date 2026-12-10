@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from mac_companion.supervisor import get_task, runtime_summary
 from mac_orchestrator.github_inbox import PendingTask
-from mac_orchestrator.poll_once import main
+from mac_orchestrator.poll_once import main, run_once
 
 
 def cloud_task(objective="Inspect public synthetic EDA demo"):

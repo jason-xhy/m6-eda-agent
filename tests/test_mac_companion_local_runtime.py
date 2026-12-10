@@ -82,15 +82,18 @@ class LocalRuntimeTests(unittest.TestCase):
     def test_fixed_worker_scope_and_shared_state(self):
         stop = threading.Event()
         with patch.object(r.daemon, "run_forever") as a, \
-             patch.object(r.watchdog, "run_forever") as w, patch.object(r, "_mirror") as m:
+             patch.object(r.watchdog, "run_forever") as w, patch.object(r, "_mirror") as m, patch.object(r.orchestrator_daemon, "run_forever") as b:
             jobs = r._workers(self.root, stop)
-            self.assertEqual(set(jobs), {"daemon-a", "watchdog", "status-sync"})
+            self.assertEqual(set(jobs), {"daemon-a", "watchdog", "status-sync", "daemon-b"})
             for job in jobs.values():
                 job()
             self.assertEqual(a.call_args.args[0], self.root / "cloud-probe")
             self.assertEqual(a.call_args.kwargs["supervisor_db"], w.call_args.args[0])
             self.assertEqual(w.call_args.args[2], m.call_args.args[0])
             self.assertIs(a.call_args.kwargs["stop"], stop)
+            jobs["daemon-b"]()
+            self.assertEqual(b.call_args.kwargs["supervisor_db"], self.root / "supervisor.sqlite3")
+            self.assertIs(b.call_args.kwargs["stop"], stop)
 
     def test_preflight_refuses_nonmac_root_ssh_and_unavailable_tools(self):
         with patch.object(r.sys, "platform", "linux"):
