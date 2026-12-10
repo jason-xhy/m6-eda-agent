@@ -149,7 +149,7 @@ def parse_probe_output(output: str) -> dict:
                 or result["chatgpt_frontmost"] is None
                 or result["window_count"] is None
                 or "File" not in result["menus"]
-                or result["new_chat_available"] is None):
+                or result["new_chat_available"] is not True):
             result["status"] = "partial"
     if result["status"] == "unknown":
         result["status"] = "invalid_output"
