@@ -342,6 +342,23 @@ class VisualObserver:
         self.capture, self.ocr = capture, ocr
 
     @staticmethod
+    def _pixel_activity_bucket(frame: ScreenFrame) -> str:
+        """Return a coarse signal-only bucket; never expose pixel values."""
+        active = 0
+        total = frame.width * frame.height
+        for offset in range(0, len(frame.rgb), 3):
+            if max(frame.rgb[offset:offset + 3]) > 12:
+                active += 1
+        ratio = active / total if total else 0.0
+        if ratio < 0.01:
+            return "near_black"
+        if ratio < 0.10:
+            return "sparse"
+        if ratio < 0.50:
+            return "moderate"
+        return "dense"
+
+    @staticmethod
     def _confidence_buckets(words: tuple[OCRWord, ...]) -> dict:
         return {
             "below_65": sum(word.confidence < 65 for word in words),

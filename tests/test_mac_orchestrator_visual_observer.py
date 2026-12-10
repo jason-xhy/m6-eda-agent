@@ -266,6 +266,13 @@ class VisualObserverTests(unittest.TestCase):
         self.assertFalse(result["raw_ocr_returned"])
         self.assertFalse(result["screenshot_persisted"])
 
+    def test_pixel_activity_diagnostic_is_only_a_coarse_bucket(self):
+        black = ScreenFrame(NAVIGATION, 2, 2, bytes(12))
+        bright = ScreenFrame(COMPOSER, 2, 2, bytes([255, 255, 255]) * 4)
+        self.assertEqual(VisualObserver._pixel_activity_bucket(black), "near_black")
+        self.assertEqual(VisualObserver._pixel_activity_bucket(bright), "dense")
+        self.assertNotIn("255", repr(VisualObserver._pixel_activity_bucket(bright)))
+
     def test_selected_monitor_without_anchors_stays_not_detected(self):
         first = {"left": 0, "top": 0, "width": 1440, "height": 900}
         second = {"left": 1440, "top": 0, "width": 1920, "height": 1080}

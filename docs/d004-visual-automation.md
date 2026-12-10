@@ -84,3 +84,10 @@ The previous `not_detected` observation did not establish which physical display
 - `--diagnostics`: adds monitor geometry, the two requested region rectangles and pixel sizes, OCR word counts and confidence buckets. It never returns OCR text or screenshots.
 
 Example sequence: first run `python -m mac_orchestrator.visual_observer --list-monitors`; choose the display containing the blank test chat; then run with `--confirm-capture --monitor-index N --diagnostics`. The fixed crops are still experimental. If they do not cover the controls, remain `not_detected`; do not widen to the message-history region or log OCR text. The list operation only queries display geometry. A diagnostics capture still requires explicit operator confirmation and may contain content inside the selected rectangles; use only a blank, non-sensitive test screen.
+
+
+## Safe monitor/OCR diagnostics (2026-12-10)
+
+The CLI provides `--list-monitors` (geometry only, no pixel capture), `--monitor-index N` (one explicitly selected physical display; default 1), and `--diagnostics`. Diagnostics contain only selected monitor and region geometry, OCR word counts, confidence buckets, and a coarse pixel-activity bucket (`near_black`, `sparse`, `moderate`, `dense`). No OCR words, screenshot bytes, or image-derived color values are returned. The pixel bucket helps distinguish an almost-black capture from a populated region, but does not prove Screen Recording authorization or identify the app. It can also be affected by dark themes and blank content.
+
+The first Mac OCR attempt returned `not_detected` without a capture error. That result alone cannot distinguish wrong monitor, crop mismatch, OCR mismatch, or a blank/permission-limited capture. Use `--list-monitors` first, choose the physical display that contains the approved blank ChatGPT test window, then run a single `--diagnostics` capture after checking the trusted terminal's Screen Recording permission. Do not automatically scan every display.

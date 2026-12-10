@@ -152,3 +152,9 @@ Builder review: docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md. Indep
 - Tesseract TSV parser now retains bounded confidence-tagged word objects in memory so the observer can report aggregate confidence buckets; anchor matching still applies the configured minimum confidence. Raw text remains transient and is not included in diagnostics.
 - Multi-monitor capture remains opt-in per selected index; there is no automatic OCR scan across displays. F003/F002/B Registry remain untouched. No actual capture or permission change performed during implementation.
 - Exact-candidate F004 and F005 evidence pending.
+
+## 2026-12-10 — D004 diagnostics refinement
+
+- Added coarse per-region pixel-activity buckets to safe diagnostics so an almost-black capture can be distinguished from a populated region without returning image pixels. Buckets: near_black/sparse/moderate/dense. No image, raw OCR text or color values are exposed.
+- Tightened JSON Schema for capture metadata: exact monitor/region geometry fields only; OCR diagnostics restricted to word counts, confidence buckets and coarse activity.
+- This is a follow-up candidate to afd2e41a92057a5d2c491633b14545a554092db1; fresh F004/F005 validation required.
