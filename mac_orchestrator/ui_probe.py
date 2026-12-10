@@ -104,7 +104,7 @@ def parse_probe_output(output: str) -> dict:
         return {"schema_version": SCHEMA_VERSION, "status": "invalid_output", "error_code": "OUTPUT_LIMIT"}
     lines = output.splitlines()
     if len(lines) > _MAX_LINES or any(len(line) > 128 for line in lines):
-        return {"status": "invalid_output", "error_code": "OUTPUT_LIMIT"}
+        return {"schema_version": SCHEMA_VERSION, "status": "invalid_output", "error_code": "OUTPUT_LIMIT"}
 
     for line in lines:
         if "=" not in line:
@@ -122,7 +122,7 @@ def parse_probe_output(output: str) -> dict:
             if value in {"true", "false"}:
                 result["chatgpt_frontmost"] = value == "true"
             else:
-                return {"status": "invalid_output", "error_code": "INVALID_BOOLEAN"}
+                return {"schema_version": SCHEMA_VERSION, "status": "invalid_output", "error_code": "INVALID_BOOLEAN"}
         elif key == "window_count":
             if value == "unavailable":
                 result["window_count"] = None
@@ -132,7 +132,7 @@ def parse_probe_output(output: str) -> dict:
                 except ValueError:
                     return {"schema_version": SCHEMA_VERSION, "status": "invalid_output", "error_code": "INVALID_WINDOW_COUNT"}
                 if not 0 <= count <= 64:
-                    return {"status": "invalid_output", "error_code": "INVALID_WINDOW_COUNT"}
+                    return {"schema_version": SCHEMA_VERSION, "status": "invalid_output", "error_code": "INVALID_WINDOW_COUNT"}
                 result["window_count"] = count
         elif key == "menu":
             if len(value) <= 32 and value not in result["menus"]:

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.invalid/schemas/d004-chatgpt-ui-probe-v1.schema.json",
+  "$id": "urn:m6-eda-agent:d004-chatgpt-ui-probe:v1",
   "title": "D004 ChatGPT UI Read-only Probe Result",
   "type": "object",
   "additionalProperties": false,

@@ -58,7 +58,9 @@ class ChatGPTUIProbeTests(unittest.TestCase):
         self.assertEqual(result["status"], "invalid_output")
 
     def test_rejects_oversized_output(self):
-        self.assertEqual(parse_probe_output("x" * 5000)["error_code"], "OUTPUT_LIMIT")
+        limit_result = parse_probe_output("x" * 5000)
+        self.assertEqual(limit_result["error_code"], "OUTPUT_LIMIT")
+        self.assertEqual(limit_result["schema_version"], SCHEMA_VERSION)
 
     def test_probe_script_is_read_only_and_does_not_collect_all_menu_items(self):
         lowered = _APPLESCRIPT.lower()
@@ -96,10 +98,14 @@ class ChatGPTUIProbeTests(unittest.TestCase):
 
     @patch("mac_orchestrator.ui_probe.shutil.which", return_value=None)
     def test_missing_osascript(self, _which):
-        self.assertEqual(probe_chatgpt_ui()["error_code"], "OSASCRIPT_NOT_FOUND")
+        result = probe_chatgpt_ui()
+        self.assertEqual(result["error_code"], "OSASCRIPT_NOT_FOUND")
+        self.assertEqual(result["schema_version"], SCHEMA_VERSION)
 
     def test_invalid_timeout(self):
-        self.assertEqual(probe_chatgpt_ui(timeout=0)["status"], "invalid_request")
+        result = probe_chatgpt_ui(timeout=0)
+        self.assertEqual(result["status"], "invalid_request")
+        self.assertEqual(result["schema_version"], SCHEMA_VERSION)
 
     @patch("mac_orchestrator.ui_probe.probe_chatgpt_ui", return_value={"status": "timeout"})
     @patch("builtins.print")
