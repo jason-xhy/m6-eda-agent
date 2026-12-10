@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 JOBS = {"blackbox": "blackbox-contract", "whitebox": "whitebox-coverage"}
 INCLUDE = ["*/mac_companion/" + name + ".py" for name in
            ("supervisor", "delivery", "watchdog", "status_sync", "ci_evidence", "local_runtime", "ssh_runtime")]
+INCLUDE.append("*/mac_orchestrator/visual_observer.py")
 
 
 class Outcome(unittest.TextTestResult):

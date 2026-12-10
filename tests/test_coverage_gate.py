@@ -12,6 +12,9 @@ def report(lines=90, branches=80):
 
 
 class CoverageGateTests(unittest.TestCase):
+    def test_visual_observer_is_an_explicit_coverage_target(self):
+        self.assertIn("mac_orchestrator/visual_observer.py", TARGETS)
+
     def test_separate_branch_and_statement_floors(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(check(report()))
