@@ -1,3 +1,4 @@
+import json
 import subprocess
 from types import SimpleNamespace
 import unittest
@@ -112,10 +113,10 @@ class VisualObserverTests(unittest.TestCase):
                 MSSCaptureProvider().capture_regions()
 
 
-    def capture_mock(self, monitor, *, scale=1):
+    def capture_mock(self, monitor, *, scale=1, additional=()):
         backend = Mock()
         backend.monitors = [{"left": 0, "top": 0, "width": 1, "height": 1},
-                            monitor]
+                            monitor, *additional]
         def grab(rect):
             w, h = rect["width"] * scale, rect["height"] * scale
             return SimpleNamespace(width=w, height=h, rgb=bytes(w * h * 3))
@@ -134,9 +135,9 @@ class VisualObserverTests(unittest.TestCase):
             {"left": -1000, "top": -50, "width": 340, "height": 128},
             {"left": -800, "top": 574, "width": 700, "height": 176},
         ])
-        self.assertEqual(set(frames), {NAVIGATION, COMPOSER})
-        self.assertEqual(len(frames[NAVIGATION].rgb), 340 * 128 * 3)
-        self.assertEqual(len(frames[COMPOSER].rgb), 700 * 176 * 3)
+        self.assertEqual(set(frames.frames), {NAVIGATION, COMPOSER})
+        self.assertEqual(len(frames.frames[NAVIGATION].rgb), 340 * 128 * 3)
+        self.assertEqual(len(frames.frames[COMPOSER].rgb), 700 * 176 * 3)
         self.assertNotIn(monitor, [c.args[0] for c in backend.grab.call_args_list])
 
     def test_mss_accepts_bounded_retina_pixel_dimensions(self):
@@ -144,7 +145,7 @@ class VisualObserverTests(unittest.TestCase):
         backend, context = self.capture_mock(monitor, scale=2)
         with context:
             frames = MSSCaptureProvider().capture_regions()
-        self.assertEqual((frames[NAVIGATION].width, frames[NAVIGATION].height), (680, 256))
+        self.assertEqual((frames.frames[NAVIGATION].width, frames.frames[NAVIGATION].height), (680, 256))
         self.assertEqual(backend.grab.call_count, 2)
 
     def test_mss_rejects_invalid_monitors_before_grab(self):
