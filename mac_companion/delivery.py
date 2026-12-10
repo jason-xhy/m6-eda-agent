@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sqlite3
 import stat
@@ -29,8 +30,8 @@ class DeliveryError(ValueError):
 def _now(value: float | None = None) -> float:
     if value is None:
         return datetime.now(timezone.utc).timestamp()
-    if type(value) not in (int, float):
-        raise DeliveryError("timestamp must be numeric")
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        raise DeliveryError("timestamp must be finite and nonnegative")
     return float(value)
 
 

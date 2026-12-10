@@ -140,3 +140,8 @@ A design, mock, or CI contract test is not a deployed runtime feature.
 The Factory is general-purpose only when it can accept a previously unseen project, discover its documented toolchain, create an isolated environment, implement a bounded feature, run reproducible tests, repair failures, obtain independent evaluation, and deliver auditable results without project-specific changes to the core.
 
 No claim of universal capability is made until at least two materially different project domains pass the same core acceptance contract.
+
+
+## 12. Testing quality gates
+
+Every project must include requirements-driven black-box tests and implementation-driven white-box tests, with separately recorded evidence for the same candidate revision. The independent Evaluator reviews test selection, failures, skips, coverage gaps, and real-environment acceptance; Builder cannot self-approve. Runtime changes also require fault injection and regression tests. See [F004 — Factory Testing](factory-testing.md). Initial executable CI gates apply to the runtime pilot; not all project adapters are covered yet.
