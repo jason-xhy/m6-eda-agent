@@ -169,7 +169,8 @@ class LocalRuntimeTests(unittest.TestCase):
             with patch("sys.argv", ["local_runtime", "--confirm-readonly", "--prepare-local"]):
                 self.assertEqual(r.main(), 0)
                 self.assertEqual(run.call_args.args[0], self.root)
-                preflight.assert_called_with(self.root, prepare_local=True, require_aqua=False)
+                preflight.assert_called_with(self.root, prepare_local=True, require_aqua=False,
+                                             allow_bridge_degraded=False)
             preflight.side_effect = r.RuntimeBlocked("EDA_BRIDGE_NOT_HEALTHY")
             with patch("sys.argv", ["local_runtime", "--check"]):
                 self.assertEqual(r.main(), 2)
@@ -312,3 +313,40 @@ class LocalRuntimeTests(unittest.TestCase):
             self.assertFalse(r._aqua_session())
             run.side_effect = OSError("fixture")
             self.assertFalse(r._aqua_session())
+
+
+    def test_bridge_diagnostic_exposes_flags_not_private_output(self):
+        result = {"status": "success", "exit_code": 0, "elapsed_ms": 12,
+                  "timeout_seconds": 8, "stdout_redacted":
+                  '{"ok":true,"value":{"connected":false,"versionMatch":true,"resultChannel":false,"secret":"PRIVATE"}}',
+                  "stderr_redacted": "PRIVATE"}
+        with patch.object(r, "run_readonly_operation", return_value=result):
+            with self.assertRaises(r.RuntimeBlocked) as err:
+                r._ensure_bridge(Path("/Applications/Test.app/Contents/MacOS/Test"),
+                                 prepare_local=False)
+        data = err.exception.checks["eda_doctor"]
+        self.assertFalse(data["bridge_connected"])
+        self.assertTrue(data["version_match"])
+        self.assertFalse(data["result_channel"])
+        self.assertEqual(data["attempts"], 1)
+        self.assertNotIn("PRIVATE", json.dumps(data))
+
+    def test_explicit_degraded_discovery_does_not_waive_other_prerequisites(self):
+        cli = self.root / "cli"
+        cli.touch()
+        cli.chmod(0o700)
+        diagnostic = {"execution_status": "timeout", "attempts": 5}
+        with patch.object(r.sys, "platform", "darwin"), patch.dict(os.environ, {}, clear=True), \
+             patch.object(r, "DEFAULT_CLI", str(cli)), \
+             patch.object(r.shutil, "which", return_value="/usr/bin/gh"), \
+             patch.object(r, "verify_control") as control, \
+             patch.object(r, "_ensure_bridge", side_effect=r.RuntimeBlocked(
+                 "EDA_BRIDGE_NOT_HEALTHY", checks={"eda_doctor": diagnostic})):
+            with self.assertRaisesRegex(r.RuntimeBlocked, "EDA_BRIDGE_NOT_HEALTHY"):
+                r.preflight(self.root)
+            checks = r.preflight(self.root, allow_bridge_degraded=True)
+            self.assertEqual(checks["eda_bridge"], "degraded_readonly_discovery")
+            self.assertEqual(checks["eda_doctor"], diagnostic)
+            control.side_effect = OSError("fixture")
+            with self.assertRaisesRegex(r.RuntimeBlocked, "CONTROL_REPOSITORY"):
+                r.preflight(self.root, allow_bridge_degraded=True)

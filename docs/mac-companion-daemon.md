@@ -155,3 +155,31 @@ An already registered service is not restarted automatically; inspect it
 before an explicit stop or replacement. The fixed label is
 io.m6eda.factory.readonly-pilot. Tests exercise the handoff contract using
 mocked launchctl and a separate CLI process, not the user's actual GUI.
+
+
+## Bridge-blocked SSH trial recovery
+
+The first real SSH handoff on 2026-12-10 reached the Aqua worker and passed
+the environment, state, GitHub identity and CLI checks, but EDA Bridge
+health was not verified. The runtime now records bounded doctor flags,
+exit status, elapsed time, retry count and whether TMPDIR was present;
+it does not return raw doctor output. This is diagnostic, not a root-cause
+determination.
+
+With explicit consent, a subsequent invocation can replace ONLY a previously
+registered, inactive, exit-code-2 pilot with its own private plist and a
+preflight Bridge-blocked log. It rechecks job identity and absence of
+known workers before bootout; it never terminates EDA or an active pilot.
+The launchctl text parser is conservative and may refuse unfamiliar output.
+Run:
+
+    python3 -u -m mac_companion.ssh_runtime --confirm-readonly --recover-blocked --allow-bridge-degraded
+
+The last flag permits the current fixed allowlist (doctor, invoke --help,
+functions --help and doc api), watchdog and mirror to run despite the
+Bridge diagnostic. It is not permission to access EDA projects, invoke
+JavaScript or assume that help/doc commands succeeded. Actual CLI results
+are recorded; no simulated results or artificial healthy Bridge status.
+Other prerequisite failures continue to block startup. Future Bridge-
+dependent operations need their own per-operation health gate before
+being added to this pilot.

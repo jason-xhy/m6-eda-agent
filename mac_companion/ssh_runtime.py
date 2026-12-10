@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import stat
 import subprocess
 import sys
@@ -45,7 +46,7 @@ def _domain():
     return domain
 
 
-def _prepare_job(root, checkout, executable):
+def _prepare_job(root, checkout, executable, *, allow_bridge_degraded=False):
     """Only explicit local paths and fixed arguments, no inherited secrets."""
     if not checkout.is_absolute() or not (checkout / "mac_companion/local_runtime.py").is_file():
         raise runtime.RuntimeBlocked("INVALID_CHECKOUT")
@@ -72,6 +73,8 @@ def _prepare_job(root, checkout, executable):
         "StandardOutPath": str(stdout), "StandardErrorPath": str(stderr),
         "Umask": 0o077,
     }
+    if allow_bridge_degraded:
+        value["ProgramArguments"].append("--allow-bridge-degraded")
     fd = os.open(plist, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as handle:
         plistlib.dump(value, handle)
@@ -127,17 +130,114 @@ def _wait_for_observation(stdout, wait_seconds):
         time.sleep(1)
 
 
-def start(root, checkout, executable, *, wait_seconds=90):
+def _stopped_pilot_path(root, registration):
+    """Recognize only our exact exited temporary job and its own private plist."""
+    if not isinstance(registration, str):
+        raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+    def field(name):
+        values = re.findall(r"(?m)^\s*" + re.escape(name) + r" = ([^\r\n]+)$", registration)
+        return values[0].strip() if len(values) == 1 else None
+    if (field("state") != "not running" or field("active count") != "0"
+            or field("last exit code") != "2"
+            or re.search(r"(?m)^\s*pid\s*=", registration)):
+        raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+    value = field("path")
+    if value is None:
+        raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+    plist = Path(value)
+    store = root / "ssh-pilot"
+    if (plist.name != "pilot.plist" or plist.parent.parent != store
+            or not re.fullmatch(r"run-[A-Za-z0-9_-]{6,32}", plist.parent.name)):
+        raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+    for path in (root, store, plist.parent):
+        runtime._private_directory(path)
+    fd = os.open(plist, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) & 0o077):
+            raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+        raw = handle.read(16_385)
+    if len(raw) > 16_384:
+        raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+    try:
+        config = plistlib.loads(raw)
+    except (ValueError, plistlib.InvalidFileException, TypeError, OverflowError) as exc:
+        raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED") from exc
+    stdout = plist.parent / "stdout.jsonl"
+    if not isinstance(config, dict):
+        raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+    args = config.get("ProgramArguments")
+    expected = ["-u", "-m", "mac_companion.local_runtime",
+                "--confirm-readonly", "--prepare-local", "--require-aqua"]
+    if (config.get("Label") != LABEL or config.get("KeepAlive") is not False
+            or config.get("RunAtLoad") is not True
+            or config.get("LimitLoadToSessionType") != "Aqua"
+            or config.get("StandardOutPath") != str(stdout)
+            or config.get("StandardErrorPath") != str(plist.parent / "stderr.log")
+            or not isinstance(args, list) or not args
+            or not isinstance(args[0], str) or not Path(args[0]).is_absolute()
+            or args[1:] not in (expected, expected + ["--allow-bridge-degraded"])):
+        raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+    observation = _observation(stdout)
+    if (not observation or observation.get("status") != "blocked"
+            or observation.get("reason") not in ("EDA_BRIDGE_NOT_HEALTHY", "EDA_LAUNCH_FAILED")
+            or observation.get("checks", {}).get("environment") != "ok"
+            or observation.get("checks", {}).get("existing_workers") != "ok"):
+        raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+    # Verify this is a preflight failure, not a later crash or a run that
+    # already started workers. Only bounded, private log bytes are read.
+    fd = os.open(stdout, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) & 0o077):
+            raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+        log = handle.read(MAX_LOG + 1)
+    if len(log) > MAX_LOG:
+        raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+    for line in log.splitlines():
+        try:
+            item = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(item, dict) and (item.get("status") == "starting"
+                                       or item.get("schema_version") == "1"):
+            raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+    return plist
+
+
+def _recover_blocked(root, service, registration):
+    """Explicitly requested cleanup of our inactive Bridge-blocked job only."""
+    with runtime.runtime_lock(root):
+        path = _stopped_pilot_path(root, registration)
+        conflicts = runtime.existing_workers()
+        if conflicts:
+            raise runtime.RuntimeBlocked("EXISTING_WORKERS_DETECTED", conflicts=conflicts)
+        again = _launchctl("print", service)
+        if again.returncode != 0 or _stopped_pilot_path(root, again.stdout) != path:
+            raise runtime.RuntimeBlocked("PILOT_RECOVERY_NOT_VERIFIED")
+        removed = _launchctl("bootout", service)
+        if removed.returncode != 0 or _launchctl("print", service).returncode == 0:
+            raise runtime.RuntimeBlocked("PILOT_RECOVERY_FAILED")
+
+
+def start(root, checkout, executable, *, wait_seconds=90,
+          recover_blocked=False, allow_bridge_degraded=False):
     if type(wait_seconds) is not int or not 1 <= wait_seconds <= 180:
         raise runtime.RuntimeBlocked("INVALID_WAIT")
     domain = _domain()
     service = f"{domain}/{LABEL}"
-    if _launchctl("print", service).returncode == 0:
-        raise runtime.RuntimeBlocked("PILOT_ALREADY_REGISTERED")
+    registered = _launchctl("print", service)
+    if registered.returncode == 0:
+        if not recover_blocked:
+            raise runtime.RuntimeBlocked("PILOT_ALREADY_REGISTERED")
+        _recover_blocked(root, service, registered.stdout)
     conflicts = runtime.existing_workers()
     if conflicts:
         raise runtime.RuntimeBlocked("EXISTING_WORKERS_DETECTED", conflicts=conflicts)
-    plist, stdout, stderr = _prepare_job(root, checkout, executable)
+    plist, stdout, stderr = _prepare_job(root, checkout, executable,
+                                         allow_bridge_degraded=allow_bridge_degraded)
     # One bootstrap only; a failed acknowledgement is not proof of absence.
     # Do not kickstart/bootout/retry automatically.
     result = _launchctl("bootstrap", domain, str(plist))
@@ -164,13 +264,21 @@ def main():
     mode.add_argument("--status", action="store_true", help="query registration, not liveness")
     parser.add_argument("--wait-seconds", type=int, default=90,
                         help="bounded startup observation; job can continue afterwards")
+    parser.add_argument("--recover-blocked", action="store_true",
+                        help="replace only a verified inactive prior Bridge-blocked pilot")
+    parser.add_argument("--allow-bridge-degraded", action="store_true",
+                        help="allow fixed read-only discovery while Bridge is unavailable")
     args = parser.parse_args()
+    if (args.recover_blocked or args.allow_bridge_degraded) and not args.confirm_readonly:
+        parser.error("recovery and degraded discovery require --confirm-readonly")
     try:
         if args.status:
             output = registered_status()
         else:
             output = start(runtime.state_root(), Path(__file__).resolve().parents[1],
-                           Path(sys.executable).absolute(), wait_seconds=args.wait_seconds)
+                           Path(sys.executable).absolute(), wait_seconds=args.wait_seconds,
+                           recover_blocked=args.recover_blocked,
+                           allow_bridge_degraded=args.allow_bridge_degraded)
         print(json.dumps(output, sort_keys=True), flush=True)
         return 2 if output["status"] == "blocked" else 0
     except (runtime.RuntimeBlocked, OSError, ValueError) as exc:

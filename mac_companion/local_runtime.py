@@ -25,7 +25,7 @@ from pathlib import Path
 from mac_companion import daemon, watchdog, status_sync
 from mac_companion.cloud_probe import verify_control
 from mac_companion.runner import DEFAULT_CLI
-from mac_companion.tools import run_readonly_operation, bridge_health
+from mac_companion.tools import run_readonly_operation, bridge_health, bridge_flags
 
 LOG = logging.getLogger("m6.local_runtime")
 
@@ -125,11 +125,35 @@ def _state_files(root):
             raise RuntimeBlocked("UNSAFE_STATE_FILE")
 
 
+def _doctor_diagnostic(result, attempts):
+    """Keep bounded scalar evidence; never include raw output or local paths."""
+    if not isinstance(result, dict):
+        result = {}
+    status = result.get("status")
+    evidence = {
+        "execution_status": status if status in ("success", "command_failed", "unavailable",
+                                                "timeout", "local_error") else "unknown",
+        "attempts": attempts,
+        "tmpdir_present": bool(os.environ.get("TMPDIR")),
+        **bridge_flags(result),
+    }
+    for name in ("exit_code", "elapsed_ms", "timeout_seconds"):
+        value = result.get(name)
+        evidence[name] = value if type(value) is int else None
+    return evidence
+
+
 def _ensure_bridge(cli, *, prepare_local):
-    if bridge_health(run_readonly_operation("eda.doctor", {}, timeout=8)) == "healthy":
+    attempts = 1
+    result = run_readonly_operation("eda.doctor", {}, timeout=8)
+    if bridge_health(result) == "healthy":
         return "healthy"
+
+    def failure(reason):
+        return RuntimeBlocked(reason, checks={"eda_doctor": _doctor_diagnostic(result, attempts)})
+
     if not prepare_local:
-        raise RuntimeBlocked("EDA_BRIDGE_NOT_HEALTHY")
+        raise failure("EDA_BRIDGE_NOT_HEALTHY")
     app = cli.parents[2]
     try:
         opened = subprocess.run(
@@ -137,16 +161,17 @@ def _ensure_bridge(cli, *, prepare_local):
             check=False, timeout=10,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeBlocked("EDA_LAUNCH_FAILED") from exc
+        raise failure("EDA_LAUNCH_FAILED") from exc
     if opened.returncode != 0:
-        raise RuntimeBlocked("EDA_LAUNCH_FAILED")
+        raise failure("EDA_LAUNCH_FAILED")
     # No restart or project open: LaunchServices may activate an existing app.
     for _ in range(4):
         time.sleep(2)
-        if bridge_health(run_readonly_operation("eda.doctor", {}, timeout=8)) == "healthy":
+        attempts += 1
+        result = run_readonly_operation("eda.doctor", {}, timeout=8)
+        if bridge_health(result) == "healthy":
             return "healthy_after_open"
-    raise RuntimeBlocked("EDA_BRIDGE_NOT_HEALTHY")
-
+    raise failure("EDA_BRIDGE_NOT_HEALTHY")
 
 def _aqua_session():
     try:
@@ -157,7 +182,7 @@ def _aqua_session():
         return False
 
 
-def preflight(root, *, prepare_local=False, require_aqua=False):
+def preflight(root, *, prepare_local=False, require_aqua=False, allow_bridge_degraded=False):
     """One report for prerequisites. Never start workers when any check fails."""
     checks = {}
     conflicts = []
@@ -237,7 +262,17 @@ def preflight(root, *, prepare_local=False, require_aqua=False):
         try:
             passed("eda_bridge", _ensure_bridge(cli, prepare_local=prepare_local and not failures))
         except (RuntimeBlocked, OSError, ValueError) as exc:
-            blocked("eda_bridge", str(exc) if isinstance(exc, RuntimeBlocked) else "EDA_DOCTOR_FAILED")
+            reason = str(exc) if isinstance(exc, RuntimeBlocked) else "EDA_DOCTOR_FAILED"
+            if isinstance(exc, RuntimeBlocked) and "eda_doctor" in exc.checks:
+                checks["eda_doctor"] = exc.checks["eda_doctor"]
+            # Only this explicit read-only discovery pilot can proceed with
+            # an unhealthy Bridge. All other prerequisites remain mandatory.
+            if (allow_bridge_degraded and not failures and
+                    reason in ("EDA_BRIDGE_NOT_HEALTHY", "EDA_LAUNCH_FAILED")):
+                passed("eda_bridge", "degraded_readonly_discovery")
+                checks["eda_bridge_reason"] = reason
+            else:
+                blocked("eda_bridge", reason)
     else:
         checks["eda_bridge"] = "not_checked"
 
@@ -340,14 +375,19 @@ def main():
                         help="with start consent, prepare owned state permissions and open EDA if needed")
     parser.add_argument("--require-aqua", action="store_true",
                         help="verify launchd GUI session for the SSH handoff")
+    parser.add_argument("--allow-bridge-degraded", action="store_true",
+                        help="continue only fixed read-only discovery when Bridge is unhealthy")
     args = parser.parse_args()
+    if args.allow_bridge_degraded and not args.confirm_readonly:
+        parser.error("--allow-bridge-degraded requires --confirm-readonly")
     if args.prepare_local and not args.confirm_readonly:
         parser.error("--prepare-local requires --confirm-readonly")
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     root = state_root()
     try:
-        checks = preflight(root, prepare_local=args.prepare_local, require_aqua=args.require_aqua)
+        checks = preflight(root, prepare_local=args.prepare_local, require_aqua=args.require_aqua,
+                           allow_bridge_degraded=args.allow_bridge_degraded)
         if args.check:
             print(json.dumps({"status": "ready", "workers_started": False,
                               "checks": checks}), flush=True)

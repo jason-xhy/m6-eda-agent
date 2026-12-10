@@ -36,3 +36,10 @@ class SSHRuntimeContractTests(unittest.TestCase):
         self.assertEqual(help_text.returncode, 0)
         self.assertIn("--confirm-readonly", help_text.stdout)
         self.assertIn("--status", help_text.stdout)
+
+
+    def test_recovery_and_degraded_modes_require_start_consent(self):
+        for flag in ("--recover-blocked", "--allow-bridge-degraded"):
+            p = self.cli("--status", flag)
+            self.assertEqual(p.returncode, 2)
+            self.assertIn("require --confirm-readonly", p.stderr)

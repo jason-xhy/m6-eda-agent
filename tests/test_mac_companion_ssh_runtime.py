@@ -157,3 +157,72 @@ class SSHRuntimeTests(unittest.TestCase):
             run.side_effect = subprocess.TimeoutExpired("launchctl", 15)
             with self.assertRaisesRegex(RuntimeBlocked, "LAUNCHCTL"):
                 r._launchctl("print", "gui/501")
+
+
+    def _prior_blocked(self):
+        plist, stdout, _ = r._prepare_job(self.root, self.checkout, self.python)
+        stdout.write_text(json.dumps({"status": "blocked", "reason": "EDA_BRIDGE_NOT_HEALTHY",
+                                      "checks": {"environment": "ok", "existing_workers": "ok"}}) + "\n")
+        registration = (f"{self.service} = {{\n\tactive count = 0\n\tpath = {plist}\n"
+                        "\tstate = not running\n\tlast exit code = 2\n}\n")
+        return plist, stdout, registration
+
+    def test_recovery_only_replaces_verified_inactive_blocked_pilot(self):
+        plist, _, registration = self._prior_blocked()
+        self.assertEqual(r._stopped_pilot_path(self.root, registration), plist)
+        with patch.object(r.runtime, "existing_workers", return_value=[]), \
+             patch.object(r, "_launchctl", side_effect=[
+                 Mock(returncode=0, stdout=registration), Mock(returncode=0),
+                 Mock(returncode=1)]) as ctl:
+            r._recover_blocked(self.root, self.service, registration)
+        self.assertEqual([c.args for c in ctl.call_args_list],
+                         [("print", self.service), ("bootout", self.service), ("print", self.service)])
+        self.assertTrue(plist.exists())
+
+    def test_recovery_rejects_active_or_unknown_job_and_started_logs(self):
+        plist, stdout, registration = self._prior_blocked()
+        for modified in (registration.replace("not running", "running"),
+                         registration.replace("active count = 0", "active count = 1"),
+                         registration.replace("last exit code = 2", "last exit code = 0"),
+                         registration.replace(str(plist), "/tmp/other.plist"),
+                         registration.replace("state = not running", "state = not running\n\tpid = 123")):
+            with self.subTest(modified=modified), self.assertRaisesRegex(RuntimeBlocked, "RECOVERY_NOT_VERIFIED"):
+                r._stopped_pilot_path(self.root, modified)
+        with stdout.open("a") as handle:
+            handle.write('{"status":"starting"}\n')
+        with self.assertRaisesRegex(RuntimeBlocked, "RECOVERY_NOT_VERIFIED"):
+            r._stopped_pilot_path(self.root, registration)
+
+    def test_recovery_refuses_state_change_or_worker_conflict(self):
+        _, _, registration = self._prior_blocked()
+        with patch.object(r.runtime, "existing_workers", return_value=[]), \
+             patch.object(r, "_launchctl", return_value=Mock(returncode=0,
+                 stdout=registration.replace("not running", "running"))) as ctl:
+            with self.assertRaisesRegex(RuntimeBlocked, "RECOVERY_NOT_VERIFIED"):
+                r._recover_blocked(self.root, self.service, registration)
+            ctl.assert_called_once_with("print", self.service)
+        with patch.object(r.runtime, "existing_workers",
+                          return_value=[{"pid": 7, "module": "mac_companion.daemon"}]), \
+             patch.object(r, "_launchctl") as ctl:
+            with self.assertRaisesRegex(RuntimeBlocked, "EXISTING_WORKERS"):
+                r._recover_blocked(self.root, self.service, registration)
+            ctl.assert_not_called()
+
+    def test_degraded_option_is_explicit_and_forwarded_in_fixed_args(self):
+        plist, _, _ = r._prepare_job(self.root, self.checkout, self.python,
+                                      allow_bridge_degraded=True)
+        self.assertEqual(plistlib.loads(plist.read_bytes())["ProgramArguments"][-1],
+                         "--allow-bridge-degraded")
+
+    def test_start_with_recovery_uses_verified_prior_job_only(self):
+        _, _, registration = self._prior_blocked()
+        with patch.object(r, "_domain", return_value=f"gui/{os.getuid()}"), \
+             patch.object(r, "_launchctl", side_effect=[Mock(returncode=0, stdout=registration),
+                                                        Mock(returncode=0)]), \
+             patch.object(r, "_recover_blocked") as recover, \
+             patch.object(r.runtime, "existing_workers", return_value=[]), \
+             patch.object(r, "_wait_for_observation", return_value={"status": "worker_observed"}):
+            outcome = r.start(self.root, self.checkout, self.python, recover_blocked=True,
+                              allow_bridge_degraded=True)
+        recover.assert_called_once_with(self.root, self.service, registration)
+        self.assertEqual(outcome["status"], "worker_observed")
