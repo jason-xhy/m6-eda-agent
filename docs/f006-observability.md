@@ -134,12 +134,13 @@ Use the F003 lifecycle as the source of truth. Current documented states include
 - `ready`
 - `running`
 - `awaiting_evaluation`
-- `changes_requested`
-- `completed`
-- `failed`
 - `interrupted`
 - `blocked`
+- `completed`
+- `failed`
 - `cancelled`
+
+Evaluation verdicts are a separate dimension, not task lifecycle states: `passed`, `changes_requested`, and `rejected`. In the current F003 implementation, `passed` moves the task to `completed`; `changes_requested` returns it to `ready` while attempts remain (otherwise `failed`); `rejected` moves it to `failed`. The dashboard must display both the evaluation verdict and resulting lifecycle state without conflating them.
 
 The UI may add presentation labels, but must preserve the source state and must not invent a transition. `completed` means the authoritative F003 evaluation transition completed; it is not inferred from a green workflow or all visible checkboxes.
 
@@ -322,7 +323,7 @@ Hosting, domain, identity provider, database, public exposure and backup design 
 
 ## 10. Dotmail and notification design
 
-The user has provisioned the Dot address `xy521521@dotmail.com`. This is the Dot's own email address, not the user's personal inbox.
+The user has provisioned a Dotmail address for the Dot. The actual address is intentionally excluded from this public repository; it is the Dot's own address, not the user's personal inbox.
 
 The current OpenAI Help Center guide, [Set up and use your dot’s email](https://help.openai.com/en/articles/20001732-set-up-and-use-your-dots-email), documents that:
 - The owner can email the Dot from the email address on the ChatGPT account that owns it, forward a thread/attachment, or CC the Dot on a conversation.
@@ -332,7 +333,7 @@ The current OpenAI Help Center guide, [Set up and use your dot’s email](https:
 
 Integration constraints:
 
-- Do not treat `xy521521@dotmail.com` as the user's notification destination; it is the Dot's inbound address.
+- Do not treat the Dot's address as the user's notification destination; it is the Dot's inbound address.
 - Do not treat Dotmail as SMTP, IMAP, a generic webhook, a machine-readable event bus, or a documented public API. No such F006 integration contract is established here.
 - Do not send machine-generated task events to Dotmail from Mac or cloud and expect them to be ingested as owner-authorized instructions.
 - Do not connect the user's personal mailbox or request mailbox credentials as a workaround.
