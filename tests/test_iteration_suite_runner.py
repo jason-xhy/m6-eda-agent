@@ -20,6 +20,10 @@ class SuiteRunnerTests(unittest.TestCase):
                 code = runner.run("blackbox", path)
             return code, json.loads(path.read_text())
 
+    def test_whitebox_discovers_orchestrator_adapter_tests(self):
+        identifiers = [test.id() for test in runner._load("whitebox")]
+        self.assertTrue(any("test_mac_orchestrator_visual_observer" in item for item in identifiers))
+
     def test_counts_actual_success(self):
         code, report = self.execute(lambda: None)
         self.assertEqual(code, 0)
