@@ -5,7 +5,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from mac_orchestrator.visual_observer import (
-    MAX_TESSERACT_OUTPUT, COMPOSER, NAVIGATION, CaptureResult, MSSCaptureProvider,
+    MAX_TESSERACT_OUTPUT, COMPOSER, NAVIGATION, COMPOSER_PLACEHOLDERS,
+    CaptureResult, MSSCaptureProvider,
     OCRWord, ScreenFrame, TesseractOCRProvider, VisualAdapterError,
     VisualObserver, crop_rgb, contains_anchor, contains_exact_line_anchor, composer_match_tier, main,
 )
