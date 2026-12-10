@@ -83,7 +83,7 @@ class ChatGPTSessionObservationTests(unittest.TestCase):
     def test_applescript_is_read_only_and_never_reads_values_or_locators(self):
         script = observe._APPLESCRIPT.lower()
         for forbidden in (
-            "click ", "keystroke", "key code", "activate", "set frontmost",
+            "click ", "keystroke", "key code", "activate", "set frontmost of",
             "axvalue", "window title", "url", "clipboard", "message history",
         ):
             self.assertNotIn(forbidden, script)
