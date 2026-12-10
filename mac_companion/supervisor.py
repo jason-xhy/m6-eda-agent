@@ -409,8 +409,25 @@ def runtime_summary(path: Path, *, now: float | None = None,
 
 
 def claim_next(path: Path, *, builder_id: str, workspace_id: str,
-               now: float | None = None, lease_seconds: int = 300) -> dict | None:
-    """Claim one ready task. Expired running tasks become interrupted, not replayed."""
+               now: float | None = None, lease_seconds: int = 300,
+               target_task_id: str | None = None,
+               expected_payload_sha256: str | None = None,
+               expected_attempt_count: int | None = None) -> dict | None:
+    """Claim next ready task, or an exact task with an immutable payload/attempt pin.
+
+    Expired running tasks become interrupted, not replayed. Targeted claims
+    never fall back to a different task; pins are supplied by trusted runtime.
+    """
+    targeted = target_task_id is not None
+    if targeted:
+        if (not isinstance(target_task_id, str) or not _TASK_ID.fullmatch(target_task_id)
+                or not isinstance(expected_payload_sha256, str)
+                or not _SHA256.fullmatch(expected_payload_sha256)
+                or type(expected_attempt_count) is not int
+                or not 0 <= expected_attempt_count <= 10):
+            raise SupervisorError("invalid targeted claim")
+    elif expected_payload_sha256 is not None or expected_attempt_count is not None:
+        raise SupervisorError("targeted claim requires task identity")
     if (not isinstance(builder_id, str) or not _ACTOR_ID.fullmatch(builder_id)
             or not isinstance(workspace_id, str) or not _ACTOR_ID.fullmatch(workspace_id)):
         raise SupervisorError("invalid builder or workspace identifier")
@@ -421,10 +438,21 @@ def claim_next(path: Path, *, builder_id: str, workspace_id: str,
         db.execute("BEGIN IMMEDIATE")
         _expire_running(db, stamp)
         _refresh_readiness(db, stamp)
-        row = db.execute(
-            """SELECT task_id FROM tasks WHERE status='ready'
-               ORDER BY priority DESC, created_at ASC, task_id ASC LIMIT 1"""
-        ).fetchone()
+        if targeted:
+            row = db.execute(
+                """SELECT task_id, payload_json FROM tasks WHERE status='ready'
+                   AND task_id=? AND payload_sha256=? AND attempt_count=?
+                   AND attempt_count<max_attempts
+                   AND (requires_approval=0 OR approved_by IS NOT NULL)""",
+                (target_task_id, expected_payload_sha256, expected_attempt_count),
+            ).fetchone()
+            if row is not None and hashlib.sha256(row[1].encode("utf-8")).hexdigest() != expected_payload_sha256:
+                raise SupervisorError("stored task payload digest mismatch")
+        else:
+            row = db.execute(
+                """SELECT task_id FROM tasks WHERE status='ready'
+                   ORDER BY priority DESC, created_at ASC, task_id ASC LIMIT 1"""
+            ).fetchone()
         if row is None:
             return None
         task_id = row[0]

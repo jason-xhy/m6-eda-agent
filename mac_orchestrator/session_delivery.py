@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from mac_companion import delivery, supervisor
-from mac_orchestrator.chat_dispatch import build_chat_prompt
+from mac_orchestrator.chat_dispatch import bootstrap_message
 from mac_orchestrator.github_inbox import PendingTask
 from mac_orchestrator.registry import SESSION_REF, claim_session, get_session, transition_session
 from mac_orchestrator.task import OrchestratorTaskError, parse_cloud_task
@@ -67,8 +67,21 @@ def _context(tasks: Path, messages: Path, task_claim: dict, message: dict,
             or task["lease_until"] is None or task["lease_until"] <= now
             or (task["requires_approval"] and not task["approved_by"])):
         raise supervisor.SupervisorError("task claim is no longer active")
-    # The trusted inbox adapter supplies the authenticated original manifest;
-    # revalidate its content and expiry, never treat a task payload as authority.
+    expiry = validate_manifest_task(task, manifest, now)
+    expected_id, expected = bootstrap_message(task)
+    if message["payload"] != expected or message["message_id"] != expected_id:
+        raise delivery.DeliveryError("bootstrap differs from active task")
+    return min(expiry, task["lease_until"], message["lease_until"])
+
+
+def validate_manifest_task(task: dict, manifest: PendingTask, now: float) -> float:
+    """Recheck exact authenticated bytes and current stored scope; return expiry.
+
+    Authentication belongs to the trusted inbox adapter, not this function.
+    """
+    if not isinstance(manifest, PendingTask) or not isinstance(task, dict):
+        raise supervisor.SupervisorError("missing trusted task observation")
+    task_id = task["task_id"]
     checked, digest = parse_cloud_task(manifest.raw_manifest,
                                        now=datetime.fromtimestamp(now, timezone.utc))
     payload = task["payload"]
@@ -83,15 +96,7 @@ def _context(tasks: Path, messages: Path, task_claim: dict, message: dict,
                    ("repository", "branch", "mode", "session_backend", "allowed_tools",
                     "max_runtime_minutes", "max_tool_calls"))):
         raise supervisor.SupervisorError("manifest differs from active task")
-    prompt = build_chat_prompt(task)
-    expected = {"task_id": task_id, "task_sha256": task["payload_sha256"],
-                "project_id": task["project_id"], "prompt": prompt, "mode": "Chat",
-                "api_call": False}
-    expected_id = "factory:" + hashlib.sha256(task_id.encode()).hexdigest()
-    if message["payload"] != expected or message["message_id"] != expected_id:
-        raise delivery.DeliveryError("bootstrap differs from active task")
-    expiry = datetime.fromisoformat(checked["expires_at"].replace("Z", "+00:00")).timestamp()
-    return min(expiry, task["lease_until"], message["lease_until"])
+    return datetime.fromisoformat(checked["expires_at"].replace("Z", "+00:00")).timestamp()
 
 
 def deliver_claimed_bootstrap(tasks: Path, messages: Path, sessions: Path, *,

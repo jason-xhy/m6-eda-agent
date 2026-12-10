@@ -105,8 +105,12 @@ def enqueue(path: Path, *, message_id: str, transport: str,
 
 
 def claim_next(path: Path, *, transport: str, now: float | None = None,
-               lease_seconds: int = 60) -> dict | None:
+               lease_seconds: int = 60, target_message_id: str | None = None,
+               expected_payload_sha256: str | None = None) -> dict | None:
     """Atomically claim a due message and return its monotonic fencing attempt.
+
+    A targeted claim must match both message ID and payload digest; it never
+    falls back to another message.
 
     Watchdog recovery quarantines expired sending rows; claiming never replays them.
     """
@@ -114,17 +118,33 @@ def claim_next(path: Path, *, transport: str, now: float | None = None,
         raise DeliveryError("invalid transport")
     if type(lease_seconds) is not int or not 5 <= lease_seconds <= 3600:
         raise DeliveryError("lease_seconds out of range")
+    targeted = target_message_id is not None
+    if targeted:
+        if (not isinstance(target_message_id, str) or not _MESSAGE_ID.fullmatch(target_message_id)
+                or not isinstance(expected_payload_sha256, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", expected_payload_sha256)):
+            raise DeliveryError("invalid targeted claim")
+    elif expected_payload_sha256 is not None:
+        raise DeliveryError("targeted claim requires message identity")
     stamp = _now(now)
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute(
-            """SELECT message_id, payload_json, payload_sha256, attempts
-               FROM deliveries
-               WHERE transport=? AND status IN ('pending','retry_wait')
-                 AND next_attempt_at<=?
-               ORDER BY created_at, message_id LIMIT 1""",
-            (transport, stamp),
-        ).fetchone()
+        if targeted:
+            row = db.execute(
+                """SELECT message_id, payload_json, payload_sha256, attempts
+                   FROM deliveries WHERE transport=? AND status IN ('pending','retry_wait')
+                   AND next_attempt_at<=? AND message_id=? AND payload_sha256=?""",
+                (transport, stamp, target_message_id, expected_payload_sha256),
+            ).fetchone()
+        else:
+            row = db.execute(
+                """SELECT message_id, payload_json, payload_sha256, attempts
+                   FROM deliveries
+                   WHERE transport=? AND status IN ('pending','retry_wait')
+                     AND next_attempt_at<=?
+                   ORDER BY created_at, message_id LIMIT 1""",
+                (transport, stamp),
+            ).fetchone()
         if row is None:
             return None
         message_id, payload_json, digest, attempts = row

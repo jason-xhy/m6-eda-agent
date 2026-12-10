@@ -345,3 +345,46 @@ No new dependencies, permissions, network interfaces, workflow changes or
 installation. Tests use disposable local SQLite stores and explicit fixture
 adapters. Independent review is required before live activation; the existing
 Mac pilot is unchanged.
+
+### First bootstrap scheduling — candidate increment
+
+The trusted local caller can now call mac_orchestrator.dispatch_once's
+dispatch_bootstrap_once with one freshly authenticated inbox observation and
+an explicitly injected, independently reviewed local adapter. It does not
+select an arbitrary task or create a new global coordination service.
+F003 and F002 expose optional targeted claims on the existing public
+claim_next interfaces. A targeted claim must pin the task/message ID and
+payload digest; F003 also pins the expected attempt count. Generic scheduling
+callers retain their existing interfaces. A missing target never falls back
+to the next unrelated queue item.
+
+The composition checks the current first-attempt ready task, original
+manifest bytes and expiry, session registry and canonical bootstrap
+payload before claiming. It claims the exact delivery first and then the
+exact task; the task lease is bounded by the declared runtime. Both claims
+must succeed before the existing session_delivery boundary can invoke the
+adapter. A definite task-claim refusal terminates that unsent bootstrap
+message. An uncertain transaction outcome leaves durable claims for the
+existing watchdog to expire and quarantine, without invoking the adapter,
+resetting attempts or replaying a message. The two SQLite stores remain
+separate transactions; this is not cross-database atomicity or a distributed
+lease. The local composition caller must serialize actual UI use.
+
+Black-box cases exercise the real disposable stores from manifest import
+through queue preparation, targeted claims and fixture delivery receipt;
+unrelated work remains untouched. Tests inject cancellation between claims,
+a task-claim acknowledgement loss, expired manifest and unavailable
+delivery. White-box cases exercise missing and mismatched pins, target
+payload corruption, exact selection and no fallback. Canonical bootstrap
+rendering and manifest validation are shared rather than duplicated.
+
+F005 Builder review scope: supervisor and delivery remain generic storage
+authorities; the B runtime composes their public APIs, not private SQL;
+data pins and trusted adapter execution remain separate. No new packages,
+permissions, workflow changes, remote interface or automatic GUI activation.
+No F003 completion or acceptance is inferred from a bootstrap receipt.
+The Mac pilot remains on its pinned revision. This candidate still requires
+independent review, actual adapter evidence, a trusted local composition
+entry point, session result collection and independent acceptance before
+live activation. The current D004 manifest is read-only; approved Builder
+source-change execution remains a later mainline requirement.

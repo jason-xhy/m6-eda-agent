@@ -71,6 +71,20 @@ Execution rules:
     return prompt
 
 
+def bootstrap_message(task: dict) -> tuple[str, dict]:
+    """One canonical message representation shared by preparation and send checks."""
+    prompt = build_chat_prompt(task)
+    message_id = "factory:" + hashlib.sha256(task["task_id"].encode("utf-8")).hexdigest()
+    return message_id, {
+        "task_id": task["task_id"],
+        "task_sha256": task["payload_sha256"],
+        "project_id": task["project_id"],
+        "prompt": prompt,
+        "mode": "Chat",
+        "api_call": False,
+    }
+
+
 def enqueue_ready_task(supervisor_db: Path, delivery_db: Path, *,
                        task_id: str, now: float | None = None) -> dict:
     """Durably queue one ready task for B; repeated calls are idempotent."""
@@ -81,20 +95,12 @@ def enqueue_ready_task(supervisor_db: Path, delivery_db: Path, *,
         raise SupervisorError("only ready first-attempt tasks can be queued for ChatGPT")
     if task["requires_approval"] and not task["approved_by"]:
         raise SupervisorError("task approval is required before ChatGPT dispatch")
-    prompt = build_chat_prompt(task)
-    message_id = "factory:" + hashlib.sha256(task_id.encode("utf-8")).hexdigest()
+    message_id, payload = bootstrap_message(task)
     created = enqueue(
         delivery_db,
         message_id=message_id,
         transport=_TRANSPORT,
-        payload={
-            "task_id": task_id,
-            "task_sha256": task["payload_sha256"],
-            "project_id": task["project_id"],
-            "prompt": prompt,
-            "mode": "Chat",
-            "api_call": False,
-        },
+        payload=payload,
         now=now,
     )
     return {
@@ -104,5 +110,5 @@ def enqueue_ready_task(supervisor_db: Path, delivery_db: Path, *,
         "queued": True,
         "created": created,
         "api_call": False,
-        "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+        "prompt_sha256": hashlib.sha256(payload["prompt"].encode("utf-8")).hexdigest(),
     }
