@@ -164,9 +164,11 @@ class VisualObserverTests(unittest.TestCase):
 
     def test_mss_preflights_both_regions_before_grab(self):
         backend, context = self.capture_mock(
-            {"left": 0, "top": 0, "width": 8192, "height": 8192})
-        with context, self.assertRaisesRegex(VisualAdapterError, "INVALID_CAPTURE_GEOMETRY"):
-            MSSCaptureProvider().capture_regions()
+            {"left": 0, "top": 0, "width": 1000, "height": 800})
+        # Only the second rectangle exceeds this synthetic budget.
+        with context, patch("mac_orchestrator.visual_observer.MAX_FRAME_BYTES", 200000):
+            with self.assertRaisesRegex(VisualAdapterError, "INVALID_CAPTURE_GEOMETRY"):
+                MSSCaptureProvider().capture_regions()
         backend.grab.assert_not_called()
 
     def test_mss_rejects_unexpected_dimensions_without_reading_rgb(self):
