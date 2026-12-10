@@ -41,3 +41,14 @@
 - Follow-up correction: removed the actual Dotmail address from the current public-tree version of the F006 design and development log. Historical commits may still contain the old text; this normal follow-up commit does not rewrite Git history.
 - Corrected the F006 task-state model against `mac_companion/supervisor.py`: `changes_requested` is an evaluation verdict, not a lifecycle state. F003 returns the task to `ready` when attempts remain, otherwise `failed`; `rejected` maps to `failed`, and `passed` maps to `completed`.
 - User supplied a successful GUI iTerm2 read-only UI probe: ChatGPT process present, Accessibility menu enumeration successful, File > New Chat identified, SSH session false, ChatGPT not frontmost. No click, chat creation, prompt submission, Screen Recording permission or other UI action was performed.
+
+## 2026-12-10 — D004 read-only Accessibility adapter (attempt 1)
+
+- Task: `D004-B-UI-READONLY-001`; base `12249bb27a7d975c3d39512538a4378063d5aefb`; candidate `1e1b0381a0b75e6d98479b955fdaf08404e98bba`.
+- Implemented a privacy-bounded read-only ChatGPT UI probe in `mac_orchestrator/ui_probe.py`, versioned output contract `mac_orchestrator/ui_probe.schema.json`, and expanded failure/contract tests in `tests/test_mac_orchestrator_ui_probe.py`.
+- Output is limited to process presence, frontmost boolean, window count, menu names, New Chat availability and `chat_mode=unknown`. It intentionally drops arbitrary menu item titles, shortcut/modifier fields, frontmost app names, account names and raw AppleScript stderr. It never activates a window or clicks/types/pastes/sends.
+- User's prior GUI iTerm2 probe showed Accessibility permission works and `File > New Chat` exists. That probe predates this adapter revision and does not count as a runtime test of the revised code.
+- F004 GitHub Actions run [48461626337](https://github.com/jason-xhy/m6-eda-agent/actions/runs/48461626337) completed successfully on the exact candidate: black-box 23 passed/0 failed/0 skipped; white-box 194 passed/0 failed/10 skipped; aggregate coverage 90.10% statements / 79.84% branches; full suite 328 tests, 12 skipped; MCP 14 passed; updater 17 passed. Artifacts: black-box `16361077813`, white-box `16362215641`, coverage `16360524928`.
+- No new third-party dependency, database write, task-state transition, network access, GUI action, API call, or permission change was introduced.
+- Mac runtime test of this exact adapter remains pending. No New Chat click, session creation, prompt submission, LaunchAgent or background service was performed.
+

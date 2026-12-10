@@ -71,7 +71,7 @@ Use this priority order:
 2. **Keyboard shortcut:** use only after discovering and verifying the actual shortcut in the installed ChatGPT client/menu for that version. Do not hard-code an assumed shortcut.
 3. **OCR + screenshot + mouse events:** fallback when Accessibility labels are unavailable. Require a confidence threshold and verify resulting screen state after every action.
 
-A read-only first-pass probe is implemented in `mac_orchestrator/ui_probe.py`. Run `python -m mac_orchestrator.ui_probe` on the Mac to inspect whether ChatGPT is running/frontmost and discover visible menu items and any New Chat shortcut. The probe does not click, activate, type, paste, or read conversation contents. Its output should be reviewed locally before sharing.
+A privacy-bounded, read-only Accessibility probe is implemented in `mac_orchestrator/ui_probe.py`, with the versioned output contract in `mac_orchestrator/ui_probe.schema.json`. Run `python -m mac_orchestrator.ui_probe` in the logged-in Mac GUI session. It reports only ChatGPT process presence, frontmost boolean, window count, menu names, and whether `File > New Chat` is available. It does not collect arbitrary menu-item titles, shortcut/modifier values, the frontmost app name, account names, or conversation contents. `chat_mode` deliberately remains `unknown` until a safe semantic signal is verified. The adapter never activates a window, clicks, types, pastes, or submits a prompt. The user supplied a successful pre-adapter probe on 2026-12-10; the revised adapter still requires a Mac runtime smoke test.
 
 B must:
 
