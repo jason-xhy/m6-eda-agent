@@ -185,6 +185,8 @@ class TesseractOCRProvider:
         return self._parse_tsv(decoded, frame)
 
     def _parse_tsv(self, output: str, frame: ScreenFrame) -> tuple[OCRWord, ...]:
+        if not isinstance(output, str) or len(output.encode("utf-8")) > MAX_TESSERACT_OUTPUT:
+            raise VisualAdapterError("OCR_OUTPUT_LIMIT")
         reader = csv.DictReader(io.StringIO(output), delimiter="\t")
         required = {"level", "page_num", "block_num", "par_num", "line_num",
                     "left", "top", "width", "height", "conf", "text"}
