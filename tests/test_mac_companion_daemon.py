@@ -139,3 +139,24 @@ class DaemonTests(unittest.TestCase):
             self.assertEqual(result["published"][0]["task_id"], self.task_id)
             self.assertEqual(_ledger_states(ledger)[self.task_id], "published")
             self.assertEqual(len(self.uploads), 1)
+
+
+    def test_discovery_failure_reports_partial_without_attempting_new_execution(self):
+        from mac_companion import daemon
+        for error in (ProbeError("private failure"), OSError("private path")):
+            with TemporaryDirectory() as tmp, \
+                 unittest.mock.patch.object(daemon, "discover_pending", side_effect=error), \
+                 unittest.mock.patch.object(daemon, "run_once") as run:
+                result = poll_once(Path(tmp), github_call=self.github)
+                self.assertEqual(result["status"], "partial")
+                self.assertEqual(result["published"], [])
+                self.assertEqual(result["discovery_error"], {"error_type": type(error).__name__})
+                self.assertNotIn("private", json.dumps(result))
+                run.assert_not_called()
+
+    def test_programming_error_in_discovery_is_not_silenced(self):
+        from mac_companion import daemon
+        with TemporaryDirectory() as tmp, \
+             unittest.mock.patch.object(daemon, "discover_pending", side_effect=AssertionError):
+            with self.assertRaises(AssertionError):
+                poll_once(Path(tmp), github_call=self.github)

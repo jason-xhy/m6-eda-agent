@@ -102,3 +102,18 @@ At commit `2d8d0a3ced876a919b11010dd1fc421276245120`, GitHub Actions run `484283
 3. Add chaos tests: connection loss before send, after remote acceptance but before ACK, duplicate poll, process crash after local result save, rate-limit, and outbox conflict.
 4. Add bounded jitter, circuit breaker, retry-after handling, and task-age policy to production transports.
 5. Only after tests pass, run a foreground Mac soak test; no LaunchAgent installation without separate approval.
+
+
+### Recovery outcome when new inbox discovery fails
+
+A poll may successfully recover and publish an already saved result before an
+independent inbox read fails. It now retains the published entries and returns
+partial with a separate discovery_error containing only the exception type.
+The failed discovery yields no new executions; the durable published state
+prevents a repeat upload in the following poll. The heartbeat remains degraded
+until a successful poll. This changes reporting, not task permissions, execution
+or delivery guarantees. Unexpected programming exceptions still propagate to
+the loop's existing failure handling. Tests inject an initial failed upload,
+successful recovery, and an inbox outage, then verify the next poll does not
+execute or publish the same task again. No live Mac or GitHub write is used
+by the test.

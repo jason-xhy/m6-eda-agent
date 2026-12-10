@@ -122,8 +122,15 @@ def poll_once(state: Path, *, github_call=github, max_tasks: int = 10) -> dict:
         except Exception as exc:
             blocked.append({"task_id": task_id, "error_type": type(exc).__name__})
     remaining = max_tasks - len(recovery_ids)
-    pins = (discover_pending(github_call, max_tasks=remaining, skip_task_ids=skip_ids)
-            if remaining else [])
+    discovery_error = None
+    try:
+        pins = (discover_pending(github_call, max_tasks=remaining, skip_task_ids=skip_ids)
+                if remaining else [])
+    except (ProbeError, OSError) as exc:
+        # Recovery above may have already committed a verified publication.
+        # Preserve that evidence even when independent inbox discovery fails.
+        discovery_error = {"error_type": type(exc).__name__}
+        pins = []
     for pin in pins:
         try:
             result = run_once(
@@ -145,13 +152,16 @@ def poll_once(state: Path, *, github_call=github, max_tasks: int = 10) -> dict:
                     "task_id": pin["task_id"],
                     "error_type": type(exc).__name__,
                 })
-    return {
-        "status": "ok" if not blocked else "partial",
+    summary = {
+        "status": "partial" if blocked or discovery_error else "ok",
         "discovered": len(pins) + len(skip_ids),
         "published": published,
         "duplicates": duplicates,
         "blocked": blocked,
     }
+    if discovery_error is not None:
+        summary["discovery_error"] = discovery_error
+    return summary
 
 
 def run_forever(state: Path, *, interval: int = 30, max_tasks: int = 10,
@@ -177,6 +187,9 @@ def run_forever(state: Path, *, interval: int = 30, max_tasks: int = 10,
                     summary.get("discovered", 0), len(summary.get("published", [])),
                     len(summary.get("duplicates", [])), len(summary.get("blocked", [])),
                 )
+                if summary.get("discovery_error"):
+                    _LOG.warning("inbox discovery blocked error_type=%s",
+                                 summary["discovery_error"]["error_type"])
                 observed("idle" if summary.get("status") == "ok" else "degraded")
             except Exception as exc:
                 _LOG.error("poll blocked error_type=%s", type(exc).__name__)
