@@ -95,3 +95,62 @@ class FaultPathTests(unittest.TestCase):
                 bad = dict(data, **{key: value})
                 with self.assertRaises(ProbeError):
                     status_sync.validate_snapshot(json.dumps(bad).encode())
+
+    def test_watchdog_main_once_uses_real_state_stores(self):
+        argv = ["watchdog", "--once", "--supervisor-db", str(self.tasks),
+                "--delivery-db", str(self.messages), "--status-file", str(self.status)]
+        with patch("sys.argv", argv), patch("builtins.print") as printer:
+            self.assertEqual(watchdog.main(), 0)
+        snapshot = json.loads(printer.call_args.args[0])
+        self.assertEqual(snapshot["task_counts"]["interrupted"], 1)
+        self.assertEqual(snapshot["message_counts"]["unknown"], 1)
+        self.assertEqual(json.loads(self.status.read_text()), snapshot)
+
+    def test_watchdog_main_once_reports_invalid_config_as_blocked(self):
+        argv = ["watchdog", "--once", "--supervisor-db", str(self.tasks),
+                "--delivery-db", str(self.messages), "--status-file", str(self.status),
+                "--heartbeat-timeout", "1"]
+        with patch("sys.argv", argv), patch("builtins.print") as printer:
+            self.assertEqual(watchdog.main(), 2)
+        self.assertEqual(json.loads(printer.call_args.args[0])["status"], "blocked")
+        self.assertEqual(supervisor.get_task(self.tasks, "FAULT-TASK")["status"], "running")
+        self.assertFalse(self.status.exists())
+
+    def test_watchdog_loop_continues_after_scan_failure(self):
+        import threading
+        stop = threading.Event()
+        calls = []
+        def scan(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError("private-path-must-not-leak")
+            stop.set()
+            return {"status": "recovered"}
+        with patch.object(stop, "wait", return_value=False), patch("builtins.print") as printer:
+            watchdog.run_forever(self.tasks, self.messages, self.status, stop=stop, scan=scan)
+        self.assertEqual(len(calls), 2)
+        values = [json.loads(call.args[0]) for call in printer.call_args_list]
+        self.assertEqual(values, [{"status": "blocked", "error_type": "OSError"},
+                                  {"status": "recovered"}])
+
+    def test_watchdog_rejects_out_of_range_interval(self):
+        for interval in (0, 9, 3601, True):
+            with self.subTest(interval=interval), self.assertRaises(ValueError):
+                watchdog.run_forever(self.tasks, self.messages, self.status, interval=interval)
+
+    def test_watchdog_foreground_entry_wires_shutdown_and_timeout_options(self):
+        argv = ["watchdog", "--supervisor-db", str(self.tasks),
+                "--delivery-db", str(self.messages), "--status-file", str(self.status),
+                "--interval", "40", "--heartbeat-timeout", "200", "--progress-timeout", "1000"]
+        with patch("sys.argv", argv), patch.object(watchdog.signal, "signal") as install, \
+             patch.object(watchdog, "run_forever") as run:
+            self.assertEqual(watchdog.main(), 0)
+        self.assertEqual(install.call_count, 2)
+        self.assertEqual(run.call_args.args, (self.tasks, self.messages, self.status))
+        self.assertEqual(run.call_args.kwargs["interval"], 40)
+        self.assertEqual(run.call_args.kwargs["heartbeat_timeout"], 200)
+        self.assertEqual(run.call_args.kwargs["progress_timeout"], 1000)
+        stop = run.call_args.kwargs["stop"]
+        self.assertFalse(stop.is_set())
+        install.call_args_list[0].args[1](None, None)
+        self.assertTrue(stop.is_set())
