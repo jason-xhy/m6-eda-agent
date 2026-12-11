@@ -13,6 +13,7 @@ from f006_export.envelope import Registration, canonical, decode, digest
 from f006_export.journal import collect
 from mac_companion import delivery, supervisor
 from mac_companion.f006_sources import SqliteSource, WatchdogSource, opaque_source_id
+from tests.test_mac_companion_supervisor import fixture_reports
 
 
 STAMP = "2026-12-11T01:00:00Z"
@@ -80,6 +81,44 @@ class LocalExportTests(unittest.TestCase):
             self.assertNotIn(b"private-prompt", p.read_bytes())
             self.assertNotIn(b"/private/hidden", p.read_bytes())
             self.assertNotIn(b"task-other", p.read_bytes())
+
+    def test_supervisor_candidate_follows_current_attempt(self):
+        path = self.source / "tasks.sqlite"
+        task = "task-candidate"
+        supervisor.create_task(path, task_id=task, project_id="project", kind="engineering",
+                               title="fixture", objective="fixture",
+                               acceptance_criteria=["fixture"], max_attempts=2)
+        reg = Registration("tasks", "F003", "device", "project", task_ids=frozenset({task}))
+        source = SqliteSource(path, "F003", "project", "device", "tasks")
+
+        def exported(attempt, state, commit):
+            self.freeze(path)
+            try:
+                before = self.inventory()
+                result = collect(self.journal, reg, source, observed_at=STAMP)
+                self.assertEqual((result.status, result.emitted), ("available", 1), result)
+                event = self.events()[-1]
+                self.assertEqual((event["attempt"], event["payload"]["state"],
+                                  event["candidate_commit"]), (attempt, state, commit))
+                self.assertEqual(self.inventory(), before)
+            finally:
+                self.source.chmod(0o700)
+                path.chmod(0o600)
+
+        exported(0, "ready", None)
+        supervisor.claim_next(path, builder_id="builder", workspace_id="workspace")
+        exported(1, "running", None)
+        supervisor.submit_for_evaluation(path, task_id=task, builder_id="builder",
+                                         evidence=fixture_reports())
+        exported(1, "awaiting_evaluation", "a" * 40)
+        supervisor.evaluate_task(path, task_id=task, evaluator_id="evaluator",
+                                 evaluator_workspace_id="other-workspace",
+                                 verdict="changes_requested", evidence=fixture_reports(role="evaluator"))
+        supervisor.claim_next(path, builder_id="builder", workspace_id="workspace")
+        exported(2, "running", None)
+        supervisor.submit_for_evaluation(path, task_id=task, builder_id="builder",
+                                         evidence=fixture_reports(attempt=2, commit="b" * 40))
+        exported(2, "awaiting_evaluation", "b" * 40)
 
     def test_delivery_unknown_and_failed_source_preserve_original(self):
         path = self.source / "delivery.sqlite"

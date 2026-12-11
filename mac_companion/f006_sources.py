@@ -95,14 +95,11 @@ class SqliteSource:
         if (scope.system, scope.project, scope.device, scope.stream) != (
                 self.system, self.project, self.device, self.stream):
             raise Unavailable("denied")
-        if self.system == "F003":
-            query = """SELECT source.rowid, task_id, project_id, status, attempt_count, updated_at
-                       FROM tasks AS source"""
-        elif self.system == "F002":
+        if self.system == "F002":
             query = """SELECT source.rowid, source.message_id, binding.project_id, status, updated_at
                        FROM deliveries AS source
                        LEFT JOIN delivery_projects AS binding ON binding.message_id=source.message_id"""
-        else:
+        elif self.system != "F003":
             raise Unavailable("unsupported")
         try:
             path = self.path.resolve(strict=True)
@@ -121,6 +118,8 @@ class SqliteSource:
                     previous = int(parts[2])
             with closing(_readonly(path, confined=confined)) as db:
                 db.execute("BEGIN")
+                if self.system == "F003":
+                    query = self._supervisor_query(db)
                 rows = db.execute(
                     f"{query} WHERE source.rowid > ? ORDER BY source.rowid LIMIT ?",
                     (previous, limit + 1),
@@ -144,14 +143,25 @@ class SqliteSource:
         boundary = "end" if end else "next"
         return Page(records, f"{cursor_scope}:{boundary}:{last}", end)
 
+    @staticmethod
+    def _supervisor_query(db):
+        columns = """SELECT source.rowid, source.task_id, source.project_id,
+                            source.status, source.attempt_count, source.updated_at"""
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='iteration_submissions'").fetchone():
+            return columns + """, submission.candidate_commit FROM tasks AS source
+                LEFT JOIN iteration_submissions AS submission
+                ON submission.task_id=source.task_id AND submission.attempt=source.attempt_count"""
+        return columns + ", NULL FROM tasks AS source"
+
     def _project(self, scope, row):
         if self.system == "F003":
-            task, project, state, attempt, updated = row
+            task, project, state, attempt, updated, candidate = row
             task = opaque_source_id(self.system, task)
             if project != scope.project or task not in scope.task_ids:
                 return None
             return Observation(task, "task.lifecycle_observed", _utc(updated),
-                               {"state": state}, task_id=task, attempt=attempt)
+                               {"state": state}, task_id=task, attempt=attempt,
+                               candidate_commit=candidate)
         message, project, state, updated = row
         message = opaque_source_id(self.system, message)
         if project != scope.project or message not in scope.message_ids:
