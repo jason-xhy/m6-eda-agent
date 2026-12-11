@@ -51,10 +51,13 @@ def validate_calls(rows, tools, limit):
     return by_id
 
 
+def canonical_bytes(data):
+    return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False).encode("utf-8")
+
+
 def digest(data):
-    encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
-                         allow_nan=False).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+    return hashlib.sha256(canonical_bytes(data)).hexdigest()
 
 
 def attempt_scope(task_id, attempt, manifest_sha256, source_commit_sha):

@@ -7,9 +7,11 @@ import time
 
 from d004_contract.receipt_scope import attempt_scope, digest
 from d004_contract.task import OPERATIONS, SHA, execution_limits, task_timestamp
+from factory_core.result import ResultBinding, verify_result_body
 from mac_companion.d004_execution import ExecutionGuard
 from mac_companion.d004_owner import D004AttemptOwner, LOCAL_BACKEND
 from mac_companion.d004_receipts import checked_path
+from mac_companion.d004_result_store import body_path, save_body
 from mac_companion.protocol import validate_operation
 from mac_companion.supervisor import claim_next, create_task, get_task
 from mac_companion.tools import companion_health, run_readonly_operation
@@ -76,7 +78,7 @@ def claim_local_task(tasks, *, task_id, payload_sha256, workspace_id, clock=time
     return D004AttemptOwner(tasks, task_id, attempt, clock=clock, backend=LOCAL_BACKEND), scope
 
 
-def invoke_local(owner, scope, tool, parameters):
+def invoke_local(owner, scope, tool, parameters, *, result_store=None):
     """Execute only the registered read via A; the same argument copy reaches the CLI."""
     if owner.backend != LOCAL_BACKEND or type(parameters) is not dict:
         raise ValueError("local D004 execution requires a local owner and parameter object")
@@ -87,4 +89,34 @@ def invoke_local(owner, scope, tool, parameters):
             return companion_health()
         return run_readonly_operation(OPERATIONS[tool], parameters)
 
-    return ExecutionGuard(owner).invoke(scope, tool, parameters, run)
+    if result_store is not None:
+        checked_path(result_store / ".store-check")
+    response = ExecutionGuard(owner).invoke(scope, tool, parameters, run)
+    if result_store is not None:
+        receipt = response["d004_receipt"]
+        path = body_path(result_store, scope, receipt["call"]["call_id_sha256"])
+        save_body(path, {key: value for key, value in response.items() if key != "d004_receipt"})
+    return response
+
+
+def read_local_result(tasks, result_store, *, binding: ResultBinding):
+    """Cold-read one sealed local result backed by a native receipt."""
+    owner = D004AttemptOwner(tasks, binding.task_id, binding.attempt, backend=LOCAL_BACKEND)
+    task = get_task(owner.tasks, binding.task_id, include_payload=True, read_only=True)
+    if task is None or task["attempt_count"] != binding.attempt:
+        raise ValueError("local D004 result attempt is unavailable")
+    payload = task["payload"]
+    actual = ResultBinding(task["project_id"], task["task_id"], task["attempt_count"],
+                           payload["source_commit_sha"])
+    if binding != actual:
+        raise ValueError("local D004 result task binding mismatch")
+    scope = attempt_scope(actual.task_id, actual.attempt, payload["manifest_sha256"],
+                          actual.candidate)
+    rows = owner.snapshot(scope)
+    if rows is None or len(rows) != 1:
+        raise ValueError("one sealed local D004 receipt is required")
+    (receipt, expected_sha256), = rows
+    if receipt["scope"] != scope or expected_sha256 is None:
+        raise ValueError("local D004 receipt has no bound result")
+    path = body_path(result_store, scope, receipt["call"]["call_id_sha256"])
+    return verify_result_body(binding, actual, path.read_bytes(), expected_sha256)
