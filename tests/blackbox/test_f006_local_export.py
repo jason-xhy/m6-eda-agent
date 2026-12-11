@@ -1,0 +1,178 @@
+import os
+import multiprocessing
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from unittest.mock import patch
+
+from f006_export.envelope import Registration, canonical, decode, digest
+from f006_export.journal import collect
+from mac_companion import delivery, supervisor
+from mac_companion.f006_sources import SqliteSource, WatchdogSource
+
+
+STAMP = "2026-12-11T01:00:00Z"
+
+
+def _hold_committed_wal(path, ready, release):
+    with closing(sqlite3.connect(path)) as owner:
+        owner.execute("PRAGMA wal_autocheckpoint=0")
+        with owner:
+            owner.execute("UPDATE deliveries SET status='unknown'")
+        ready.set()
+        release.wait(15)
+
+
+class LocalExportTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.source = root / "owner"
+        self.source.mkdir(mode=0o700)
+        self.addCleanup(self.source.chmod, 0o700)
+        self.journal = root / "export.sqlite"
+
+    def freeze(self, path):
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("PRAGMA journal_mode=DELETE").fetchone()
+        path.chmod(0o400)
+        self.source.chmod(0o500)
+        if os.access(path, os.W_OK):
+            self.skipTest("root bypasses fixture filesystem permissions")
+
+    def inventory(self):
+        return {p.name: (p.stat().st_ino, p.stat().st_mode, p.read_bytes())
+                for p in self.source.iterdir()}
+
+    def events(self):
+        with closing(sqlite3.connect(self.journal)) as db:
+            return [decode(raw) for raw, in db.execute("SELECT envelope FROM events ORDER BY sequence")]
+
+    def test_supervisor_preclaim_and_claimed_snapshot_without_legacy_access(self):
+        path = self.source / "tasks.sqlite"
+        for task, project in (("task-other", "other"), ("task-one", "project"), ("task-two", "project")):
+            supervisor.create_task(path, task_id=task, project_id=project, kind="engineering",
+                                   title="private-prompt", objective="/private/hidden",
+                                   acceptance_criteria=["fixture"], now=1700000000)
+        supervisor.claim_next(path, builder_id="builder", workspace_id="workspace", now=1700000001)
+        self.freeze(path)
+        before = self.inventory()
+        reg = Registration("tasks", "F003", "device", "project",
+                           task_ids=frozenset({"task-one", "task-two", "task-other"}))
+        source = SqliteSource(path, "F003", "project", "device", "tasks")
+        with patch.object(supervisor, "_connect", side_effect=AssertionError("legacy connection")):
+            first = collect(self.journal, reg, source, observed_at=STAMP, limit=1)
+            second = collect(self.journal, reg, source, observed_at=STAMP, limit=1)
+            third = collect(self.journal, reg, source, observed_at=STAMP, limit=1)
+        self.assertEqual([(r.status, r.emitted, r.end) for r in (first, second, third)],
+                         [("available", 0, False), ("available", 1, False), ("available", 1, True)])
+        events = self.events()
+        self.assertEqual([e["source_sequence"] for e in events], [1, 2])
+        self.assertEqual([e["attempt"] for e in events], [1, 0])
+        self.assertEqual([e["payload"]["state"] for e in events], ["running", "ready"])
+        self.assertEqual(self.inventory(), before)
+        for p in self.journal.parent.glob("export.sqlite*"):
+            self.assertNotIn(b"private-prompt", p.read_bytes())
+            self.assertNotIn(b"/private/hidden", p.read_bytes())
+            self.assertNotIn(b"task-other", p.read_bytes())
+
+    def test_delivery_unknown_and_failed_source_preserve_original(self):
+        path = self.source / "delivery.sqlite"
+        delivery.enqueue(path, message_id="message-one", transport="fixture",
+                         payload={"prompt": "private-token"}, now=1700000000)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE deliveries SET status='unknown'")
+        self.freeze(path)
+        before = self.inventory()
+        reg = Registration("messages", "F002", "device", "project",
+                           message_ids=frozenset({"message-one"}))
+        source = SqliteSource(path, "F002", "project", "device", "messages")
+        with patch.object(delivery, "_connect", side_effect=AssertionError("legacy connection")):
+            self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).emitted, 1)
+            self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).emitted, 0)
+        self.assertEqual(self.inventory(), before)
+        original = self.events()
+        self.assertEqual(original[0]["payload"], {"message_id": "message-one", "state": "unknown"})
+        self.assertNotIn(b"private-token", self.journal.read_bytes())
+        self.source.chmod(0o700)
+        path.rename(path.with_suffix(".offline"))
+        result = collect(self.journal, reg, source, observed_at="2026-12-11T02:00:00Z")
+        self.assertEqual((result.status, result.error, result.emitted), ("unavailable", "missing", 0))
+        self.assertEqual(self.events(), original)
+
+    def test_watchdog_no_scan_committed_scan_repeat_and_conflict(self):
+        reg = Registration("workers", "Watchdog", "device", "project",
+                           worker_ids=frozenset({"worker"}))
+        identity = {"device": "device", "stream": "workers", "project": "project", "session": "session",
+                    "epoch": 1, "version": "2", "publisher": "owner"}
+        trusted = set()
+        source = WatchdogSource(self.source, "device", "workers", "project", "session", 1,
+                                "owner", lambda raw: digest(raw) in trusted)
+        def publish(scan):
+            manifest = canonical({**identity, "scan": scan})
+            trusted.add(digest(manifest))
+            (self.source / "manifest.json").write_bytes(manifest)
+
+        def scan(phase):
+            snapshot = canonical({**identity, "generation": 1, "scan_at": STAMP, "workers": [
+                {"worker_id": "worker", "phase": phase, "raw_freshness": "recent", "heartbeat_at": STAMP}
+            ]})
+            sha = digest(snapshot)
+            (self.source / (sha + ".json")).write_bytes(snapshot)
+            return {"generation": 1, "sha256": sha}
+
+        self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).error, "missing")
+        staged = scan("idle")
+        publish(None)
+        before = self.inventory()
+        self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).status, "unobserved")
+        self.assertEqual(self.inventory(), before)
+        publish(staged)
+        before = self.inventory()
+        self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).emitted, 1)
+        self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).emitted, 0)
+        self.assertEqual(self.events()[0]["payload"]["phase"], "idle")
+        self.assertEqual(self.inventory(), before)
+        publish(scan("polling"))
+        self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).error, "conflict")
+        self.assertEqual(len(self.events()), 1)
+
+    def test_committed_live_wal_read_preserves_database_and_sidecars(self):
+        path = self.source / "delivery.sqlite"
+        delivery.enqueue(path, message_id="message-one", transport="fixture",
+                         payload={}, now=1700000000)
+        reg = Registration("messages", "F002", "device", "project",
+                           message_ids=frozenset({"message-one"}))
+        source = SqliteSource(path, "F002", "project", "device", "messages")
+        ctx = multiprocessing.get_context("spawn")
+        ready, release = ctx.Event(), ctx.Event()
+        owner = ctx.Process(target=_hold_committed_wal, args=(path, ready, release))
+        owner.start()
+        try:
+            self.assertTrue(ready.wait(10))
+            for p in self.source.iterdir():
+                p.chmod(0o400)
+            self.source.chmod(0o500)
+            try:
+                if os.access(path, os.W_OK):
+                    self.skipTest("root bypasses fixture filesystem permissions")
+                before = self.inventory()
+                self.assertEqual(set(before), {"delivery.sqlite", "delivery.sqlite-wal", "delivery.sqlite-shm"})
+                result = collect(self.journal, reg, source, observed_at=STAMP)
+                self.assertEqual((result.status, result.error, result.emitted), ("available", None, 1))
+                self.assertEqual(self.events()[0]["payload"]["state"], "unknown")
+                self.assertEqual(self.inventory(), before)
+            finally:
+                self.source.chmod(0o700)
+                for p in self.source.iterdir():
+                    p.chmod(0o600)
+        finally:
+            release.set()
+            owner.join(10)
+            if owner.is_alive():
+                owner.terminate()
+                owner.join()
+        self.assertEqual(owner.exitcode, 0)
