@@ -5,11 +5,12 @@ import argparse
 import json
 import os
 from pathlib import Path
+from typing import Callable
 
 from mcp.server import MCPServer
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
-from mac_companion.d004_codes import CALL_NOT_ADMITTED
+from mac_companion.d004_codes import CALL_NOT_ADMITTED, OUTCOME_UNAVAILABLE, WIRE_REFUSALS
 from mac_companion.d004_execution import ExecutionDenied, ExecutionGuard
 from mac_companion.tools import (
     companion_health, companion_eda_doc_api,
@@ -17,8 +18,15 @@ from mac_companion.tools import (
 )
 
 
-def create_server(guard: ExecutionGuard | None = None) -> MCPServer:
+D004Executor = Callable[[str, str, dict], dict]
+
+
+def create_server(guard: ExecutionGuard | None = None, *,
+                  execute_d004: D004Executor | None = None) -> MCPServer:
     """Compose one listener. Each registered tool crosses the same boundary."""
+    if execute_d004 is not None and (guard is not None or not callable(execute_d004)):
+        raise ValueError("one D004 execution interface is required")
+    guarded = guard is not None or execute_d004 is not None
     server = MCPServer(
         "M6 Mac Companion",
         version="0.1.0",
@@ -33,13 +41,29 @@ def create_server(guard: ExecutionGuard | None = None) -> MCPServer:
 
     def dispatch(scope, tool, parameters, run):
         try:
-            if guard is None:
+            if execute_d004 is not None:
+                if scope is None:
+                    raise ExecutionDenied(CALL_NOT_ADMITTED)
+                result = execute_d004(scope, tool, parameters)
+                if not isinstance(result, dict) or not isinstance(result.get("d004_receipt"), dict):
+                    raise ExecutionDenied(OUTCOME_UNAVAILABLE)
+            elif guard is not None:
+                result = guard.invoke(scope, tool, parameters, run)
+            else:
                 if scope is not None:
                     raise ExecutionDenied(CALL_NOT_ADMITTED)
                 return run()
-            result = guard.invoke(scope, tool, parameters, run)
         except ExecutionDenied as exc:
-            return CallToolResult(is_error=True, content=[TextContent(type="text", text=str(exc))])
+            code = str(exc)
+            if code not in WIRE_REFUSALS:
+                code = OUTCOME_UNAVAILABLE
+            return CallToolResult(is_error=True, content=[TextContent(type="text", text=code)])
+        except OSError:
+            if execute_d004 is None:
+                raise
+            return CallToolResult(is_error=True, content=[
+                TextContent(type="text", text=OUTCOME_UNAVAILABLE),
+            ])
         return CallToolResult(
             structured_content=result,
             content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))],
@@ -62,7 +86,7 @@ def create_server(guard: ExecutionGuard | None = None) -> MCPServer:
         return dispatch(d004_scope, "companion.eda.doc_api", parameters,
                         lambda: companion_eda_doc_api(class_name, method_name))
 
-    if guard is None:
+    if not guarded:
         @server.tool(name="companion.eda.invoke_help", title="Inspect EasyEDA Pro invoke command syntax",
                      annotations=read_only)
         def invoke_help() -> dict:
@@ -82,9 +106,10 @@ def create_server(guard: ExecutionGuard | None = None) -> MCPServer:
 mcp = create_server()
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, execute_d004: D004Executor | None = None) -> None:
+    """Start ordinary Companion or a D004 listener composed by trusted local code."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--d004", action="store_true", help="Require a local D004 attempt binding.")
+    parser.add_argument("--d004", action="store_true", help="Require a supplied A execution endpoint.")
     parser.add_argument("--supervisor-db", type=Path)
     parser.add_argument("--task-id")
     parser.add_argument("--attempt", type=int)
@@ -92,11 +117,14 @@ def main(argv: list[str] | None = None) -> None:
     legacy_path = os.environ.get("M6_D004_RECEIPTS_DB")
     if legacy_path is not None:
         parser.error("M6_D004_RECEIPTS_DB is unsupported by the guarded candidate")
-    if arguments.d004 or any(value is not None for value in
-                             (arguments.supervisor_db, arguments.task_id, arguments.attempt)):
+    if any(value is not None for value in (arguments.supervisor_db, arguments.task_id, arguments.attempt)):
         parser.error("D004 requires a separately authorized A execution endpoint")
+    if arguments.d004 != (execute_d004 is not None) or (
+            execute_d004 is not None and not callable(execute_d004)):
+        parser.error("D004 requires --d004 and a separately authorized A execution endpoint")
 
-    mcp.run(
+    server = create_server(execute_d004=execute_d004) if arguments.d004 else mcp
+    server.run(
         transport="streamable-http",
         host="127.0.0.1",
         port=8765,

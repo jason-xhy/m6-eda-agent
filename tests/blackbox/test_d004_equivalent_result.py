@@ -1,5 +1,7 @@
 """Independent synthetic delivery, A IPC and immutable result publication."""
+import asyncio
 import hashlib
+import importlib.util
 import json
 import socket
 import sqlite3
@@ -7,12 +9,14 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import replace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+from mac_companion.d004_codes import CALL_NOT_ADMITTED, OUTCOME_UNAVAILABLE, WIRE_REFUSALS
+from mac_companion.d004_execution import ExecutionDenied
 from mac_companion.d004_fixture_executor import serve_fixture_execution
-from mac_companion.d004_fixture_ipc import request_execution
+from mac_companion.d004_fixture_ipc import FixtureIPCError, request_execution
 from mac_companion.d004_owner import D004AttemptOwner
-from mac_companion.supervisor import cancel_task, get_task
+from mac_companion.supervisor import SupervisorError, cancel_task, get_task, task_events
 from mac_orchestrator.chat_web import ChatWeb
 from mac_orchestrator.receipt_scope import attempt_scope, digest
 from mac_orchestrator.result_contract import DeliveredResultObservation
@@ -66,16 +70,129 @@ class EquivalentResultTests(unittest.TestCase):
                                                    ack["prompt_sha256"]),
         }
         self.delivery_id = hash_bytes(b"fixture transport event for the only send")
+        (runtime.root / "receiver-prompt.txt").write_bytes(request["prompt"].encode())
         return ack
 
-    def invoke(self):
+    def execute(self, scope, tool, parameters):
+        if scope != self.scope:
+            raise ExecutionDenied(CALL_NOT_ADMITTED)
         server, client = socket.socketpair()
         with server, client, ThreadPoolExecutor() as pool:
             worker = pool.submit(serve_fixture_execution, server, self.owner, self.scope)
-            result = request_execution(client, TOOL, ARGS)
-            worker.result(timeout=10)
+            try:
+                return request_execution(client, tool, parameters)
+            except FixtureIPCError as exc:
+                code = str(exc)
+                raise ExecutionDenied(code if code in WIRE_REFUSALS else OUTCOME_UNAVAILABLE) from exc
+            finally:
+                worker.result(timeout=10)
+
+    def invoke(self):
+        result = self.execute(self.scope, TOOL, ARGS)
         receipt = result.pop("d004_receipt")
         return receipt, result
+
+    def companion_entry(self):
+        from mac_companion import mcp_server
+
+        with patch.object(mcp_server.MCPServer, "run", autospec=True) as run:
+            mcp_server.main(["--d004"], execute_d004=self.execute)
+        run.assert_called_once()
+        args, kwargs = run.call_args
+        self.assertEqual((kwargs["host"], kwargs["streamable_http_path"]), ("127.0.0.1", "/mcp"))
+        self.assertEqual(kwargs["transport"], "streamable-http")
+        return args[0]
+
+    @staticmethod
+    def call_companion(server, scope, arguments=ARGS, tool=TOOL):
+        from mcp import Client
+
+        async def call():
+            async with Client(server, raise_exceptions=False) as client:
+                return await client.call_tool(tool, dict(arguments, d004_scope=scope))
+
+        return asyncio.run(call())
+
+    @unittest.skipUnless(importlib.util.find_spec("mcp"), "optional MCP SDK not installed")
+    def test_companion_entry_delivers_b_attempt_and_independently_collects_at_limit(self):
+        server = self.companion_entry()
+        for tool, scope, arguments in (
+            (TOOL, "0" * 64, ARGS),
+            ("companion.health", self.scope, {}),
+        ):
+            refused = self.call_companion(server, scope, arguments, tool)
+            self.assertTrue(refused.is_error)
+            self.assertEqual(refused.content[0].text, CALL_NOT_ADMITTED)
+        self.assertEqual(self.owner.read_receipts(self.scope), [])
+
+        receiver_result = self.runtime.root / "receiver-result.json"
+        delivered_prompt = (self.runtime.root / "receiver-prompt.txt").read_text()
+        transmitted_scope = delivered_prompt.split("Pass d004_scope=", 1)[1].split(" ", 1)[0]
+        self.assertEqual(transmitted_scope, self.scope)
+        received = []
+        for arguments in (ARGS, dict(ARGS, method_name="read")):
+            answer = self.call_companion(server, transmitted_scope, arguments)
+            self.assertFalse(answer.is_error)
+            body = json.loads(answer.content[0].text)
+            self.assertEqual(body, answer.structured_content)
+            received.append(body)
+        receiver_result.write_bytes(wire_bytes(received))
+        refused = self.call_companion(server, self.scope)
+        self.assertTrue(refused.is_error)
+        self.assertEqual(refused.content[0].text, CALL_NOT_ADMITTED)
+        self.assertEqual(len(self.owner.read_receipts(self.scope)), self.limit)
+        self.owner.seal(self.scope)
+
+        def accepted_results(records):
+            return tuple((record["d004_receipt"], {key: value for key, value in record.items()
+                         if key != "d004_receipt"}) for record in records)
+
+        def receiver_read(binding, deadline):
+            prompt = (self.runtime.root / "receiver-prompt.txt").read_bytes()
+            self.assertEqual(hash_bytes(prompt), binding["prompt_sha256"])
+            self.assertEqual(deadline, 1061)
+            return DeliveredResultObservation(
+                deepcopy(self.binding), self.delivery_id,
+                accepted_results(json.loads(receiver_result.read_bytes())), (),
+            )
+
+        wire, _ = self.arrange(accepted_results(received))
+        self.reader.side_effect = lambda binding, deadline: None
+        self.assert_held("pending")
+        self.reader.side_effect = receiver_read
+        changed = deepcopy(received)
+        changed[0]["stdout_redacted"] = "changed after receiver recorded the result"
+        receiver_result.write_bytes(wire_bytes(changed))
+        self.assert_held()
+        receiver_result.write_bytes(wire_bytes(received))
+        self.assertEqual(self.collect()["status"], "captured")
+        saved = load_result(self.runtime.outbox, task_id=self.runtime.task_id, attempt=1)
+        self.assertEqual(saved.wire, wire)
+        self.assertEqual(len(json.loads(saved.wire)["calls"]), self.limit)
+
+    @unittest.skipUnless(importlib.util.find_spec("mcp"), "optional MCP SDK not installed")
+    def test_companion_entry_rejects_after_a_cancels_with_budget_remaining(self):
+        server = self.companion_entry()
+        accepted = self.call_companion(server, self.scope)
+        self.assertFalse(accepted.is_error)
+        receipts = self.owner.read_receipts(self.scope)
+        self.assertEqual(receipts, [json.loads(accepted.content[0].text)["d004_receipt"]])
+        self.assertLess(len(receipts), self.limit)
+        with self.assertRaises(SupervisorError):
+            cancel_task(self.runtime.tasks, task_id=self.runtime.task_id, actor_id="fixture-canceller",
+                        expected_running_attempt=2, now=self.runtime.now)
+        self.assertEqual(get_task(self.runtime.tasks, self.runtime.task_id)["status"], "running")
+        cancel_task(self.runtime.tasks, task_id=self.runtime.task_id, actor_id="fixture-canceller",
+                    expected_running_attempt=1, now=self.runtime.now)
+        self.assertEqual(get_task(self.runtime.tasks, self.runtime.task_id)["status"], "cancelled")
+        events = task_events(self.runtime.tasks, self.runtime.task_id)
+        self.assertEqual((events[-1]["event_type"], events[-1]["details"]), ("cancelled", {"attempt": 1}))
+
+        rejected = self.call_companion(server, self.scope, dict(ARGS, method_name="read"))
+        self.assertTrue(rejected.is_error)
+        self.assertEqual(rejected.content[0].text, CALL_NOT_ADMITTED)
+        self.assertEqual(self.owner.read_receipts(self.scope), receipts)
+        self.assertEqual(receipts[0]["call"]["status"], "success")
 
     def arrange(self, pairs, *, extras=(), isolated=(), independent=True):
         calls = [dict(receipt["call"], result_sha256=hash_bytes(wire_bytes(body)))

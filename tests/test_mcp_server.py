@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.d004_execution_fixture import ARGS, DOC, active_task
 
@@ -106,3 +106,44 @@ class MCPServerTests(unittest.TestCase):
                                  "--task-id", "FIXTURE-001", "--attempt", "1"])
             create.assert_not_called()
             run.assert_not_called()
+
+    def test_d004_endpoint_failure_never_falls_back_to_local_tool(self):
+        from mcp import Client
+        from mac_companion import mcp_server
+        from mac_companion.d004_codes import CALL_NOT_ADMITTED, OUTCOME_UNAVAILABLE
+
+        endpoint = Mock()
+        server = mcp_server.create_server(execute_d004=endpoint)
+        scope = "a" * 64
+
+        async def check():
+            async with Client(server, raise_exceptions=False) as client:
+                tools = await client.list_tools()
+                self.assertEqual({tool.name for tool in tools.tools},
+                                 {"companion.health", "companion.eda.doc_api"})
+                missing = await client.call_tool("companion.health", {})
+                self.assertTrue(missing.is_error)
+                self.assertEqual(missing.content[0].text, CALL_NOT_ADMITTED)
+                endpoint.assert_not_called()
+                for failure in (None, OSError("private endpoint failure detail")):
+                    endpoint.reset_mock()
+                    endpoint.side_effect = failure
+                    endpoint.return_value = {"status": "healthy"}
+                    result = await client.call_tool("companion.health", {"d004_scope": scope})
+                    self.assertTrue(result.is_error)
+                    self.assertEqual(result.content[0].text, OUTCOME_UNAVAILABLE)
+                    endpoint.assert_called_once_with(scope, "companion.health", {})
+
+        with patch.object(mcp_server, "companion_health") as local:
+            asyncio.run(check())
+        local.assert_not_called()
+
+    def test_supplied_endpoint_requires_explicit_d004_mode(self):
+        from mac_companion import mcp_server
+
+        with patch.object(mcp_server.MCPServer, "run") as run, patch("sys.stderr"):
+            with self.assertRaises(SystemExit):
+                mcp_server.main([], execute_d004=Mock())
+            with self.assertRaises(SystemExit):
+                mcp_server.main(["--d004"], execute_d004="untrusted configuration value")
+        run.assert_not_called()

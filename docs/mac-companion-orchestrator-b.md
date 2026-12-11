@@ -609,6 +609,21 @@ TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" python3 -B -m unittest -v \
   tests.blackbox.test_d004_equivalent_result tests.test_mac_orchestrator_equivalent_policy
 ```
 
+The Companion entry point can be composed by a trusted local launcher using
+`main(["--d004"], execute_d004=endpoint)`. The endpoint receives the attempt
+scope, tool name and arguments. A owns the operation, admission, receipt and
+cancellation state. The listener has no database path or control interface and
+reports an unavailable outcome when the endpoint cannot provide a receipt.
+Ordinary Companion startup retains its existing read-only tools. A D004
+listener requires an explicit endpoint and exposes only the guarded tools.
+
+The equivalent-result black-box suite uses the MCP SDK in-memory transport and
+the synthetic A socket-pair executor. It drives B's dispatch and collection
+against disposable stores, reads the fixture receiver's result independently
+of A's sealed snapshot, and checks both limit exhaustion and cancellation with
+budget remaining. Live HTTP, production executor deployment and Chat product
+cancellation require separate verification.
+
 For local regression runs, start unittest with a canonical temporary root.
 This matters when a pre-existing fixture writes an absolute path containing
 a symlinked parent and the later recovery check compares it to a resolved
