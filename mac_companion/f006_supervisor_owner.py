@@ -5,17 +5,19 @@ import math
 from pathlib import Path
 
 from f006_export.envelope import ID, matches, number
-from mac_companion.f006_supervisor_projection import checkpoint_prefix, projection_checkpoint
-from mac_companion.supervisor import SupervisorError, _connect
+from mac_companion.f006_supervisor_checkpoint import OwnedLedger
+from mac_companion.f006_supervisor_projection import (
+    checkpoint_prefix, commit_identity, projection_checkpoint,
+)
+from mac_companion.supervisor import SupervisorError, _connect, _write
 
 
-def record_stage(path: Path, *, task_id: str, attempt: int, stage: str,
+def record_stage(path: Path | OwnedLedger, *, task_id: str, attempt: int, stage: str,
                  policy, now: float) -> None:
     """Record a transition using an owner-injected project stage policy."""
     if not number(attempt) or not matches(ID, stage) or not math.isfinite(now) or now < 0:
         raise SupervisorError("invalid stage transition")
-    with closing(_connect(path)) as db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         task = db.execute("""
             SELECT project_id, status FROM tasks WHERE task_id=? AND attempt_count=?
         """, (task_id, attempt)).fetchone()
@@ -40,7 +42,32 @@ def record_stage(path: Path, *, task_id: str, attempt: int, stage: str,
                     (task_id, project_id, attempt, candidate_commit, occurred_at, previous_stage, stage)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             """, (task_id, project, attempt, candidate, now, previous, stage))
-        db.commit()
+
+
+def enroll(ledger: OwnedLedger) -> None:
+    """Explicit trusted enrollment of a locally established source baseline."""
+    with ledger.authority.serialize(), closing(_connect(ledger)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        baseline = ledger.checkpoint(db)
+        current = ledger.authority.current()
+        if commit_identity(db) is not None:
+            if baseline != current:
+                raise SupervisorError("F003 owner checkpoint unavailable or inconsistent")
+            return
+        if current is None:
+            ledger.authority.advance(None, baseline)
+        elif current != baseline:
+            raise SupervisorError("F003 enrollment baseline differs from authority")
+        ledger.commit(db, baseline)
+
+
+def reconcile(ledger: OwnedLedger) -> None:
+    """Resolve an interrupted owner commit by comparing its exact durable outcomes."""
+    if not ledger.path.is_file():
+        raise SupervisorError("F003 source does not exist")
+    with ledger.authority.serialize(), closing(_connect(ledger)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        ledger.authority.reconcile_value(ledger.checkpoint(db))
 
 
 def export_checkpoint(path: Path) -> str:
@@ -67,6 +94,8 @@ def advance_checkpoint(path: Path, anchor, *, previous: str | None) -> str:
     # cannot be installed after a concurrent newer commit.
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        if commit_identity(db) is not None:
+            raise SupervisorError("F003 owner commits require the transaction protocol")
         current = projection_checkpoint(db)
         anchor.advance(None if previous is None else prefix + previous, prefix + current)
     return current

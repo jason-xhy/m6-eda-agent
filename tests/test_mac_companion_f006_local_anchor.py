@@ -40,6 +40,26 @@ class LocalAnchorTests(unittest.TestCase):
         self.owner.publish(self.session, STAMP, WORKERS)
         self.assertEqual(self.collect().emitted, 1)
 
+    def test_checkpoint_pending_pair_and_conflicting_predecessor(self):
+        directory = self.root / "f003-authority"
+        directory.mkdir(mode=0o700)
+        anchor = LocalAnchor(directory)
+        anchor.advance(None, "previous")
+
+        def interrupt():
+            self.assertIsNone(anchor.current())
+            raise OSError("source commit interrupted")
+
+        with self.assertRaisesRegex(OSError, "source commit interrupted"):
+            anchor.commit("previous", "candidate", interrupt)
+        with self.assertRaisesRegex(ValueError, "predecessor conflict"):
+            anchor.commit("previous", "other", lambda: self.fail("published a competing write"))
+        with self.assertRaisesRegex(ValueError, "unrecognized"):
+            anchor.reconcile_value("older")
+        self.assertIsNone(anchor.current())
+        anchor.reconcile_value("previous")
+        self.assertEqual(anchor.current(), "previous")
+
     def collect(self):
         return collect(self.ledger, self.scope, self.reader, observed_at=STAMP)
 

@@ -13,12 +13,14 @@ import math
 import re
 import sqlite3
 import stat
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from mac_companion.ci_evidence import EvidenceError, Policy, verify_run
+from mac_companion.f006_supervisor_checkpoint import OwnedLedger
+from mac_companion.f006_supervisor_projection import commit_identity
 
 _TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}$")
 _PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,79}$")
@@ -60,7 +62,12 @@ def _canonical(value: Any, *, limit: int, field: str) -> tuple[str, str]:
     return encoded, hashlib.sha256(raw).hexdigest()
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+def _storage_path(path: Path | OwnedLedger) -> Path:
+    return path.path if isinstance(path, OwnedLedger) else path
+
+
+def _connect(path: Path | OwnedLedger) -> sqlite3.Connection:
+    path = _storage_path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if stat.S_IMODE(path.parent.stat().st_mode) & 0o077:
         raise SupervisorError("supervisor state directory must be private (0700)")
@@ -106,6 +113,10 @@ def _connect(path: Path) -> sqlite3.Connection:
             occurred_at REAL NOT NULL,
             previous_stage TEXT NOT NULL,
             stage TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS f006_owner_commit (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            token TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS dependencies (
             task_id TEXT NOT NULL REFERENCES tasks(task_id),
@@ -184,6 +195,25 @@ def _connect(path: Path) -> sqlite3.Connection:
     return db
 
 
+@contextmanager
+def _write(path: Path | OwnedLedger):
+    owned = isinstance(path, OwnedLedger)
+    guard = path.authority.serialize() if owned else nullcontext()
+    with guard, closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        enrolled = commit_identity(db) is not None
+        if owned != enrolled:
+            raise SupervisorError("F003 owner binding required")
+        previous = None
+        if owned:
+            previous = path.checkpoint(db)
+            if path.authority.current() != previous:
+                raise SupervisorError("F003 owner checkpoint unavailable or inconsistent")
+        yield db
+        if owned and db.total_changes:
+            path.commit(db, previous)
+
+
 def _event(db: sqlite3.Connection, task_id: str, actor_id: str,
            event_type: str, details: dict, stamp: float) -> None:
     if not isinstance(actor_id, str) or not _ACTOR_ID.fullmatch(actor_id):
@@ -221,7 +251,7 @@ def _refresh_readiness(db: sqlite3.Connection, stamp: float) -> None:
             _event(db, task_id, "supervisor", "ready", {}, stamp)
 
 
-def create_task(path: Path, *, task_id: str, project_id: str, kind: str,
+def create_task(path: Path | OwnedLedger, *, task_id: str, project_id: str, kind: str,
                 title: str, objective: str, acceptance_criteria: list[str],
                 payload: dict[str, Any] | None = None,
                 constraints: dict[str, Any] | None = None,
@@ -274,8 +304,7 @@ def create_task(path: Path, *, task_id: str, project_id: str, kind: str,
     stamp = _stamp(now)
     status = "waiting_approval" if requires_approval else "queued"
 
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         if db.execute("SELECT 1 FROM tasks WHERE task_id=?", (task_id,)).fetchone():
             raise SupervisorError("task_id already exists")
         for dependency in dependencies:
@@ -302,18 +331,16 @@ def create_task(path: Path, *, task_id: str, project_id: str, kind: str,
             "depends_on": dependencies,
         }, stamp)
         _refresh_readiness(db, stamp)
-        db.execute("COMMIT")
-        return get_task(path, task_id)
+    return get_task(path, task_id)
 
 
-def approve_task(path: Path, *, task_id: str, approver_id: str,
+def approve_task(path: Path | OwnedLedger, *, task_id: str, approver_id: str,
                  now: float | None = None) -> dict:
     stamp = _stamp(now)
     if (not isinstance(approver_id, str) or not _ACTOR_ID.fullmatch(approver_id)
             or approver_id in {"supervisor", "builder", "evaluator"}):
         raise SupervisorError("approver must be an identified human or external approver")
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         row = db.execute("SELECT status FROM tasks WHERE task_id=?", (task_id,)).fetchone()
         if row is None:
             raise SupervisorError("unknown task_id")
@@ -325,8 +352,7 @@ def approve_task(path: Path, *, task_id: str, approver_id: str,
         )
         _event(db, task_id, approver_id, "approved", {}, stamp)
         _refresh_readiness(db, stamp)
-        db.execute("COMMIT")
-        return get_task(path, task_id)
+    return get_task(path, task_id)
 
 
 def _expire_running(db: sqlite3.Connection, stamp: float) -> list[str]:
@@ -350,23 +376,21 @@ def _expire_running(db: sqlite3.Connection, stamp: float) -> list[str]:
     return [row[0] for row in rows]
 
 
-def recover_expired_tasks(path: Path, *, now: float | None = None) -> list[str]:
+def recover_expired_tasks(path: Path | OwnedLedger, *, now: float | None = None) -> list[str]:
     """Expire execution leases even when there are no new tasks or claims."""
     stamp = _stamp(now)
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         expired = _expire_running(db, stamp)
         _refresh_readiness(db, stamp)
         return expired
 
 
 @contextmanager
-def _running_attempt_transaction(path: Path, *, task_id: str, attempt: int, builder_id: str,
+def _running_attempt_transaction(path: Path | OwnedLedger, *, task_id: str, attempt: int, builder_id: str,
                                 workspace_id: str, lease_until: float, clock,
                                 require_live_lease: bool = True):
     """Serialize attempt-owned data writes with changes in Supervisor state."""
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         current = db.execute(
             """SELECT attempt_count, builder_id, workspace_id, lease_until FROM tasks
                WHERE task_id=? AND status='running'
@@ -391,7 +415,7 @@ def _running_attempt_transaction(path: Path, *, task_id: str, attempt: int, buil
 
 
 @contextmanager
-def fence_running_attempt(path: Path, *, task_id: str, attempt: int, builder_id: str,
+def fence_running_attempt(path: Path | OwnedLedger, *, task_id: str, attempt: int, builder_id: str,
                           workspace_id: str, lease_until: float, clock):
     """Fence a destination commit without exposing the Supervisor transaction.
 
@@ -404,7 +428,7 @@ def fence_running_attempt(path: Path, *, task_id: str, attempt: int, builder_id:
         yield check_deadline
 
 
-def apply_running_attempt_write(path: Path, *, task_id: str, attempt: int, builder_id: str,
+def apply_running_attempt_write(path: Path | OwnedLedger, *, task_id: str, attempt: int, builder_id: str,
                                 workspace_id: str, lease_until: float, clock, write,
                                 require_live_lease: bool = True):
     """Run an A-owned ledger write in the same transaction as the attempt fence.
@@ -422,7 +446,7 @@ def apply_running_attempt_write(path: Path, *, task_id: str, attempt: int, build
         return write(db, check_lease)
 
 
-def claim_started_at(path: Path, *, task_id: str, attempt: int) -> float | None:
+def claim_started_at(path: Path | OwnedLedger, *, task_id: str, attempt: int) -> float | None:
     """Read the active attempt's original claim time, unaffected by heartbeat."""
     with closing(_connect(path)) as db:
         row = db.execute(
@@ -435,7 +459,7 @@ def claim_started_at(path: Path, *, task_id: str, attempt: int) -> float | None:
     return row[0] if row else None
 
 
-def record_worker_heartbeat(path: Path, *, worker: str, phase: str,
+def record_worker_heartbeat(path: Path | OwnedLedger, *, worker: str, phase: str,
                             now: float | None = None) -> None:
     """Record a trusted local worker's observation, not proof of exclusive ownership."""
     if worker not in ("daemon-a", "daemon-b"):
@@ -443,7 +467,7 @@ def record_worker_heartbeat(path: Path, *, worker: str, phase: str,
     if phase not in ("polling", "idle", "degraded", "stopped", "intake_complete"):
         raise SupervisorError("unknown worker phase")
     stamp = _stamp(now)
-    with closing(_connect(path)) as db, db:
+    with _write(path) as db:
         db.execute(
             """INSERT INTO worker_heartbeats(worker, phase, observed_at) VALUES (?, ?, ?)
                ON CONFLICT(worker) DO UPDATE SET phase=excluded.phase,
@@ -453,7 +477,7 @@ def record_worker_heartbeat(path: Path, *, worker: str, phase: str,
         )
 
 
-def runtime_summary(path: Path, *, now: float | None = None,
+def runtime_summary(path: Path | OwnedLedger, *, now: float | None = None,
                     heartbeat_timeout: int = 180, progress_timeout: int = 900) -> dict:
     """Counts only: no project contents, actor IDs, prompts, or filesystem paths."""
     summary, _ = _runtime_scan(path, now=now, heartbeat_timeout=heartbeat_timeout,
@@ -501,7 +525,7 @@ def _runtime_scan(path, *, now, heartbeat_timeout, progress_timeout):
     return summary, {name: observed for name, (_, observed) in workers.items()}
 
 
-def claim_next(path: Path, *, builder_id: str, workspace_id: str,
+def claim_next(path: Path | OwnedLedger, *, builder_id: str, workspace_id: str,
                now: float | None = None, lease_seconds: int = 300,
                target_task_id: str | None = None,
                expected_payload_sha256: str | None = None,
@@ -527,8 +551,7 @@ def claim_next(path: Path, *, builder_id: str, workspace_id: str,
     if type(lease_seconds) is not int or not 30 <= lease_seconds <= 86_400:
         raise SupervisorError("lease_seconds out of range")
     stamp = _stamp(now)
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         _expire_running(db, stamp)
         _refresh_readiness(db, stamp)
         if targeted:
@@ -558,17 +581,16 @@ def claim_next(path: Path, *, builder_id: str, workspace_id: str,
         _event(db, task_id, builder_id, "claimed", {
             "workspace_id": workspace_id, "lease_until": stamp + lease_seconds,
         }, stamp)
-        db.execute("COMMIT")
-        return get_task(path, task_id, include_payload=True)
+    return get_task(path, task_id, include_payload=True)
 
 
-def heartbeat(path: Path, *, task_id: str, builder_id: str,
+def heartbeat(path: Path | OwnedLedger, *, task_id: str, builder_id: str,
               now: float | None = None, lease_seconds: int = 300) -> float:
     if type(lease_seconds) is not int or not 30 <= lease_seconds <= 86_400:
         raise SupervisorError("lease_seconds out of range")
     stamp = _stamp(now)
     until = stamp + lease_seconds
-    with closing(_connect(path)) as db, db:
+    with _write(path) as db:
         cursor = db.execute(
             """UPDATE tasks SET lease_until=?, updated_at=?
                WHERE task_id=? AND status='running' AND builder_id=? AND lease_until>?""",
@@ -579,12 +601,11 @@ def heartbeat(path: Path, *, task_id: str, builder_id: str,
         return until
 
 
-def save_checkpoint(path: Path, *, task_id: str, builder_id: str,
+def save_checkpoint(path: Path | OwnedLedger, *, task_id: str, builder_id: str,
                     checkpoint: dict[str, Any], now: float | None = None) -> str:
     encoded, digest = _canonical(checkpoint, limit=65_536, field="checkpoint")
     stamp = _stamp(now)
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         row = db.execute(
             "SELECT lease_until FROM tasks WHERE task_id=? AND status='running' AND builder_id=?",
             (task_id, builder_id),
@@ -655,12 +676,11 @@ def _both_passed(reports: dict) -> bool:
     return all(reports[suite]["status"] == "passed" for suite in _TEST_SUITES)
 
 
-def submit_for_evaluation(path: Path, *, task_id: str, builder_id: str,
+def submit_for_evaluation(path: Path | OwnedLedger, *, task_id: str, builder_id: str,
                           evidence: dict[str, Any], now: float | None = None) -> str:
     encoded, digest = _canonical(evidence, limit=65_536, field="evidence")
     stamp = _stamp(now)
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         row = db.execute(
             """SELECT lease_until, attempt_count FROM tasks
                WHERE task_id=? AND status='running' AND builder_id=?""",
@@ -688,14 +708,13 @@ def submit_for_evaluation(path: Path, *, task_id: str, builder_id: str,
         return digest
 
 
-def configure_ci_policy(path: Path, *, project_id: str, policy: Policy) -> None:
+def configure_ci_policy(path: Path | OwnedLedger, *, project_id: str, policy: Policy) -> None:
     """Trusted local provisioning only. Never call from a cloud task or Builder."""
     if (not isinstance(project_id, str) or not _PROJECT_ID.fullmatch(project_id)
             or not isinstance(policy, Policy)):
         raise SupervisorError("invalid local CI policy")
     values = (policy.repository, policy.workflow_id, policy.workflow_blob_sha)
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         old = db.execute(
             "SELECT repository, workflow_id, workflow_blob_sha FROM ci_policies WHERE project_id=?",
             (project_id,),
@@ -750,7 +769,7 @@ def _verification_context(db, task_id, attempt, role):
     return policy, commit, digest, builder_reports, observed[0]
 
 
-def verify_iteration_ci(path: Path, *, task_id: str, attempt: int,
+def verify_iteration_ci(path: Path | OwnedLedger, *, task_id: str, attempt: int,
                         role: str, run_id: int, now: float | None = None) -> dict:
     """Fetch and persist CI evidence through the trusted local verifier.
 
@@ -777,8 +796,7 @@ def verify_iteration_ci(path: Path, *, task_id: str, attempt: int,
         raise SupervisorError("builder reports differ from verified CI evidence")
     _, reports_digest = _canonical(reports, limit=65_536, field="verified CI reports")
     stamp = _stamp(now)
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         if _verification_context(db, task_id, attempt, role) != context:
             raise SupervisorError("iteration changed during CI verification")
         existing = db.execute(
@@ -826,7 +844,7 @@ def _require_verified_ci(db, task_id, attempt, commit, submission_digest,
             raise SupervisorError("verified CI repository differs from pinned policy")
 
 
-def evaluate_task(path: Path, *, task_id: str, evaluator_id: str,
+def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                   evaluator_workspace_id: str, verdict: str,
                   evidence: dict[str, Any], now: float | None = None) -> dict:
     if (not isinstance(evaluator_id, str) or not _ACTOR_ID.fullmatch(evaluator_id)
@@ -836,8 +854,7 @@ def evaluate_task(path: Path, *, task_id: str, evaluator_id: str,
         raise SupervisorError("invalid evaluation verdict")
     encoded, digest = _canonical(evidence, limit=65_536, field="evaluation evidence")
     stamp = _stamp(now)
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         row = db.execute(
             """SELECT status, builder_id, workspace_id, attempt_count, max_attempts
                FROM tasks WHERE task_id=?""", (task_id,)
@@ -899,19 +916,17 @@ def evaluate_task(path: Path, *, task_id: str, evaluator_id: str,
             "attempt": attempts, "candidate_commit": candidate_commit,
         }, stamp)
         _refresh_readiness(db, stamp)
-        db.execute("COMMIT")
-        return get_task(path, task_id)
+    return get_task(path, task_id)
 
 
-def reconcile_interrupted(path: Path, *, task_id: str, decision: str,
+def reconcile_interrupted(path: Path | OwnedLedger, *, task_id: str, decision: str,
                           actor_id: str, now: float | None = None) -> dict:
     if decision not in {"resume", "fail", "cancel"}:
         raise SupervisorError("invalid reconciliation decision")
     if not _ACTOR_ID.fullmatch(actor_id) or actor_id in {"supervisor", "builder", "evaluator"}:
         raise SupervisorError("reconciliation requires an external approver")
     stamp = _stamp(now)
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         row = db.execute(
             "SELECT status, attempt_count, max_attempts FROM tasks WHERE task_id=?", (task_id,)
         ).fetchone()
@@ -929,18 +944,16 @@ def reconcile_interrupted(path: Path, *, task_id: str, decision: str,
         )
         _event(db, task_id, actor_id, "reconciled", {"decision": decision}, stamp)
         _refresh_readiness(db, stamp)
-        db.execute("COMMIT")
-        return get_task(path, task_id)
+    return get_task(path, task_id)
 
 
-def cancel_task(path: Path, *, task_id: str, actor_id: str,
+def cancel_task(path: Path | OwnedLedger, *, task_id: str, actor_id: str,
                 now: float | None = None, expected_running_attempt: int | None = None) -> dict:
     """Cancel from trusted local control. Pin active attempts with fenced executors."""
     stamp = _stamp(now)
     if not _ACTOR_ID.fullmatch(actor_id):
         raise SupervisorError("invalid actor_id")
-    with closing(_connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write(path) as db:
         row = db.execute("SELECT status, attempt_count FROM tasks WHERE task_id=?", (task_id,)).fetchone()
         if row is None:
             raise SupervisorError("unknown task_id")
@@ -959,13 +972,12 @@ def cancel_task(path: Path, *, task_id: str, actor_id: str,
         details = {} if expected_running_attempt is None else {"attempt": expected_running_attempt}
         _event(db, task_id, actor_id, "cancelled", details, stamp)
         _refresh_readiness(db, stamp)
-        db.execute("COMMIT")
-        return get_task(path, task_id)
+    return get_task(path, task_id)
 
 
-def get_task(path: Path, task_id: str, *, include_payload: bool = False,
+def get_task(path: Path | OwnedLedger, task_id: str, *, include_payload: bool = False,
              read_only: bool = False) -> dict | None:
-    connection = (sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)
+    connection = (sqlite3.connect(_storage_path(path).absolute().as_uri() + "?mode=ro", uri=True)
                   if read_only else _connect(path))
     with closing(connection) as db:
         row = db.execute(
@@ -998,7 +1010,7 @@ def get_task(path: Path, task_id: str, *, include_payload: bool = False,
     return result
 
 
-def list_tasks(path: Path, *, project_id: str | None = None,
+def list_tasks(path: Path | OwnedLedger, *, project_id: str | None = None,
                statuses: list[str] | None = None, limit: int = 100) -> list[dict]:
     if type(limit) is not int or not 1 <= limit <= 500:
         raise SupervisorError("limit out of range")
@@ -1024,7 +1036,7 @@ def list_tasks(path: Path, *, project_id: str | None = None,
     return [get_task(path, row[0]) for row in rows]
 
 
-def task_events(path: Path, task_id: str) -> list[dict]:
+def task_events(path: Path | OwnedLedger, task_id: str) -> list[dict]:
     with closing(_connect(path)) as db:
         rows = db.execute(
             """SELECT event_id, actor_id, event_type, details_json,

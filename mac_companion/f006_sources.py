@@ -14,7 +14,9 @@ from typing import Callable
 
 from f006_export.envelope import ID, InvalidEvent, canonical, decode, digest, matches, number, shape, timestamp
 from f006_export.journal import Observation, Page, Unavailable
-from mac_companion.f006_supervisor_projection import checkpoint_prefix, projection_checkpoint
+from mac_companion.f006_supervisor_projection import (
+    checkpoint_prefix, commit_identity, projection_checkpoint,
+)
 
 
 def _utc(seconds):
@@ -66,6 +68,7 @@ class SqliteSource:
     stream: str
     checkpoint: str | None = None
     stages_only: bool = False
+    require_owner_commit: bool = False
 
     def validate_destination(self, destination):
         if destination.resolve().parent == self.path.resolve().parent:
@@ -125,6 +128,11 @@ class SqliteSource:
                     previous = int(parts[2])
             with closing(_readonly(path, confined=confined)) as db:
                 db.execute("BEGIN")
+                if self.system == "F003":
+                    owner_commit = commit_identity(db)
+                    if ((owner_commit is None and self.require_owner_commit)
+                            or (owner_commit is not None and self.checkpoint is None)):
+                        raise Unavailable("denied")
                 if self.checkpoint is not None:
                     if (self.system != "F003" or not matches(_HEX, self.checkpoint)
                             or projection_checkpoint(db) != self.checkpoint):

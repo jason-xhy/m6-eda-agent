@@ -634,6 +634,26 @@ Not complete until independent Evaluator reviews the same candidate and all appl
 
 Design and implement read-only interfaces over F003, F002 and Watchdog observations. Add schema validation, stable IDs/cursors, redaction, atomic local outbox and no-write-to-source tests. No network service or persistent installation in this phase.
 
+The offline F003 composition uses `OwnedLedger(source_path, authority)` with
+an owner-selected authority outside the source recovery directory. Use
+`f006_supervisor_owner.enroll` explicitly on an authorized baseline. Pass the
+same bound ledger to the existing Supervisor mutation entry points and to
+`record_stage`. Give `LocalSupervisorExport` that ledger and a separate
+journal path. Its `collect` entry point uses the current external checkpoint
+for each owner-authorized lifecycle or stage registration. Legacy callers may
+continue to use plain paths for their unenrolled ledgers.
+
+Each enrolled write stages an external predecessor and candidate before
+committing the F003 transaction. The candidate includes a new commit identity,
+including for writes that leave the exported projection unchanged. While
+confirmation is unresolved, export and new writes are unavailable. A restarted
+owner calls `f006_supervisor_owner.reconcile` with the same bound ledger.
+Reconciliation accepts only the exact recorded predecessor or candidate.
+An older restored source, including a same-inode image, must be refused when
+its checkpoint matches neither permitted outcome. The authority must retain
+its state independently of source restores. Owner identity, policy and recovery
+storage are deployment decisions outside this offline composition.
+
 ### F006.3 — Private cloud projection
 
 Only after explicit hosting/identity approval: implement authenticated ingest, deduplication, per-source ordering, gap tracking, rebuildable read model, owner-only read API, retention and audit. Reuse the private control repository only if its security and operational constraints are explicitly accepted; it is currently an interim status mirror, not a production database/API.

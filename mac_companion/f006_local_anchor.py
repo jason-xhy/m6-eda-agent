@@ -20,12 +20,21 @@ class LocalAnchor:
             raise ValueError("anchor directory must be private")
 
     @contextmanager
-    def _locked(self):
+    def _lock_file(self, name):
         self._check_directory()
-        fd = os.open(self.directory / "owner.lock",
+        fd = os.open(self.directory / name,
                      os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            yield lock
+
+    def serialize(self):
+        """Hold the source owner operation through checkpoint confirmation."""
+        return self._lock_file("source-owner.lock")
+
+    @contextmanager
+    def _locked(self):
+        with self._lock_file("owner.lock") as lock:
             with closing(sqlite3.connect(self.directory / "owner.sqlite")) as db:
                 db.execute("PRAGMA synchronous=EXTRA")
                 with db:
@@ -68,6 +77,15 @@ class LocalAnchor:
 
     def is_current(self, manifest):
         return self.current() == manifest
+
+    def reconcile_value(self, actual):
+        """Resolve a source value while its owner holds the source transaction."""
+        with self._locked() as db, db:
+            current, pending = self._state(db)
+            if actual != current and (pending is None or actual != pending):
+                raise ValueError("unrecognized owner checkpoint")
+            if pending is not None:
+                db.execute("UPDATE anchor SET current=?,pending=NULL WHERE id=1", (actual,))
 
     def reconcile(self, directory):
         """Recover only the two outcomes of the recorded owner transaction."""
