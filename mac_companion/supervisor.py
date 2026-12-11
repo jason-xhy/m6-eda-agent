@@ -21,6 +21,7 @@ from typing import Any
 from factory_core.evaluation import TEST_SUITES as _TEST_SUITES
 from factory_core.evaluation import both_passed as _both_passed
 from factory_core.evaluation import iteration_reports
+from factory_core.result import ResultBinding
 from factory_core.task import ACTOR_ID as _ACTOR_ID
 from factory_core.task import PROJECT_ID as _PROJECT_ID
 from factory_core.task import TASK_ID as _TASK_ID
@@ -775,9 +776,41 @@ def _require_verified_ci(db, task_id, attempt, commit, submission_digest,
             raise SupervisorError("verified CI repository differs from pinned policy")
 
 
+def _require_bound_result(path, binding, builder, evaluator, result_store):
+    from mac_companion.d004_local import read_local_result
+
+    references = []
+    for role, evidence in (("Builder", builder), ("Evaluator", evaluator)):
+        reference = evidence.get("actual_tool_result")
+        if not isinstance(reference, dict):
+            raise SupervisorError(f"{role} result reference is required")
+        if (type(reference.get("attempt")) is not int
+                or any(reference.get(key) != value for key, value in binding._asdict().items())):
+            raise SupervisorError(f"{role} result reference binding mismatch")
+        digest = reference.get("result_sha256")
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise SupervisorError(f"{role} result digest is invalid")
+        references.append(digest)
+    if result_store is None:
+        raise SupervisorError("trusted result store is required")
+    try:
+        body = read_local_result(_storage_path(path), result_store, binding=binding)
+    except FileNotFoundError as exc:
+        raise SupervisorError("authoritative result body is missing") from exc
+    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+        raise SupervisorError(f"authoritative result could not be verified: {exc}") from exc
+    digest = hashlib.sha256(body).hexdigest()
+    if references[0] != digest:
+        raise SupervisorError("Builder result digest differs from authoritative body")
+    if references[1] != digest:
+        raise SupervisorError("Evaluator result digest differs from authoritative body")
+
+
 def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                   evaluator_workspace_id: str, verdict: str,
-                  evidence: dict[str, Any], now: float | None = None) -> dict:
+                  evidence: dict[str, Any], now: float | None = None,
+                  trusted_result_store: Path | None = None) -> dict:
+    """Evaluate with an operator-supplied local store when the task binds a body."""
     if (not isinstance(evaluator_id, str) or not _ACTOR_ID.fullmatch(evaluator_id)
             or not isinstance(evaluator_workspace_id, str) or not _ACTOR_ID.fullmatch(evaluator_workspace_id)):
         raise SupervisorError("invalid evaluator identity or workspace")
@@ -787,12 +820,13 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
     stamp = _stamp(now)
     with _write(path) as db:
         row = db.execute(
-            """SELECT status, builder_id, workspace_id, attempt_count, max_attempts
+            """SELECT status, builder_id, workspace_id, attempt_count, max_attempts,
+                      project_id, payload_json, payload_sha256
                FROM tasks WHERE task_id=?""", (task_id,)
         ).fetchone()
         if row is None:
             raise SupervisorError("unknown task_id")
-        status, builder_id, builder_workspace, attempts, max_attempts = row
+        status, builder_id, builder_workspace, attempts, max_attempts, project, payload_json, payload_digest = row
         if status != "awaiting_evaluation":
             raise SupervisorError("task is not awaiting evaluation")
         if evaluator_id == builder_id or evaluator_workspace_id == builder_workspace:
@@ -813,7 +847,8 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
             candidate_commit, builder_json, builder_digest = submission
             if hashlib.sha256(builder_json.encode("utf-8")).hexdigest() != builder_digest:
                 raise SupervisorError("iteration submission digest mismatch")
-            builder_reports = _iteration_reports(json.loads(builder_json), attempts,
+            builder_evidence = json.loads(builder_json)
+            builder_reports = _iteration_reports(builder_evidence, attempts,
                                                  candidate=candidate_commit)
             evaluator_reports = _iteration_reports(evidence, attempts, candidate=candidate_commit)
             if verdict == "passed" and not (_both_passed(builder_reports) and _both_passed(evaluator_reports)):
@@ -822,6 +857,13 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
             if verdict == "passed":
                 _require_verified_ci(db, task_id, attempts, candidate_commit, builder_digest,
                                      builder_reports, evaluator_reports)
+                if hashlib.sha256(payload_json.encode("utf-8")).hexdigest() != payload_digest:
+                    raise SupervisorError("task payload digest mismatch")
+                payload = json.loads(payload_json)
+                if ("actual_tool_result" in builder_evidence
+                        or isinstance(payload, dict) and payload.get("require_actual_tool_result") is True):
+                    binding = ResultBinding(project, task_id, attempts, candidate_commit)
+                    _require_bound_result(path, binding, builder_evidence, evidence, trusted_result_store)
         db.execute(
             """INSERT INTO evaluations(task_id, evaluator_id, evaluator_workspace_id,
                verdict, evidence_json, evidence_sha256, created_at)

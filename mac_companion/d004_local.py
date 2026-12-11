@@ -17,7 +17,8 @@ from mac_companion.supervisor import claim_next, create_task, get_task
 from mac_companion.tools import companion_health, run_readonly_operation
 
 
-def register_local_task(tasks, approval, *, project_id, source_commit_sha, now=None):
+def register_local_task(tasks, approval, *, project_id, source_commit_sha, now=None,
+                        require_actual_tool_result=False):
     """Persist an approved v1 single-tool task and return the Supervisor pin."""
     if type(approval) is not dict or set(approval) != {
         "schema_version", "task_id", "tool", "parameters", "expires_at",
@@ -44,6 +45,8 @@ def register_local_task(tasks, approval, *, project_id, source_commit_sha, now=N
         "max_tool_calls": approval["max_tool_calls"],
         "max_runtime_minutes": approval["max_runtime_minutes"],
     }
+    if require_actual_tool_result:
+        payload["require_actual_tool_result"] = True
     execution_limits(payload)
     return create_task(
         checked_path(tasks), task_id=approval["task_id"], project_id=project_id,

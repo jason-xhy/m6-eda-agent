@@ -9,8 +9,11 @@ from mac_companion.d004_execution import ExecutionDenied
 from mac_companion.d004_local import claim_local_task, invoke_local, register_local_task
 from mac_companion.d004_owner import D004AttemptOwner
 from mac_companion.d004_receipts import seal_scope
+from mac_companion import supervisor as s
+from mac_companion.ci_evidence import Policy
 from mac_companion.supervisor import cancel_task, get_task
 from tests.d004_execution_fixture import DOC, active_task
+from tests.test_mac_companion_iteration_gate import reports
 
 
 class LocalTaskTests(unittest.TestCase):
@@ -83,6 +86,82 @@ class LocalTaskTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid method_name"):
             self.register()
         self.assertFalse(self.ledger.exists())
+
+    def test_evaluation_binds_authoritative_body_before_unlocking_dependents(self):
+        cases = {
+            "normal": None,
+            "missing-body": "authoritative result body is missing",
+            "replaced-body": "result body digest mismatch",
+            "missing-builder": "Builder result reference is required",
+            "missing-review": "Evaluator result reference is required",
+            "wrong-binding": "Evaluator result reference binding mismatch",
+            "wrong-digest": "Evaluator result digest differs",
+            "missing-store": "trusted result store is required",
+            "no-ci": "requires verified CI evidence",
+            "negative": None,
+        }
+        for case, error in cases.items():
+            with self.subTest(case=case), TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.ledger = root / "tasks.sqlite3"
+                store = root / "bodies"
+                store.mkdir(mode=0o700)
+                pin = register_local_task(
+                    self.ledger, self.approval, project_id="m6-eda-agent",
+                    source_commit_sha="a" * 40, now=1000,
+                    require_actual_tool_result=case == "missing-builder",
+                )
+                task = pin["task_id"]
+                s.create_task(self.ledger, task_id="DEPENDENT-001", project_id="m6-eda-agent",
+                              kind="engineering", title="dependent", objective="run after acceptance",
+                              acceptance_criteria=["result accepted"], depends_on=[task], now=1000)
+                owner, scope = self.claim(pin)
+                with patch("mac_companion.d004_local.run_readonly_operation", return_value=DOC):
+                    invoke_local(owner, scope, self.approval["tool"], self.approval["parameters"],
+                                 result_store=store)
+                owner.seal(scope)
+                reference = {"project_id": "m6-eda-agent", "task_id": task, "attempt": 1,
+                             "candidate": "a" * 40, "result_sha256": digest(DOC)}
+                builder = reports()
+                review = reports(role="eval")
+                if case != "missing-builder":
+                    builder["actual_tool_result"] = dict(reference)
+                if case not in {"missing-review", "negative"}:
+                    review["actual_tool_result"] = dict(reference)
+                if case == "wrong-binding":
+                    review["actual_tool_result"]["attempt"] = 2
+                if case == "wrong-digest":
+                    review["actual_tool_result"]["result_sha256"] = "0" * 64
+                s.submit_for_evaluation(self.ledger, task_id=task, builder_id="d004-local",
+                                        evidence=builder, now=1001)
+                if case not in {"no-ci", "negative"}:
+                    s.configure_ci_policy(self.ledger, project_id="m6-eda-agent",
+                                          policy=Policy("example/factory", 41, "b" * 40))
+                    for run, role, evidence in ((1, "builder", builder), (2, "evaluator", review)):
+                        with patch.object(s, "verify_run", return_value=evidence):
+                            s.verify_iteration_ci(self.ledger, task_id=task, attempt=1, role=role,
+                                                  run_id=run, now=1002)
+                body, = store.iterdir()
+                if case == "missing-body":
+                    body.unlink()
+                elif case == "replaced-body":
+                    body.write_bytes(body.read_bytes() + b" ")
+                kwargs = dict(task_id=task, evaluator_id="reviewer", evaluator_workspace_id="review",
+                              verdict="rejected" if case == "negative" else "passed",
+                              evidence=review, now=1003,
+                              trusted_result_store=None if case == "missing-store" else store)
+                if error:
+                    with self.assertRaisesRegex(s.SupervisorError, error):
+                        s.evaluate_task(self.ledger, **kwargs)
+                    self.assertEqual(get_task(self.ledger, task)["status"], "awaiting_evaluation")
+                    self.assertNotIn("evaluated", [event["event_type"]
+                                                   for event in s.task_events(self.ledger, task)])
+                    dependent_status = "queued"
+                else:
+                    result = s.evaluate_task(self.ledger, **kwargs)
+                    self.assertEqual(result["status"], "failed" if case == "negative" else "completed")
+                    dependent_status = "blocked" if case == "negative" else "ready"
+                self.assertEqual(get_task(self.ledger, "DEPENDENT-001")["status"], dependent_status)
 
     def test_lease_boundary_preserves_receipts_and_rejects_new_calls(self):
         for completed_at in (1059.5, 1060, 1061):
