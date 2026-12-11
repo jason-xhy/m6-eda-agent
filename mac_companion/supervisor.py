@@ -925,8 +925,11 @@ def cancel_task(path: Path, *, task_id: str, actor_id: str,
         return get_task(path, task_id)
 
 
-def get_task(path: Path, task_id: str, *, include_payload: bool = False) -> dict | None:
-    with closing(_connect(path)) as db:
+def get_task(path: Path, task_id: str, *, include_payload: bool = False,
+             read_only: bool = False) -> dict | None:
+    connection = (sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)
+                  if read_only else _connect(path))
+    with closing(connection) as db:
         row = db.execute(
             """SELECT task_id, project_id, kind, title, objective, acceptance_json,
                constraints_json, payload_json, payload_sha256, required_capabilities_json,

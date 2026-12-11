@@ -1,12 +1,16 @@
 """Exercise the offline A-to-native parity contract without a product connection."""
 import hashlib
 import json
+import socket
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 from mac_companion.d004_execution import ExecutionDenied, ExecutionGuard
+from mac_companion.d004_fixture_executor import serve_fixture_execution
+from mac_companion.d004_fixture_ipc import request_execution
 from mac_companion.d004_owner import D004AttemptOwner
 from mac_orchestrator.chat_native import compare_sealed_native_turn
 from mac_orchestrator.receipt_scope import digest
@@ -56,6 +60,23 @@ class SealedEvidenceTests(unittest.TestCase):
             self.invoke(late)
         late.assert_not_called()
         self.assertEqual(self.compare(self.turn(result)), matched)
+
+    def test_ipc_result_matches_native_fixture_and_changed_body_is_rejected(self):
+        server, child = socket.socketpair()
+        with server, child, ThreadPoolExecutor() as pool:
+            worker = pool.submit(serve_fixture_execution, server, self.owner, self.scope)
+            result = request_execution(child, "companion.eda.doc_api", ARGS)
+            worker.result(timeout=10)
+        self.assertIsNone(self.compare(self.turn(result)))
+        self.owner.seal(self.scope)
+        receipt = result["d004_receipt"]
+        body = {key: value for key, value in result.items() if key != "d004_receipt"}
+        self.assertEqual(self.compare(self.turn(result)), {
+            "schema_version": "1", "scope": self.scope,
+            "calls": [dict(receipt["call"], result_sha256=digest(body))],
+        })
+        with self.assertRaisesRegex(OSError, "differ from sealed"):
+            self.compare(self.turn(dict(result, stdout_redacted="listener-modified body")))
 
     def test_missing_result_and_extra_tool_block_the_sealed_comparison(self):
         first = self.invoke(lambda: DOC)

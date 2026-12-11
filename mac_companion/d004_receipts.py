@@ -91,6 +91,8 @@ def _read_scope(path, scope, *, require_seal):
                 "SELECT 1 FROM d004_seals WHERE scope=?", (scope,)).fetchone()):
             return None
         if "d004_admissions" not in tables:
+            if require_seal:
+                raise OSError("D004 sealed scope has no admission ledger")
             return []
         rows = db.execute("""SELECT receipt, result_sha256 FROM d004_admissions
                             WHERE scope=? ORDER BY call_id LIMIT 501""", (scope,)).fetchall()

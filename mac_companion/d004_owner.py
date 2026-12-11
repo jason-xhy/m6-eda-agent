@@ -25,7 +25,7 @@ class D004AttemptOwner:
         self.clock = clock
 
     def _scoped_task(self, scope):
-        task = get_task(checked_path(self.tasks), self.task_id, include_payload=True)
+        task = get_task(checked_path(self.tasks), self.task_id, include_payload=True, read_only=True)
         if task is None:
             raise ValueError("D004 task is unavailable")
         payload = task["payload"]
@@ -87,4 +87,7 @@ class D004AttemptOwner:
 
     def snapshot(self, scope):
         """Read only complete, terminal evidence for a previously sealed scope."""
+        task = self._scoped_task(scope)
+        if task["attempt_count"] < self.attempt:
+            raise ValueError("D004 task attempt has not been claimed")
         return read_sealed_scope(self.tasks, scope)
