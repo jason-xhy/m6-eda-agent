@@ -4,23 +4,29 @@ import sys
 from pathlib import Path
 from m6eda.audit import audit
 from m6eda.plan import propose_footprint
+from m6eda.sampled_audit import audit_sample
 from m6eda.snapshot import summarize_web_probe
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="M6 normalized-data review (offline)")
-    parser.add_argument("action", choices=["audit", "web-summary", "plan"])
+    parser.add_argument("action", choices=["audit", "web-summary", "plan", "audit-sampled"])
     parser.add_argument("input", type=Path)
     parser.add_argument("--side", choices=["schematic", "pcb"])
     parser.add_argument("--ref")
     parser.add_argument("--footprint")
+    parser.add_argument("--approved-sha256", help="independently approved conversion digest")
     args = parser.parse_args(argv)
     try:
-        data = json.loads(args.input.read_text(encoding="utf-8"))
-        if args.action == "audit":
+        if args.action == "audit-sampled":
+            result = audit_sample(args.input, args.approved_sha256)
+        elif args.action == "audit":
+            data = json.loads(args.input.read_text(encoding="utf-8"))
             result = {"schema":"m6-audit-v1","verification":"offline-normalized-input","findings":audit(data)}
         elif args.action == "web-summary":
+            data = json.loads(args.input.read_text(encoding="utf-8"))
             result = summarize_web_probe(data)
         else:
+            data = json.loads(args.input.read_text(encoding="utf-8"))
             if not all((args.side, args.ref, args.footprint)):
                 raise ValueError("plan requires --side, --ref and --footprint")
             result = propose_footprint(data,args.side,args.ref,args.footprint)
