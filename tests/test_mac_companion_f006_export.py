@@ -1,11 +1,15 @@
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from f006_export.envelope import InvalidEvent, Registration, canonical, digest, validate
-from f006_export.journal import Observation, Page, collect
+from f006_export.journal import (
+    CompleteStream, Observation, Page, RepairGrant, Unavailable, collect, read_originals,
+)
 
 
 STAMP = "2026-12-10T01:20:02Z"
@@ -26,6 +30,53 @@ class FixtureSource:
 
 
 class ExportInternalsTests(unittest.TestCase):
+    def test_scoped_cursor_failure_rolls_back_and_revoked_grants_skip_io(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "journal"
+            other = replace(SCOPE, project="project-002")
+            projects = frozenset({SCOPE.project, other.project})
+            stream = CompleteStream(SCOPE.stream, SCOPE.device, SCOPE.system, projects)
+
+            def run(scope):
+                return collect(path, scope, FixtureSource(), observed_at=STAMP,
+                               complete_stream=stream)
+
+            self.assertEqual(run(SCOPE).emitted, 1)
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("""CREATE TRIGGER abort_sequence BEFORE UPDATE ON streams
+                              BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
+                before = path.read_bytes()
+                self.assertEqual(run(other).error, "journal")
+                self.assertEqual(path.read_bytes(), before)
+                db.execute("DROP TRIGGER abort_sequence")
+                self.assertEqual(run(other).emitted, 1)
+                self.assertEqual(run(SCOPE).emitted, 1)
+                self.assertEqual(db.execute("SELECT sequence,project FROM events ORDER BY sequence"
+                                            ).fetchall(), [
+                    (1, SCOPE.project), (2, other.project), (3, SCOPE.project),
+                ])
+
+            class Registry:
+                granted = frozenset({SCOPE.project})
+                registered = projects
+
+                def current_grant(self, principal, stream):
+                    return RepairGrant(True, self.registered, self.granted)
+
+            registry = Registry()
+            with patch("f006_export.journal._journal_path") as lookup, patch(
+                    "f006_export.journal.sqlite3.connect") as connect:
+                for grants in (registry.granted, frozenset()):
+                    registry.granted = grants
+                    with self.assertRaisesRegex(Unavailable, "^denied$"):
+                        read_originals(path, registry, "repair", SCOPE.stream, 2, 2)
+                lookup.assert_not_called()
+                connect.assert_not_called()
+            # Registry drift cannot authorize a subset of a persisted complete stream.
+            registry.registered = registry.granted = frozenset({SCOPE.project})
+            with self.assertRaisesRegex(Unavailable, "^denied$"):
+                read_originals(path, registry, "repair", SCOPE.stream, 1, 1)
+
     def test_contract_vector_and_schema_failures(self):
         payload = {"previous_stage": "requirements", "stage": "design"}
         event = {

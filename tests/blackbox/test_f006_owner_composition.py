@@ -1,8 +1,10 @@
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
+import os
 from pathlib import Path
+import sys
 
 from f006_export.envelope import Registration, decode
 from f006_export.journal import RepairGrant, Unavailable, collect, read_originals
@@ -14,6 +16,22 @@ from tests.test_mac_companion_supervisor import fixture_reports
 
 
 STAMP = "2026-12-11T01:00:00Z"
+
+
+@contextmanager
+def readable_f003_fixture(path):
+    if sys.platform == "darwin":
+        yield
+        return
+    if os.geteuid() == 0:
+        raise unittest.SkipTest("root bypasses fixture filesystem permissions")
+    path.chmod(0o400)
+    path.parent.chmod(0o500)
+    try:
+        yield
+    finally:
+        path.parent.chmod(0o700)
+        path.chmod(0o600)
 
 
 class Anchor:
@@ -109,7 +127,8 @@ class OwnerCompositionTests(unittest.TestCase):
         lifecycle = F003Source(SqliteSource(path, "F003", "project", "device", "tasks"),
                                lambda: checkpoint)
         current = path.read_bytes()
-        self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).emitted, 2)
+        with readable_f003_fixture(path):
+            self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).emitted, 2)
         self.assertEqual(path.read_bytes(), current)
         with closing(sqlite3.connect(self.journal)) as db:
             events = [decode(raw) for raw, in db.execute("SELECT envelope FROM events ORDER BY sequence")]
@@ -117,14 +136,16 @@ class OwnerCompositionTests(unittest.TestCase):
             (1, {"previous_stage": "implementation", "stage": "blackbox"}, None),
             (1, {"previous_stage": "blackbox", "stage": "evaluation"}, "a" * 40),
         ])
-        self.assertEqual(collect(self.journal, lifecycle_reg, lifecycle, observed_at=STAMP).emitted, 1)
+        with readable_f003_fixture(path):
+            self.assertEqual(collect(self.journal, lifecycle_reg, lifecycle, observed_at=STAMP).emitted, 1)
         before = self.journal.read_bytes()
         inode = path.stat().st_ino
         path.write_bytes(old)
         self.assertEqual(path.stat().st_ino, inode)
-        self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).error, "conflict")
-        self.assertEqual(collect(self.journal, lifecycle_reg, lifecycle, observed_at=STAMP).error,
-                         "conflict")
+        with readable_f003_fixture(path):
+            self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).error, "conflict")
+            self.assertEqual(collect(self.journal, lifecycle_reg, lifecycle, observed_at=STAMP).error,
+                             "conflict")
         self.assertEqual(self.journal.read_bytes(), before)
         self.assertEqual(path.read_bytes(), old)
 

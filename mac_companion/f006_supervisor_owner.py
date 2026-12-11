@@ -1,11 +1,11 @@
 """F003-owned stage history and export checkpoint projection."""
 
 from contextlib import closing
-import hashlib
 import math
 from pathlib import Path
 
-from f006_export.envelope import ID, canonical, matches, number
+from f006_export.envelope import ID, matches, number
+from mac_companion.f006_supervisor_projection import checkpoint_prefix, projection_checkpoint
 from mac_companion.supervisor import SupervisorError, _connect
 
 
@@ -50,17 +50,23 @@ def export_checkpoint(path: Path) -> str:
         return projection_checkpoint(db)
 
 
-def projection_checkpoint(db) -> str:
-    """Bind the projection tables within the same SQLite read transaction."""
-    checkpoint = hashlib.sha256(b"f003-export-checkpoint-v1\n")
-    for query in (
-        "SELECT rowid,task_id,project_id,status,attempt_count,updated_at FROM tasks ORDER BY rowid",
-        "SELECT task_id,attempt,candidate_commit FROM iteration_submissions ORDER BY task_id,attempt",
-        """SELECT position,task_id,project_id,attempt,candidate_commit,occurred_at,previous_stage,stage
-           FROM export_stages ORDER BY position""",
-        "SELECT rowid,task_id FROM events ORDER BY rowid",
-    ):
-        checkpoint.update(canonical(query) + b"\n")
-        for row in db.execute(query):
-            checkpoint.update(canonical(list(row)) + b"\n")
-    return checkpoint.hexdigest()
+def advance_checkpoint(path: Path, anchor, *, previous: str | None) -> str:
+    """Attest the current committed projection after an authorized owner write.
+
+    The caller must establish source provenance before enrollment or advancement.
+    Do not use this operation to reconcile a source restored from backup.
+    """
+    source_directory = path.resolve().parent
+    authority = anchor.directory.resolve()
+    if not path.is_file():
+        raise ValueError("F003 source does not exist")
+    if source_directory.is_relative_to(authority) or authority.is_relative_to(source_directory):
+        raise ValueError("F003 anchor must be outside the source recovery directory")
+    prefix = checkpoint_prefix(path)
+    # Serialize with F003 writers through the authority update, so an older view
+    # cannot be installed after a concurrent newer commit.
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        current = projection_checkpoint(db)
+        anchor.advance(None if previous is None else prefix + previous, prefix + current)
+    return current

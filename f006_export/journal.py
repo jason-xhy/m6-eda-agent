@@ -73,6 +73,10 @@ CREATE TABLE IF NOT EXISTS events (
     PRIMARY KEY (stream, sequence)
 );
 """
+_SCOPED_CURSORS = """CREATE TABLE IF NOT EXISTS scoped_cursors (
+    stream TEXT NOT NULL, project TEXT NOT NULL, cursor TEXT,
+    PRIMARY KEY (stream, project)
+)"""
 _APPLICATION_ID = 0x46303036
 
 
@@ -133,6 +137,26 @@ class RepairAuthority(Protocol):
         """Resolve the registered stream and principal grants from the trusted registry."""
 
 
+@dataclass(frozen=True)
+class CompleteStream:
+    """Owner-injected registration for a shared sequence and separate project cursors."""
+
+    stream: str
+    device: str
+    system: str
+    projects: frozenset[str]
+
+    def binding_for(self, registration):
+        if (self.stream, self.device, self.system) != (
+                registration.stream, registration.device, registration.system):
+            raise Unavailable("denied")
+        if (registration.project not in self.projects
+                or not all(matches(ID, project) for project in self.projects)):
+            raise Unavailable("denied")
+        return canonical({"version": 2, "source": registration.source,
+                          "device": self.device, "projects": sorted(self.projects)})
+
+
 def read_originals(path: Path, authority: RepairAuthority, principal: str,
                    stream: str, first: int, last: int) -> tuple[Original, ...]:
     """Read a complete inclusive range from the owner's retained journal."""
@@ -147,6 +171,18 @@ def read_originals(path: Path, authority: RepairAuthority, principal: str,
         with closing(sqlite3.connect(_journal_path(path, read_only=True),
                                      uri=True, timeout=1)) as db:
             db.execute("PRAGMA query_only=ON")
+            db.execute("BEGIN")
+            binding = db.execute("SELECT binding FROM streams WHERE stream=?", (stream,)).fetchone()
+            if binding is not None:
+                try:
+                    registration = decode(binding[0])
+                except InvalidEvent:
+                    raise Unavailable("corrupt") from None
+                if not isinstance(registration, dict):
+                    raise Unavailable("corrupt")
+                if (registration.get("version") == 2
+                        and registration.get("projects") != sorted(grant.registered_scopes)):
+                    raise Unavailable("denied")
             rows = db.execute("""
                 SELECT sequence, envelope, envelope_sha256, project FROM events
                 WHERE stream=? AND sequence BETWEEN ? AND ? ORDER BY sequence
@@ -177,7 +213,8 @@ def read_originals(path: Path, authority: RepairAuthority, principal: str,
 
 
 def collect(path: Path, registration: Registration, source: Source, *,
-            observed_at: str, limit: int = 100) -> Result:
+            observed_at: str, limit: int = 100,
+            complete_stream: CompleteStream | None = None) -> Result:
     """Collect one bounded page into a private, exporter-owned journal path."""
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("invalid page limit")
@@ -185,8 +222,11 @@ def collect(path: Path, registration: Registration, source: Source, *,
                (registration.stream, registration.project, registration.device)):
         raise ValueError("invalid registration")
     try:
+        if complete_stream is None:
+            binding = canonical({"source": registration.source, "project": registration.project})
+        else:
+            binding = complete_stream.binding_for(registration)
         source.validate_destination(path)
-        binding = canonical({"source": registration.source, "project": registration.project})
         with closing(sqlite3.connect(_journal_path(path), uri=True, timeout=1)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT binding, cursor, sequence FROM streams WHERE stream=?",
@@ -194,6 +234,11 @@ def collect(path: Path, registration: Registration, source: Source, *,
             stored_binding, cursor, sequence = row or (binding, None, 0)
             if stored_binding != binding:
                 raise Unavailable("conflict")
+            if complete_stream is not None:
+                db.execute(_SCOPED_CURSORS)
+                scoped = db.execute("SELECT cursor FROM scoped_cursors WHERE stream=? AND project=?",
+                                    (registration.stream, registration.project)).fetchone()
+                cursor = None if scoped is None else scoped[0]
             page = source.read_page(registration, cursor, limit)
             if page is None:
                 return Result("unobserved")
@@ -201,11 +246,18 @@ def collect(path: Path, registration: Registration, source: Source, *,
                 raise Unavailable("unsupported")
             initial = sequence
             for record in page.records:
-                sequence = _append(db, registration, record, sequence, observed_at)
+                sequence = _append(db, registration, record, sequence, observed_at,
+                                   scoped=complete_stream is not None)
+            if complete_stream is not None:
+                db.execute("""
+                    INSERT INTO scoped_cursors VALUES (?, ?, ?)
+                    ON CONFLICT(stream, project) DO UPDATE SET cursor=excluded.cursor
+                """, (registration.stream, registration.project, page.cursor))
             db.execute("""
                 INSERT INTO streams VALUES (?, ?, ?, ?)
                 ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor, sequence=excluded.sequence
-            """, (registration.stream, binding, page.cursor, sequence))
+            """, (registration.stream, binding, page.cursor if complete_stream is None else None,
+                  sequence))
             return Result("available", sequence - initial, page.end)
     except Unavailable as exc:
         category = str(exc)
@@ -220,7 +272,7 @@ def collect(path: Path, registration: Registration, source: Source, *,
         return Result("unavailable", error="journal")
 
 
-def _append(db, registration, record, sequence, observed_at):
+def _append(db, registration, record, sequence, observed_at, *, scoped=False):
     projection = record.projection()
     projection_digest = digest(canonical(projection))
     candidate_sequence = sequence + 1
@@ -234,8 +286,9 @@ def _append(db, registration, record, sequence, observed_at):
     }), registration)
     if not matches(ID, record.key):
         raise InvalidEvent("record_key")
+    record_key = digest(canonical([registration.project, record.key])) if scoped else record.key
     previous = db.execute("SELECT projection_digest FROM latest WHERE stream=? AND record_key=?",
-                          (registration.stream, record.key)).fetchone()
+                          (registration.stream, record_key)).fetchone()
     if previous == (projection_digest,):
         return sequence
     db.execute("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)", (
@@ -245,5 +298,5 @@ def _append(db, registration, record, sequence, observed_at):
     db.execute("""
         INSERT INTO latest VALUES (?, ?, ?)
         ON CONFLICT(stream, record_key) DO UPDATE SET projection_digest=excluded.projection_digest
-    """, (registration.stream, record.key, projection_digest))
+    """, (registration.stream, record_key, projection_digest))
     return candidate_sequence

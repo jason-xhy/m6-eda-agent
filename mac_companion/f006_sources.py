@@ -14,6 +14,7 @@ from typing import Callable
 
 from f006_export.envelope import ID, InvalidEvent, canonical, decode, digest, matches, number, shape, timestamp
 from f006_export.journal import Observation, Page, Unavailable
+from mac_companion.f006_supervisor_projection import checkpoint_prefix, projection_checkpoint
 
 
 def _utc(seconds):
@@ -125,7 +126,6 @@ class SqliteSource:
             with closing(_readonly(path, confined=confined)) as db:
                 db.execute("BEGIN")
                 if self.checkpoint is not None:
-                    from mac_companion.f006_supervisor_owner import projection_checkpoint
                     if (self.system != "F003" or not matches(_HEX, self.checkpoint)
                             or projection_checkpoint(db) != self.checkpoint):
                         raise Unavailable("conflict")
@@ -206,9 +206,33 @@ class F003Source:
 
     source: SqliteSource
     current_checkpoint: Callable[[], str | None]
+    authority_directory: Path | None = None
+
+    @classmethod
+    def bind(cls, source, anchor):
+        """Select the guarded local entry point from an enrolled owner authority."""
+        source = replace(source, path=source.path.resolve())
+        source_directory = source.path.parent
+        authority = anchor.directory.resolve()
+        prefix = checkpoint_prefix(source.path)
+
+        def current_checkpoint():
+            value = anchor.current()
+            if isinstance(value, str) and value.startswith(prefix):
+                return value[len(prefix):]
+            return None
+
+        if (source.system != "F003" or source_directory.is_relative_to(authority)
+                or authority.is_relative_to(source_directory)
+                or not matches(_HEX, current_checkpoint())):
+            raise Unavailable("denied")
+        return cls(source, current_checkpoint, authority)
 
     def validate_destination(self, destination):
         self.source.validate_destination(destination)
+        if (self.authority_directory is not None
+                and destination.resolve().is_relative_to(self.authority_directory)):
+            raise Unavailable("denied")
 
     def read_page(self, scope, cursor, limit):
         checkpoint = self.current_checkpoint()
@@ -272,7 +296,27 @@ class WatchdogSource:
                     or not timestamp(snapshot["scan_at"])
                     or any(snapshot[key] != value for key, value in expected.items())):
                 raise Unavailable("conflict")
-            return snapshot
+            workers = snapshot["workers"]
+            if not isinstance(workers, list):
+                raise Unavailable("corrupt")
+            filtered = []
+            seen = set()
+            for worker in workers:
+                if not shape(worker, {"worker_id", "phase", "raw_freshness", "heartbeat_at"}):
+                    raise Unavailable("corrupt")
+                worker_id = worker["worker_id"]
+                if (not matches(ID, worker_id) or worker_id in seen
+                        or worker["phase"] not in ("polling", "idle", "degraded", "stopped",
+                                                   "intake_complete", "unobserved")
+                        or worker["raw_freshness"] not in ("recent", "stale", "unknown", "clock_anomaly")
+                        or (worker["heartbeat_at"] is not None and not timestamp(worker["heartbeat_at"]))):
+                    raise Unavailable("corrupt")
+                seen.add(worker_id)
+                if self.members is not None and worker_id not in self.members:
+                    raise Unavailable("denied")
+                if worker_id in scope.worker_ids:
+                    filtered.append(worker)
+            return {**snapshot, "workers": filtered}
         except FileNotFoundError:
             raise Unavailable("missing") from None
         except PermissionError:
@@ -289,21 +333,11 @@ class WatchdogSource:
         if snapshot is None:
             self._check_position(cursor, 0, "")
             return None
-        workers = snapshot["workers"]
-        if not isinstance(workers, list):
-            raise Unavailable("corrupt")
         records = []
-        for worker in workers:
-            if not shape(worker, {"worker_id", "phase", "raw_freshness", "heartbeat_at"}):
-                raise Unavailable("corrupt")
+        for worker in snapshot["workers"]:
             worker_id = worker["worker_id"]
-            if not matches(ID, worker_id):
-                raise Unavailable("corrupt")
-            if self.members is not None and worker_id not in self.members:
-                raise Unavailable("denied")
-            if worker_id in scope.worker_ids:
-                key = digest(canonical([self.device, self.session, snapshot["generation"], worker_id]))
-                records.append(Observation(key, "worker.observed", snapshot["scan_at"], worker))
+            key = digest(canonical([self.device, self.session, snapshot["generation"], worker_id]))
+            records.append(Observation(key, "worker.observed", snapshot["scan_at"], worker))
         records.sort(key=lambda record: record.key)
         if len(records) > limit or len({record.key for record in records}) != len(records):
             raise Unavailable("unsupported")

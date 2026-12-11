@@ -456,6 +456,13 @@ def record_worker_heartbeat(path: Path, *, worker: str, phase: str,
 def runtime_summary(path: Path, *, now: float | None = None,
                     heartbeat_timeout: int = 180, progress_timeout: int = 900) -> dict:
     """Counts only: no project contents, actor IDs, prompts, or filesystem paths."""
+    summary, _ = _runtime_scan(path, now=now, heartbeat_timeout=heartbeat_timeout,
+                               progress_timeout=progress_timeout)
+    return summary
+
+
+def _runtime_scan(path, *, now, heartbeat_timeout, progress_timeout):
+    """Return legacy summary and heartbeat times from one read transaction."""
     for value in (heartbeat_timeout, progress_timeout):
         if type(value) is not int or not 10 <= value <= 86_400:
             raise SupervisorError("runtime timeout out of range")
@@ -487,10 +494,11 @@ def runtime_summary(path: Path, *, now: float | None = None,
         freshness = ("clock_anomaly" if age < 0 else "stale" if age >= heartbeat_timeout
                      else "recent")
         result[worker] = {"phase": phase, "freshness": freshness}
-    return {"task_counts": {k: counts.get(k, 0) for k in sorted(_STATES)},
-            "workers": result, "running_without_progress": stalled,
-            "overdue_ready": overdue.get("ready", 0),
-            "overdue_evaluation": overdue.get("awaiting_evaluation", 0)}
+    summary = {"task_counts": {k: counts.get(k, 0) for k in sorted(_STATES)},
+               "workers": result, "running_without_progress": stalled,
+               "overdue_ready": overdue.get("ready", 0),
+               "overdue_evaluation": overdue.get("awaiting_evaluation", 0)}
+    return summary, {name: observed for name, (_, observed) in workers.items()}
 
 
 def claim_next(path: Path, *, builder_id: str, workspace_id: str,

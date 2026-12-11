@@ -9,6 +9,7 @@ from typing import Protocol
 import uuid
 
 from f006_export.envelope import ID, canonical, decode, digest, matches, number, shape, timestamp
+from mac_companion.f006_local_anchor import sync_directory
 
 
 class WatchdogAnchor(Protocol):
@@ -35,11 +36,14 @@ class WatchdogOwner:
     members: frozenset[str]
     anchor: WatchdogAnchor
 
-    def start(self, epoch: int) -> str:
+    def start(self, epoch: int | None = None) -> str:
+        previous = self._current()
+        old_epoch = 0 if previous is None else decode(previous)["epoch"]
+        if epoch is None:
+            epoch = old_epoch + 1
         if not number(epoch):
             raise ValueError("invalid session epoch")
-        previous = self._current()
-        if previous is not None and epoch <= decode(previous)["epoch"]:
+        if epoch <= old_epoch:
             raise ValueError("non-increasing session epoch")
         session = uuid.uuid4().hex
         manifest = {**self._identity(), "session": session, "epoch": epoch, "scan": None}
@@ -84,11 +88,14 @@ class WatchdogOwner:
         return {"version": "2", "device": self.device, "stream": self.stream,
                 "project": self.project, "publisher": self.publisher, "members": sorted(self.members)}
 
-    def _current(self):
+    def check_directory(self):
         info = self.directory.lstat()
         if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
                 or stat.S_IMODE(info.st_mode) & 0o077):
             raise ValueError("publication directory must be private")
+
+    def _current(self):
+        self.check_directory()
         try:
             with (self.directory / "manifest.json").open("rb") as source:
                 raw = source.read(16385)
@@ -124,10 +131,6 @@ def _durable_write(path, raw, *, immutable=False):
                         raise ValueError("immutable snapshot conflict") from None
         else:
             os.replace(name, path)
-        directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        sync_directory(path.parent)
     finally:
         Path(name).unlink(missing_ok=True)

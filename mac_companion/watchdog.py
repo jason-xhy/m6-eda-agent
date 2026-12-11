@@ -6,10 +6,12 @@ A tick uses existing state stores and emits a sanitized local status snapshot.
 from __future__ import annotations
 
 import argparse
+from functools import partial
 import json
 import math
 import os
 import signal
+import sqlite3
 import stat
 import threading
 import time
@@ -17,12 +19,15 @@ from pathlib import Path
 
 from mac_companion.delivery import delivery_summary, recover_expired_sends
 from mac_companion.runner import _atomic_json
-from mac_companion.supervisor import recover_expired_tasks, runtime_summary
+from mac_companion.f006_local_anchor import LocalAnchor
+from mac_companion.f006_sources import _utc
+from mac_companion.f006_watchdog_owner import WatchdogOwner
+from mac_companion.supervisor import _runtime_scan, recover_expired_tasks
 
 
 def tick(supervisor_db: Path, delivery_db: Path, status_path: Path, *,
          now: float | None = None, heartbeat_timeout: int = 180,
-         progress_timeout: int = 900, publish_v2=None) -> dict:
+         progress_timeout: int = 900, publish_v2=None, publish_scan=None) -> dict:
     stamp = time.time() if now is None else now
     if type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0:
         raise ValueError("invalid watchdog timestamp")
@@ -39,9 +44,9 @@ def tick(supervisor_db: Path, delivery_db: Path, status_path: Path, *,
     # a crash between them is safe because expiration is idempotent.
     expired_tasks = recover_expired_tasks(supervisor_db, now=stamp)
     expired_sends = recover_expired_sends(delivery_db, now=stamp)
-    state = runtime_summary(supervisor_db, now=stamp,
-                            heartbeat_timeout=heartbeat_timeout,
-                            progress_timeout=progress_timeout)
+    state, heartbeats = _runtime_scan(supervisor_db, now=stamp,
+                                     heartbeat_timeout=heartbeat_timeout,
+                                     progress_timeout=progress_timeout)
     messages = delivery_summary(delivery_db)
     snapshot = {
         "schema_version": "1", "observed_at": stamp,
@@ -55,6 +60,8 @@ def tick(supervisor_db: Path, delivery_db: Path, status_path: Path, *,
     _atomic_json(status_path, snapshot)
     if publish_v2 is not None:
         publish_v2(snapshot)
+    if publish_scan is not None:
+        publish_scan(snapshot, heartbeats)
     return snapshot
 
 
@@ -78,7 +85,34 @@ def run_forever(supervisor_db: Path, delivery_db: Path, status_path: Path, *,
         event.wait(interval)
 
 
-def main() -> int:
+def _v2_publisher(config, paths):
+    publication, authority = (Path(config[key]).resolve(strict=True)
+                              for key in ("publication", "authority"))
+    if (publication.is_relative_to(authority) or authority.is_relative_to(publication)
+            or any(path.resolve().is_relative_to(directory)
+                   for path in paths for directory in (publication, authority))):
+        raise ValueError("watchdog state directories must be separate")
+    anchor = LocalAnchor(authority)
+    owner = WatchdogOwner(publication, config["device"], config["stream"], config["project"],
+                          config["publisher"], frozenset(config["members"]), anchor)
+    owner.check_directory()
+    anchor.reconcile(publication)
+    session = owner.start()
+
+    def publish(snapshot, heartbeats):
+        workers = [
+            {"worker_id": worker, "phase": observation["phase"],
+             "raw_freshness": observation["freshness"],
+             "heartbeat_at": _utc(heartbeats[worker]) if worker in heartbeats else None}
+            for worker, observation in snapshot["workers"].items() if worker in owner.members
+        ]
+        anchor.reconcile(publication)
+        owner.publish(session, _utc(snapshot["observed_at"]), workers)
+
+    return publish
+
+
+def main(argv=None) -> int:
     root = Path.home() / "Library" / "Application Support" / "M6 EDA Agent"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true")
@@ -90,14 +124,24 @@ def main() -> int:
     parser.add_argument("--delivery-db", type=Path,
                         default=Path(os.environ.get("M6_DELIVERY_DB", str(root / "delivery.sqlite3"))))
     parser.add_argument("--status-file", type=Path, default=root / "runtime-status.json")
-    args = parser.parse_args()
+    parser.add_argument("--f006-local-config", type=Path,
+                        help="Opt-in local owner registration for v2 publication")
+    args = parser.parse_args(argv)
     paths = (args.supervisor_db.expanduser(), args.delivery_db.expanduser(),
              args.status_file.expanduser())
     options = {"heartbeat_timeout": args.heartbeat_timeout,
                "progress_timeout": args.progress_timeout}
+    scan = tick
+    if args.f006_local_config is not None:
+        try:
+            config = json.loads(args.f006_local_config.read_bytes())
+            scan = partial(tick, publish_scan=_v2_publisher(config, paths))
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
+            print(json.dumps({"status": "blocked", "error_type": type(exc).__name__}), flush=True)
+            return 2
     if args.once:
         try:
-            print(json.dumps(tick(*paths, **options), sort_keys=True), flush=True)
+            print(json.dumps(scan(*paths, **options), sort_keys=True), flush=True)
             return 0
         except Exception as exc:
             print(json.dumps({"status": "blocked", "error_type": type(exc).__name__}), flush=True)
@@ -105,7 +149,7 @@ def main() -> int:
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    run_forever(*paths, interval=args.interval, stop=stop, **options)
+    run_forever(*paths, interval=args.interval, stop=stop, scan=scan, **options)
     return 0
 
 
