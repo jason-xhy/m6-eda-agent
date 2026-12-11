@@ -82,7 +82,7 @@ class SupervisorLocalTests(unittest.TestCase):
         return [decode(raw) for _, raw, _ in rows]
 
     def _cold_reconcile(self):
-        subprocess.run([sys.executable, "-B", "-m", __name__, str(self.path),
+        subprocess.run([sys.executable, "-B", "-m", "tests.blackbox.test_f006_supervisor_local", str(self.path),
                         str(self.authority.directory)], check=True, timeout=10)
         self.owner = OwnedLedger(self.path, LocalAnchor(self.authority.directory))
         self.export = LocalSupervisorExport(self.owner, self.journal)
