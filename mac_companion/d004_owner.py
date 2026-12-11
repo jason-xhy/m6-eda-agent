@@ -57,11 +57,12 @@ class D004AttemptOwner:
             raise ValueError("D004 execution policy differs from the authorized attempt")
         return task, allowed, limit, runtime
 
-    def _write(self, task, write):
+    def _write(self, task, write, *, require_live_lease=True):
         return apply_running_attempt_write(
             self.tasks, task_id=self.task_id, attempt=self.attempt,
             builder_id=task["builder_id"], workspace_id=task["workspace_id"],
             lease_until=task["lease_until"], clock=self.clock, write=write,
+            require_live_lease=require_live_lease,
         )
 
     def reserve(self, scope, tool, parameters):
@@ -97,12 +98,14 @@ class D004AttemptOwner:
     def seal(self, scope):
         """Close admission on trusted local instruction, including during drain."""
         task, _, _, _ = self._bound_attempt(scope)
+        require_live_lease = self.backend != LOCAL_BACKEND
 
         def seal(db, check_lease):
             seal_scope(db, scope)
-            check_lease()
+            if require_live_lease:
+                check_lease()
 
-        self._write(task, seal)
+        self._write(task, seal, require_live_lease=require_live_lease)
 
     def _require_claimed_scope(self, scope):
         task = self._scoped_task(scope)

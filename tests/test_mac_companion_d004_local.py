@@ -4,11 +4,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from d004_contract.receipt_scope import digest
+from d004_contract.receipt_scope import attempt_scope, digest
 from mac_companion.d004_execution import ExecutionDenied
 from mac_companion.d004_local import claim_local_task, invoke_local, register_local_task
 from mac_companion.d004_owner import D004AttemptOwner
-from mac_companion.supervisor import get_task
+from mac_companion.d004_receipts import seal_scope
+from mac_companion.supervisor import cancel_task, get_task
 from tests.d004_execution_fixture import DOC, active_task
 
 
@@ -82,3 +83,81 @@ class LocalTaskTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid method_name"):
             self.register()
         self.assertFalse(self.ledger.exists())
+
+    def test_lease_boundary_preserves_receipts_and_rejects_new_calls(self):
+        for completed_at in (1059.5, 1060, 1061):
+            with self.subTest(completed_at=completed_at):
+                self.approval["task_id"] = f"LOCAL-{int(completed_at)}"
+                self.approval["max_tool_calls"] = 2
+                pin = self.register()
+                owner, scope = self.claim(pin)
+                now = 1059
+                owner.clock = lambda: now
+                tool, params = self.approval["tool"], self.approval["parameters"]
+
+                def complete(*args):
+                    nonlocal now
+                    now = completed_at
+                    return DOC
+
+                with patch("mac_companion.d004_local.run_readonly_operation", side_effect=complete) as cli:
+                    output = invoke_local(owner, scope, tool, params)
+                    if completed_at >= 1060:
+                        with self.assertRaisesRegex(ExecutionDenied, "D004_CALL_NOT_ADMITTED"):
+                            invoke_local(owner, scope, tool, params)
+                    cli.assert_called_once_with("eda.doc_api", params)
+                self.assertIsNone(owner.snapshot(scope))
+                owner.seal(scope)
+                reopened = D004AttemptOwner(self.ledger, pin["task_id"], 1, backend="local_a")
+                self.assertEqual(reopened.snapshot(scope), [(output["d004_receipt"], digest(DOC))])
+
+    def test_expired_seal_rollback_and_in_flight_drain(self):
+        owner, scope = self.claim(self.register())
+        tool, params = self.approval["tool"], self.approval["parameters"]
+        reservation = owner.reserve(scope, tool, params)
+        owner.clock = lambda: 1061
+
+        def fail_after_insert(db, key):
+            seal_scope(db, key)
+            raise RuntimeError("injected seal failure")
+
+        with patch("mac_companion.d004_owner.seal_scope", side_effect=fail_after_insert):
+            with self.assertRaisesRegex(RuntimeError, "injected seal failure"):
+                owner.seal(scope)
+        receipt = owner.finish(scope, reservation, DOC)
+        self.assertIsNone(owner.snapshot(scope))
+        owner.seal(scope)
+        self.assertEqual(owner.snapshot(scope), [(receipt, digest(DOC))])
+
+        # A successful seal can precede the terminal receipt for an admitted call.
+        self.approval["task_id"] = "LOCAL-DRAIN"
+        owner, scope = self.claim(self.register())
+        reservation = owner.reserve(scope, tool, params)
+        owner.clock = lambda: 1061
+        owner.seal(scope)
+        self.assertIsNone(owner.snapshot(scope))
+        receipt = owner.finish(scope, reservation, DOC)
+        self.assertEqual(owner.snapshot(scope), [(receipt, digest(DOC))])
+
+    def test_expired_seal_preserves_scope_status_and_legacy_checks(self):
+        pin = self.register()
+        payload = get_task(self.ledger, pin["task_id"], include_payload=True)["payload"]
+        scope = attempt_scope(pin["task_id"], 1, payload["manifest_sha256"], payload["source_commit_sha"])
+        owner = D004AttemptOwner(self.ledger, pin["task_id"], 1, backend="local_a", clock=lambda: 1061)
+        with self.assertRaisesRegex(ValueError, "inactive"):
+            owner.seal(scope)
+        owner, scope = self.claim(pin)
+        owner.clock = lambda: 1061
+        with self.assertRaisesRegex(ValueError, "scope"):
+            owner.seal("0" * 64)
+        cancel_task(self.ledger, task_id=pin["task_id"], actor_id="test",
+                    now=1061, expected_running_attempt=1)
+        with self.assertRaisesRegex(ValueError, "inactive"):
+            owner.seal(scope)
+        self.assertIsNone(owner.snapshot(scope))
+
+        binding, scope = active_task(self.ledger, lease=60)
+        legacy = D004AttemptOwner(self.ledger, binding["task_id"], 1, clock=lambda: 1061)
+        with self.assertRaisesRegex(ValueError, "attempt expired"):
+            legacy.seal(scope)
+        self.assertIsNone(legacy.snapshot(scope))

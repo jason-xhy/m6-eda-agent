@@ -352,7 +352,8 @@ def recover_expired_tasks(path: Path, *, now: float | None = None) -> list[str]:
 
 @contextmanager
 def _running_attempt_transaction(path: Path, *, task_id: str, attempt: int, builder_id: str,
-                                workspace_id: str, lease_until: float, clock):
+                                workspace_id: str, lease_until: float, clock,
+                                require_live_lease: bool = True):
     """Serialize attempt-owned data writes with changes in Supervisor state."""
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -374,7 +375,8 @@ def _running_attempt_transaction(path: Path, *, task_id: str, attempt: int, buil
                 raise SupervisorError("attempt expired before local commit")
             return stamp
 
-        check_deadline()
+        if require_live_lease:
+            check_deadline()
         yield db, check_deadline
 
 
@@ -393,16 +395,20 @@ def fence_running_attempt(path: Path, *, task_id: str, attempt: int, builder_id:
 
 
 def apply_running_attempt_write(path: Path, *, task_id: str, attempt: int, builder_id: str,
-                                workspace_id: str, lease_until: float, clock, write):
+                                workspace_id: str, lease_until: float, clock, write,
+                                require_live_lease: bool = True):
     """Run an A-owned ledger write in the same transaction as the attempt fence.
 
     The trusted local writer may use the connection for its own tables. It must
     not retain it, commit, or perform external I/O. Supervisor owns the commit
     and rollback, and the writer checks its deadlines inside this fence.
+    Only writes that close admission may opt out of the initial time check.
+    The running attempt and lease identity must still match under the lock.
     """
     with _running_attempt_transaction(path, task_id=task_id, attempt=attempt,
                                       builder_id=builder_id, workspace_id=workspace_id,
-                                      lease_until=lease_until, clock=clock) as (db, check_lease):
+                                      lease_until=lease_until, clock=clock,
+                                      require_live_lease=require_live_lease) as (db, check_lease):
         return write(db, check_lease)
 
 
