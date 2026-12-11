@@ -29,6 +29,12 @@ def _digest(value: dict) -> str:
                                      ensure_ascii=False, allow_nan=False).encode("utf-8")).hexdigest()
 
 
+def bootstrap_receipt(session_ref: str, message_id: str, prompt_sha256: str) -> str:
+    """Fingerprint the verified bootstrap binding recorded in F002."""
+    return "bootstrap:" + _digest({"session_ref": session_ref, "message_id": message_id,
+                                    "prompt_sha256": prompt_sha256})
+
+
 def _result(status: str, code: str) -> dict:
     return {"schema_version": "1", "status": status, "code": code}
 
@@ -195,8 +201,7 @@ def deliver_claimed_bootstrap(tasks: Path, messages: Path, sessions: Path, *,
     try:
         transition_session(sessions, task_id=task_id, session_state="created", session_ref=ref)
         transition_session(sessions, task_id=task_id, session_state="bound")
-        receipt = "bootstrap:" + _digest({"session_ref": ref, "message_id": key["message_id"],
-                                         "prompt_sha256": prompt_hash})
+        receipt = bootstrap_receipt(ref, key["message_id"], prompt_hash)
         delivery.acknowledge(messages, **key, receipt=receipt, now=clock())
     except _EXPECTED_ERRORS:
         return quarantine("SEND_RECEIPT_PERSISTENCE_FAILED")

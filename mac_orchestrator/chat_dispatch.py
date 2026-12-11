@@ -12,6 +12,7 @@ from pathlib import Path
 
 from mac_companion.delivery import enqueue
 from mac_companion.supervisor import SupervisorError, get_task
+from mac_orchestrator.receipt_scope import attempt_scope
 
 _TRANSPORT = "chatgpt.ui"
 
@@ -66,6 +67,12 @@ Execution rules:
 - Do not self-approve. Submit evidence for an independent Evaluator.
 - If required capability, Chat quota, or authentication is unavailable, stop safely and report a stable error code.
 """
+    manifest = payload.get("manifest_sha256")
+    source = payload.get("source_commit_sha")
+    if manifest and source:
+        scope = attempt_scope(task["task_id"], 1, manifest, source)
+        prompt += (f"\nPass d004_scope={scope} unchanged to each allowed Companion tool. "
+                   "Use the native tool response as evidence. Do not invent a receipt.\n")
     if len(prompt.encode("utf-8")) > 16_000:
         raise SupervisorError("rendered ChatGPT task prompt exceeds size limit")
     return prompt

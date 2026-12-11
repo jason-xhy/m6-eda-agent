@@ -388,3 +388,168 @@ independent review, actual adapter evidence, a trusted local composition
 entry point, session result collection and independent acceptance before
 live activation. The current D004 manifest is read-only; approved Builder
 source-change execution remains a later mainline requirement.
+
+### Local one-shot entry and result interfaces
+
+- `mac_orchestrator.b_runtime.dispatch_once` is the explicit local Python
+  entry. It defaults to disabled. An enabled call requires the exact task ID,
+  separate F003/F002/session stores, local Builder/workspace identities, an
+  authenticated inbox callback (such as `GitHubContentsInbox.fetch_pending`),
+  and a trusted serialized Chat submit callback. The callback receives the
+  attempt, source commit and manifest digest with the existing send request.
+  An absent or ambiguous exact task never falls back to another task. The
+  foreground daemon and read-only pilot do not invoke this entry.
+- `mac_orchestrator.result_evidence.collect_once` is a separate, disabled-by-
+  default entry. The trusted local composition supplies a `ResultPolicy`
+  with an independent proposal lookup, a current proof verifier and the exact
+  Chat and Mac reader instances. A proposal contains the candidate v3 envelope
+  and opaque proof bytes. Proof claims v2 have two parts. The pre-send evidence
+  binds the task, attempt, delivery attempt, conversation, local bootstrap
+  message and prompt, manifest, source commit, allowed/effective tool sets and
+  call limit to a native request digest. The post-run evidence binds the same
+  native request digest to the SHA-256 of the exact v3 result bytes. The verifier
+  authenticates origin, chronology and the completeness of the pre-send tool
+  inventory. The offline native request digest uses the independently read
+  conversation ID, native user message ID and exchange ID. This is a synthetic
+  contract. Evidence that the product exposes matching pre-send identifiers
+  and a complete pre-send inventory is still required. Lookup and
+  verification are local trust functions. Neither role may use a task field,
+  composer selection, assistant prose or remote outbox bytes as an authority.
+  The first collection checks the live delivered first attempt and proposal
+  before either reader runs. The Chat reader must return the complete-turn
+  contract with the independently derived native request digest. The Mac
+  observation supplies the scope and calls. Selector diagnostics cannot satisfy
+  the complete-turn contract. Tool records or requests preceding the bootstrap
+  block complete collection. In the supported synthetic envelope, routing
+  other than a missing recipient or `all` must classify as an assistant
+  request. A non-assistant record carrying that routing blocks complete
+  collection. Scoped diagnostics can still show the recognized receipt pair.
+  Call entries contain the shared invocation ID digest, allowed tool ID,
+  parameter digest, execution status, exit code and stdout digest. Digest
+  fields use lowercase SHA-256. Only the shared invocation identity plus the
+  complete matching call records count as corroboration. Readers must derive
+  these values from the actual sources, with a common invocation identity
+  preserved across the two paths. A reader returning `None` means evidence
+  is incomplete. Collecting does not invoke tools, fetch raw transcripts,
+  renew a claim or change F003. A later task attempt requires an explicit
+  resume design and binding before collection can be enabled for it. The
+  canonical corroborated envelope must equal the attested bytes. The outbox
+  commits the proof and envelope in one transaction. First write acquires
+  locks in order: outbox write transaction, B registry, then F003. The
+  registry checks the exact bound Chat session and excludes session
+  transitions through the outbox commit. F003 checks the running attempt,
+  owner and lease and excludes recovery through the same commit. The last
+  deadline sample is taken immediately before the commit is attempted.
+  F002 delivered receipts are terminal under the delivery API. No browser
+  or transport I/O runs under these locks. A replay authenticates the stored
+  proof and bytes again without re-collecting.
+- `mac_orchestrator.result_outbox.publish_once` verifies the local v3 envelope
+  and v2 proof with the current explicit local verifier before any remote lookup
+  or create. A legacy v1/v2 envelope or unproven row blocks collection acknowledgement and
+  publication even when the remote already has identical bytes. The caller pins a private remote
+  target and supplies exact-byte read and create-if-absent operations; a
+  missing read must be conclusive. The path is
+  `outbox/b/<task-id>/attempt-<n>.json`. Upload acknowledgement alone is
+  insufficient. Exact readback closes an ambiguous create, different bytes
+  are a conflict, and delivery can be retried after the local lease expires
+  without collecting again. The published envelope carries attempt identity
+  and digests, never prompts, raw tool parameters, stdout or transcripts.
+
+The ordinary Chat send adapter is held. `ChatWeb.read_result` exposes a
+selector-based receipt view for diagnostics. The full-turn
+`ChatConversationReader` and `MacReceiptReader` can provide corroboration
+when paired with independently authenticated policy proof.
+`PrivateGitHubOutbox.read` and `.create` supply the opt-in publication
+transport. The foreground and pilot do not compose these result adapters.
+
+The earlier smoke evidence contains matching argument and output digests,
+but no verified common invocation ID. With a private local
+`M6_D004_RECEIPTS_DB` configured, a scoped Companion call creates a random
+invocation ID, records its digest and the sanitized result in SQLite, and
+returns the same `d004_receipt` in the MCP tool result. The attempt scope
+is derived from task ID, attempt, manifest digest and source commit. Scope
+alone is a lookup label and does not authorize a call or prove its identity.
+The Mac reader uses its local ledger. The Chat reader requires the bound
+conversation URL and exact posted prompt digest, then reads receipts only
+from locally reviewed selectors for native tool results of the completed
+turn. It never treats assistant prose as tool evidence. A missing or
+unverified native result surface leaves collection pending.
+
+When the tool card is absent, the local caller may explicitly select
+`ChatConversationReader` as `collect_once(read_chat=...)`. Supply an
+authenticated, read-only conversation source and the installed Companion app
+ID. `read_page_conversation` adapts the existing browser tab by reloading
+that conversation and observing its exact same-origin GET. This adapter is
+disabled by default and does not send a message or read browser credentials.
+The capture checks the bound session, exact bootstrap prompt, completed and
+unpaginated turn, and native tool author, exchange and parent request. It
+looks only at the Companion tool result envelope for the scoped receipt.
+Extra tool requests and results block collection even when the Companion
+receipt matches the Mac ledger. `corroborate_once` runs the pair checks without task or
+outbox writes for a historical diagnostic replay. The ChatGPT conversation
+response is an observed web payload. Unknown shapes are held for review.
+
+The in-process MCP contract test reads `structuredContent.d004_receipt`
+and the local SQLite receipt independently. A plain tool dictionary can
+be serialized only as text by the SDK. Scoped results therefore explicitly
+provide structured content as well as native tool text, while unscoped
+tool calls retain their existing response path.
+
+`ChatWeb.submit` returns `not_sent` before inspecting or editing the page.
+The generic dispatch callback contract remains available for isolated
+fixtures. A verified F002 receipt binds the exact conversation and posted
+prompt. The bootstrap format includes the attempt scope.
+
+The GitHub adapter pins the repository, actor and branch, checks privacy,
+and reads at the observed branch commit. It proves absence using a
+non-truncated Git tree and validates both the file bytes and its Git blob ID
+when present. Writes omit the update SHA so an existing path cannot be
+overwritten. Only the local role configures the target.
+
+Fixture tests exercise the adapters and default-off behavior. The 2026-12-10
+ordinary Chat replay exposed the native Companion record in the persisted
+conversation, while the UI offered no read-only tool-card expansion. The
+Companion receipt independently matched Mac SQLite. The same turn contained
+a separate native `functions.exec` tool record, so the collector held the
+whole turn. Card visibility, live tool-call quota enforcement and independent
+F004/F005 acceptance remain open.
+
+### Ordinary Chat route blocked
+
+2026-12-10 read-only review. Keep D004 dispatch through ordinary Chat on hold.
+The composer can attach M6 Companion and offers other tools independently.
+The Companion permission screen controls when an app action requires
+approval. Neither surface exposed a verifiable pre-send allowlist covering
+the assistant's host-side tools, including `functions.exec`. Selecting the
+plugin and asking the assistant to use it exclusively did not prevent the
+extra native tool record in the existing isolated conversation.
+
+Resume this route only with verifiable pre-send evidence that the effective
+tool set contains only the approved Companion tools and excludes
+`functions.exec`. Preserve the existing post-run rejection of extra tool
+records. This route decision does not change F003 or attest to independent
+acceptance.
+
+The offline regression suite exercises the public collect and publish
+entry points with disposable SQLite, authenticated synthetic proofs and
+in-process transports. Its fixture authority exists in tests only. The
+regressions require zero reader and transport calls when proof is absent,
+and compare the original stored bytes both when the remote fixture is empty
+and when it already holds identical bytes. Run them with the following command.
+
+```sh
+TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" python3 -B -m unittest -v \
+  tests.blackbox.test_b_runtime_result tests.test_mac_orchestrator_result_evidence \
+  tests.test_mac_orchestrator_chat_native tests.test_mac_orchestrator_d004_adapters
+```
+
+For local regression runs, start unittest with a canonical temporary root.
+This matters when a pre-existing fixture writes an absolute path containing
+a symlinked parent and the later recovery check compares it to a resolved
+path. Leave the recovery check in place; give the test process the physical
+path instead. This applies to test hosts whose temporary root has a symlink
+alias. The existing unittest runner accepts the normalized environment:
+
+```sh
+TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" python3 -B -m unittest discover -s tests -v
+```

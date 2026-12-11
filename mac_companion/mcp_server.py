@@ -5,13 +5,16 @@ access; never expose this port directly to the public internet.
 """
 from __future__ import annotations
 
+import json
+
 from mcp.server import MCPServer
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 from mac_companion.tools import (
     companion_health, companion_eda_doc_api,
     companion_eda_invoke_help, companion_eda_functions_help,
 )
+from mac_companion.d004_receipts import record_call
 
 mcp = MCPServer(
     "M6 Mac Companion",
@@ -25,24 +28,40 @@ mcp = MCPServer(
 )
 
 
+def _scoped_response(result: dict) -> dict | CallToolResult:
+    if "d004_receipt" not in result:
+        return result
+    return CallToolResult(
+        structured_content=result,
+        content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))],
+    )
+
+
 @mcp.tool(
     name="companion.health",
     title="Check Mac Companion and EDA Bridge",
     annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+    structured_output=False,
 )
-def companion_health_tool() -> dict:
+def companion_health_tool(d004_scope: str | None = None) -> dict | CallToolResult:
     """Check CLI version and Bridge connectivity without accessing any project."""
-    return companion_health()
+    return _scoped_response(record_call(d004_scope, "companion.health", {}, companion_health))
 
 
 @mcp.tool(
     name="companion.eda.doc_api",
     title="Query EasyEDA Pro API documentation",
     annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+    structured_output=False,
 )
-def companion_eda_doc_api_tool(class_name: str, method_name: str | None = None) -> dict:
+def companion_eda_doc_api_tool(class_name: str, method_name: str | None = None,
+                               d004_scope: str | None = None) -> dict | CallToolResult:
     """Query a class or method in the installed EDA API reference; never invoke it."""
-    return companion_eda_doc_api(class_name, method_name)
+    parameters = {"class_name": class_name}
+    if method_name is not None:
+        parameters["method_name"] = method_name
+    return _scoped_response(record_call(d004_scope, "companion.eda.doc_api", parameters,
+                                        lambda: companion_eda_doc_api(class_name, method_name)))
 
 
 @mcp.tool(

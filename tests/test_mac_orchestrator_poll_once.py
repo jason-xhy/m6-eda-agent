@@ -54,6 +54,7 @@ class PollOnceSupervisorIntegrationTests(unittest.TestCase):
     def run_main(self):
         output = io.StringIO()
         with patch.dict(os.environ, self.env, clear=True), \
+             patch("mac_orchestrator.github_inbox.shutil.which", return_value="/fixture/bin/gh"), \
              patch("mac_orchestrator.poll_once.GitHubContentsInbox.fetch_pending",
                    return_value=[self.item]), \
              contextlib.redirect_stdout(output):

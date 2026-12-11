@@ -13,7 +13,7 @@ import math
 import re
 import sqlite3
 import stat
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -348,6 +348,35 @@ def recover_expired_tasks(path: Path, *, now: float | None = None) -> list[str]:
         expired = _expire_running(db, stamp)
         _refresh_readiness(db, stamp)
         return expired
+
+
+@contextmanager
+def fence_running_attempt(path: Path, *, task_id: str, attempt: int, builder_id: str,
+                          workspace_id: str, lease_until: float, clock):
+    """Serialize a local commit with F003 state changes without writing task state.
+
+    Enter only after acquiring the destination write transaction. The caller
+    must check the deadline immediately before committing and finish the
+    destination transaction before exiting. No external I/O belongs inside.
+    """
+    with closing(_connect(path)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute(
+            """SELECT attempt_count, builder_id, workspace_id, lease_until FROM tasks
+               WHERE task_id=? AND status='running'
+               AND (requires_approval=0 OR approved_by<>'')""",
+            (task_id,),
+        ).fetchone()
+        if current != (attempt, builder_id, workspace_id, lease_until):
+            raise SupervisorError("attempt changed before local commit")
+
+        def check_deadline():
+            now = clock()
+            if now is None or _stamp(now) >= lease_until:
+                raise SupervisorError("attempt expired before local commit")
+
+        check_deadline()
+        yield check_deadline
 
 
 def record_worker_heartbeat(path: Path, *, worker: str, phase: str,

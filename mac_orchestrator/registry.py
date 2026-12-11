@@ -4,15 +4,14 @@ from __future__ import annotations
 import re
 import sqlite3
 import stat
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from mac_orchestrator.result_contract import DIGEST, SESSION_REF
 from mac_orchestrator.task import OrchestratorTaskError
 
-SESSION_REF = re.compile(r"^[A-Za-z0-9_.:-]{1,256}$")
 TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,79}$")
-DIGEST = re.compile(r"^[0-9a-f]{64}$")
 BACKENDS = {"chatgpt_ui"}
 SESSION_STATES = {
     "registered", "creating", "created", "bound", "unknown",
@@ -157,3 +156,22 @@ def get_session(path: Path, task_id: str) -> dict | None:
     keys = ("task_id", "manifest_sha256", "backend", "session_state",
             "session_ref", "error_code", "created_at", "updated_at")
     return dict(zip(keys, row))
+
+
+@contextmanager
+def fence_bound_session(path: Path, *, task_id: str, manifest_sha256: str, session_ref: str):
+    """Keep the matching Chat binding eligible through the caller's local commit.
+
+    The caller holds the destination write transaction and finishes it before
+    exiting this fence. This transaction never updates the session.
+    """
+    with closing(_connect(path)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute(
+            """SELECT manifest_sha256, session_ref FROM sessions WHERE task_id=?
+               AND backend='chatgpt_ui' AND session_state='bound'""",
+            (task_id,),
+        ).fetchone()
+        if current != (manifest_sha256, session_ref):
+            raise OrchestratorTaskError("bound Chat session changed before local commit")
+        yield
