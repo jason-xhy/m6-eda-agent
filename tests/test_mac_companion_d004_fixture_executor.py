@@ -82,7 +82,12 @@ class FixtureExecutorTests(unittest.TestCase):
                 client, server = self.pipe()
                 with client:
                     client.sendall(raw)
-                    client.shutdown(socket.SHUT_WR)
+                    if name == "oversize":
+                        # The byte limit rejects before EOF. Require the response
+                        # and close before the five-second request read deadline.
+                        server.result(timeout=2)
+                    else:
+                        client.shutdown(socket.SHUT_WR)
                     self.assertEqual(read_frame(client, RESPONSE_BYTES),
                                      {"version": "1", "error": "D004_INVALID_REQUEST"})
                 server.result(timeout=10)
