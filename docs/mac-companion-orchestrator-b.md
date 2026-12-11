@@ -218,13 +218,25 @@ The cloud outbox contains only sanitized status, task/session IDs, commit SHAs, 
 - Blank-chat creation is verified without submitting a prompt and incurs no model inference request.
 - Prompt submission is explicitly recognized as consuming ChatGPT Chat quota.
 - No OpenAI API conversation, API model call, API key, or API token is used by D004 v1.
-- The session can call only the tools listed for its task; A independently enforces the same or stricter permissions.
+- Before executing a D004 operation, A (or a trusted guard at its execution boundary) verifies the active task and attempt, the authorized read-only operation and its inputs, the remaining call budget, and the cancellation and expiry state. Reject unknown, unauthorized, exhausted, cancelled, or expired attempts before admitting a new operation. Reserve call budget when admitting work so concurrent requests cannot exceed it. Cancellation stops new admissions. Any in-flight operation must remain within the read-only boundary and its outcome must be recorded.
 - The UI session locator maps unambiguously to the cloud task ID.
 - Task cancellation stops new tool calls and records a terminal status.
 - Quota/authentication/UI failures stop safely and never bypass limits.
-- Cloud outbox is sanitized and traceable.
+- Cloud outbox is sanitized and traceable. The accepted outcome must be independently attributable to the exact task, attempt, delivered prompt, conversation and authorized execution. Reject missing, ambiguous or conflicting evidence and results that depend on unauthorized operations.
 - No task session can modify A's updater, its own trust roots, private EDA projects, or GitHub protected branches.
 - No merge or release occurs automatically.
+
+### Evidence for task execution and results
+
+The trusted local verifier must establish three properties for the route under review:
+
+| Property | Evidence to establish it |
+| --- | --- |
+| Execution boundary | The task can access protected Mac, EDA and GitHub resources only through authorized, enforced operations. Prove it with a request-bound product policy or with an isolated route whose resource permissions make A's guarded interface the only task execution path to those resources. The route must also preserve the existing restrictions on private data, updater/control state, and protected branches. A list of selected apps or tool annotations is insufficient evidence. |
+| Limits and cancellation | At the operation boundary, an authorized read succeeds, while a wrong-scope or unapproved operation, the first operation beyond the budget, and a new operation after cancellation are rejected before execution. Include concurrent attempts at the budget boundary and evidence from the enforcement point. A manifest value, a receipt log, or a collector rejecting an over-budget result establishes no runtime enforcement by itself. |
+| Result provenance | Join independently read delivery and execution evidence to the same task, attempt, exact posted prompt and conversation, and join the accepted result to authorized execution and exact result bytes. A native request digest, a trusted delivery identifier plus matched per-call receipts, or another independently verifiable correlation may be used. Reject wrong-attempt and replayed receipts, ambiguous joins, and unsupported result bytes. A caller-supplied scope and assistant prose cannot establish the join on their own. |
+
+A complete effective tool inventory before submission is one way to establish the execution boundary. A trusted policy that enforces the boundary without exposing that inventory can also qualify. An additional host tool record is material if it accessed or could access protected resources outside the enforced path, or if its output affected the accepted result. A route with additional tools must establish their isolation and the independence of the accepted result. If either remains uncertain for the attempt, hold the result. Keep dispatch disabled when the route cannot establish execution-boundary, quota or cancellation enforcement before protected work can run.
 
 ## 12. Implementation status — 2026-12-09
 
@@ -403,16 +415,18 @@ source-change execution remains a later mainline requirement.
   default entry. The trusted local composition supplies a `ResultPolicy`
   with an independent proposal lookup, a current proof verifier and the exact
   Chat and Mac reader instances. A proposal contains the candidate v3 envelope
-  and opaque proof bytes. Proof claims v2 have two parts. The pre-send evidence
-  binds the task, attempt, delivery attempt, conversation, local bootstrap
+  and opaque proof bytes. This adapter's current proof claims v2 have two
+  parts. The pre-send evidence binds the task, attempt, delivery attempt,
+  conversation, local bootstrap
   message and prompt, manifest, source commit, allowed/effective tool sets and
   call limit to a native request digest. The post-run evidence binds the same
   native request digest to the SHA-256 of the exact v3 result bytes. The verifier
   authenticates origin, chronology and the completeness of the pre-send tool
   inventory. The offline native request digest uses the independently read
   conversation ID, native user message ID and exchange ID. This is a synthetic
-  contract. Evidence that the product exposes matching pre-send identifiers
-  and a complete pre-send inventory is still required. Lookup and
+  contract for this proof format. A live route using this format needs those
+  product fields. Equivalent evidence under Section 11 needs a separately
+  implemented and verified proof path before it can be accepted. Lookup and
   verification are local trust functions. Neither role may use a task field,
   composer selection, assistant prose or remote outbox bytes as an authority.
   The first collection checks the live delivered first attempt and proposal
@@ -484,8 +498,9 @@ disabled by default and does not send a message or read browser credentials.
 The capture checks the bound session, exact bootstrap prompt, completed and
 unpaginated turn, and native tool author, exchange and parent request. It
 looks only at the Companion tool result envelope for the scoped receipt.
-Extra tool requests and results block collection even when the Companion
-receipt matches the Mac ledger. `corroborate_once` runs the pair checks without task or
+In the current collector, extra tool requests and results block collection
+even when the Companion receipt matches the Mac ledger. `corroborate_once`
+runs the pair checks without task or
 outbox writes for a historical diagnostic replay. The ChatGPT conversation
 response is an observed web payload. Unknown shapes are held for review.
 
@@ -524,11 +539,13 @@ the assistant's host-side tools, including `functions.exec`. Selecting the
 plugin and asking the assistant to use it exclusively did not prevent the
 extra native tool record in the existing isolated conversation.
 
-Resume this route only with verifiable pre-send evidence that the effective
-tool set contains only the approved Companion tools and excludes
-`functions.exec`. Preserve the existing post-run rejection of extra tool
-records. This route decision does not change F003 or attest to independent
-acceptance.
+Qualify this route under Section 11. Existing product evidence corroborates a
+Companion invocation, but it does not establish protected-resource isolation,
+task-specific authorization, call-budget enforcement, cancellation at the
+operation boundary, or complete result provenance. The current sender stays
+disabled and the current collector continues to reject extra tool records
+until an implementation and independent evidence satisfy the revised contract.
+This route decision does not change F003 or attest to independent acceptance.
 
 The offline regression suite exercises the public collect and publish
 entry points with disposable SQLite, authenticated synthetic proofs and
