@@ -109,6 +109,7 @@ def enqueue_ready_task(supervisor_db: Path, delivery_db: Path, *,
         transport=_TRANSPORT,
         payload=payload,
         now=now,
+        project_id=task["project_id"],
     )
     return {
         "task_id": task_id,

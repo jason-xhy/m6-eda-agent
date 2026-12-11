@@ -1,12 +1,15 @@
 """Version 1 projections over the source owners' committed local data."""
 
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
+import sys
 from typing import Callable
 
 from f006_export.envelope import ID, InvalidEvent, canonical, decode, digest, matches, number, shape, timestamp
@@ -15,6 +18,13 @@ from f006_export.journal import Observation, Page, Unavailable
 
 def _utc(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def opaque_source_id(system, native_id):
+    """Return the public ID that the owner may authorize for a native record."""
+    if matches(ID, native_id) and not native_id.startswith("old-"):
+        return native_id
+    return "old-" + digest(canonical([system, native_id]))[:60]
 
 
 def _category(error):
@@ -28,14 +38,13 @@ def _category(error):
     return "unsupported"
 
 
-def _readonly(path):
-    # A readonly SQLite connection may still create or update WAL sidecars.
-    # The source owner's permissions must also deny those filesystem writes.
+def _readonly(path, *, confined):
     if not path.is_file():
         raise Unavailable("missing")
     candidates = (path.parent, path, Path(str(path) + "-wal"), Path(str(path) + "-shm"),
                   Path(str(path) + "-journal"))
-    if any(candidate.exists() and os.access(candidate, os.W_OK) for candidate in candidates):
+    if not confined and any(candidate.exists() and os.access(candidate, os.W_OK)
+                            for candidate in candidates):
         raise Unavailable("denied")
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)
     try:
@@ -60,52 +69,92 @@ class SqliteSource:
             raise Unavailable("denied")
 
     def read_page(self, scope, cursor, limit):
+        confined = sys.platform == "darwin"
+        command = [sys.executable, "-B", "-E", "-s", "-m", "mac_companion._f006_sqlite_reader"]
+        if confined:
+            command = ["/usr/bin/sandbox-exec", "-p",
+                       "(version 1)(allow default)(deny file-write*)", *command]
+        registration = {key: sorted(value) if isinstance(value, frozenset) else value
+                        for key, value in asdict(scope).items() if key != "evidence_allowed"}
+        request = {**asdict(self), "path": str(self.path.absolute())}
+        try:
+            reply = subprocess.run(command, cwd=Path(__file__).resolve().parents[1],
+                                   input=json.dumps([request, registration, cursor, limit]),
+                                   capture_output=True, text=True, timeout=5, check=True)
+            response = json.loads(reply.stdout)
+        except subprocess.TimeoutExpired:
+            raise Unavailable("busy") from None
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            raise Unavailable("denied") from None
+        if "error" in response:
+            raise Unavailable(response["error"])
+        return Page(tuple(Observation(**record) for record in response["records"]),
+                    response["cursor"], response["end"])
+
+    def _read_page(self, scope, cursor, limit, *, confined):
         if (scope.system, scope.project, scope.device, scope.stream) != (
                 self.system, self.project, self.device, self.stream):
             raise Unavailable("denied")
         if self.system == "F003":
-            query = "SELECT rowid, task_id, project_id, status, attempt_count, updated_at FROM tasks"
+            query = """SELECT source.rowid, task_id, project_id, status, attempt_count, updated_at
+                       FROM tasks AS source"""
         elif self.system == "F002":
-            query = "SELECT rowid, message_id, status, updated_at FROM deliveries"
+            query = """SELECT source.rowid, source.message_id, binding.project_id, status, updated_at
+                       FROM deliveries AS source
+                       LEFT JOIN delivery_projects AS binding ON binding.message_id=source.message_id"""
         else:
             raise Unavailable("unsupported")
-        cursor_scope = digest(canonical([self.system, self.project, self.device, self.stream]))
-        if cursor is None:
-            previous = 0
-        else:
-            scope_digest, _, position = cursor.partition(":")
-            if scope_digest != cursor_scope or not re.fullmatch(r"[0-9]{1,19}", position):
-                raise Unavailable("denied")
-            previous = int(position)
         try:
-            with closing(_readonly(self.path.resolve())) as db:
+            path = self.path.resolve(strict=True)
+            original = path.stat()
+            identity = original.st_dev, original.st_ino
+            cursor_scope = digest(canonical([self.system, self.project, self.device,
+                                             self.stream, *identity]))
+            previous = 0
+            if cursor is not None:
+                parts = cursor.split(":")
+                if (len(parts) != 3 or parts[0] != cursor_scope or parts[1] not in ("end", "next")
+                        or not re.fullmatch(r"[0-9]{1,19}", parts[2])
+                        or int(parts[2]) > (1 << 63) - 1):
+                    raise Unavailable("conflict")
+                if parts[1] == "next":
+                    previous = int(parts[2])
+            with closing(_readonly(path, confined=confined)) as db:
                 db.execute("BEGIN")
                 rows = db.execute(
-                    f"{query} WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                    f"{query} WHERE source.rowid > ? ORDER BY source.rowid LIMIT ?",
                     (previous, limit + 1),
                 ).fetchall()
                 records = tuple(record for row in rows[:limit]
                                 if (record := self._project(scope, row[1:])) is not None)
+                current = path.stat()
+                if identity != (current.st_dev, current.st_ino) or path != self.path.resolve():
+                    raise Unavailable("conflict")
         except sqlite3.Error as exc:
             raise Unavailable(_category(exc)) from None
         except PermissionError:
             raise Unavailable("denied") from None
+        except FileNotFoundError:
+            raise Unavailable("missing") from None
         except (ValueError, TypeError, OverflowError, OSError):
             raise Unavailable("corrupt") from None
         end = len(rows) <= limit
-        # A new pass is required to see subsequent mutations of earlier rows.
-        next_key = 0 if end else rows[limit - 1][0]
-        return Page(records, f"{cursor_scope}:{next_key}", end)
+        # Preserve the terminal position, and start a fresh pass on the next call.
+        last = rows[min(len(rows), limit) - 1][0] if rows else previous
+        boundary = "end" if end else "next"
+        return Page(records, f"{cursor_scope}:{boundary}:{last}", end)
 
     def _project(self, scope, row):
         if self.system == "F003":
             task, project, state, attempt, updated = row
+            task = opaque_source_id(self.system, task)
             if project != scope.project or task not in scope.task_ids:
                 return None
             return Observation(task, "task.lifecycle_observed", _utc(updated),
                                {"state": state}, task_id=task, attempt=attempt)
-        message, state, updated = row
-        if message not in scope.message_ids:
+        message, project, state, updated = row
+        message = opaque_source_id(self.system, message)
+        if project != scope.project or message not in scope.message_ids:
             return None
         return Observation(message, "delivery.state_observed", _utc(updated),
                            {"message_id": message, "state": state})

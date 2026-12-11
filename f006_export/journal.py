@@ -2,9 +2,11 @@
 
 from contextlib import closing
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import sqlite3
 import stat
+import tempfile
 from typing import Protocol
 import uuid
 
@@ -71,6 +73,45 @@ CREATE TABLE IF NOT EXISTS events (
     PRIMARY KEY (stream, sequence)
 );
 """
+_APPLICATION_ID = 0x46303036
+
+
+def _journal_path(path):
+    path = path.parent.resolve(strict=True) / path.name
+    directory = path.parent.stat()
+    if directory.st_uid != os.geteuid() or stat.S_IMODE(directory.st_mode) & 0o077:
+        raise Unavailable("denied")
+    if not os.path.lexists(path):
+        fd, name = tempfile.mkstemp(prefix=".f006-", dir=path.parent)
+        os.close(fd)
+        staging = Path(name)
+        try:
+            with closing(sqlite3.connect(staging)) as db:
+                db.executescript(f"BEGIN; PRAGMA application_id={_APPLICATION_ID}; {_SCHEMA} COMMIT;")
+            try:
+                os.link(staging, path)
+            except FileExistsError:
+                pass
+        finally:
+            staging.unlink()
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as original:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) & 0o077):
+            raise Unavailable("denied")
+        header = original.read(100)
+    if header[:16] != b"SQLite format 3\x00" or int.from_bytes(header[68:72], "big") != _APPLICATION_ID:
+        raise Unavailable("denied")
+    for suffix in ("-journal", "-wal", "-shm"):
+        try:
+            sidecar = path.with_name(path.name + suffix).lstat()
+        except FileNotFoundError:
+            continue
+        if (not stat.S_ISREG(sidecar.st_mode) or sidecar.st_nlink != 1
+                or sidecar.st_uid != os.geteuid()):
+            raise Unavailable("denied")
+    return path.as_uri() + "?mode=rw"
 
 
 def collect(path: Path, registration: Registration, source: Source, *,
@@ -83,12 +124,8 @@ def collect(path: Path, registration: Registration, source: Source, *,
         raise ValueError("invalid registration")
     try:
         source.validate_destination(path)
-        if (stat.S_IMODE(path.parent.stat().st_mode) & 0o077 or path.is_symlink()
-                or (path.exists() and (path.stat().st_nlink != 1 or not path.is_file()))):
-            raise Unavailable("denied")
         binding = canonical({"source": registration.source, "project": registration.project})
-        with closing(sqlite3.connect(path, timeout=1)) as db, db:
-            db.executescript(_SCHEMA)
+        with closing(sqlite3.connect(_journal_path(path), uri=True, timeout=1)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT binding, cursor, sequence FROM streams WHERE stream=?",
                              (registration.stream,)).fetchone()

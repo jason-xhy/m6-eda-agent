@@ -1,7 +1,9 @@
 import os
 import multiprocessing
 from pathlib import Path
+import shutil
 import sqlite3
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -10,7 +12,7 @@ from unittest.mock import patch
 from f006_export.envelope import Registration, canonical, decode, digest
 from f006_export.journal import collect
 from mac_companion import delivery, supervisor
-from mac_companion.f006_sources import SqliteSource, WatchdogSource
+from mac_companion.f006_sources import SqliteSource, WatchdogSource, opaque_source_id
 
 
 STAMP = "2026-12-11T01:00:00Z"
@@ -82,7 +84,7 @@ class LocalExportTests(unittest.TestCase):
     def test_delivery_unknown_and_failed_source_preserve_original(self):
         path = self.source / "delivery.sqlite"
         delivery.enqueue(path, message_id="message-one", transport="fixture",
-                         payload={"prompt": "private-token"}, now=1700000000)
+                         payload={"prompt": "private-token"}, now=1700000000, project_id="project")
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("UPDATE deliveries SET status='unknown'")
         self.freeze(path)
@@ -143,7 +145,7 @@ class LocalExportTests(unittest.TestCase):
     def test_committed_live_wal_read_preserves_database_and_sidecars(self):
         path = self.source / "delivery.sqlite"
         delivery.enqueue(path, message_id="message-one", transport="fixture",
-                         payload={}, now=1700000000)
+                         payload={}, now=1700000000, project_id="project")
         reg = Registration("messages", "F002", "device", "project",
                            message_ids=frozenset({"message-one"}))
         source = SqliteSource(path, "F002", "project", "device", "messages")
@@ -176,3 +178,84 @@ class LocalExportTests(unittest.TestCase):
                 owner.terminate()
                 owner.join()
         self.assertEqual(owner.exitcode, 0)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mac read sandbox")
+    def test_mac_collector_reads_live_wal_without_touching_same_process_writer(self):
+        path = self.source / "delivery.sqlite"
+        delivery.enqueue(path, message_id="message-one", transport="fixture",
+                         payload={}, now=1700000000, project_id="project")
+        reg = Registration("messages", "F002", "device", "project",
+                           message_ids=frozenset({"message-one"}))
+        source = SqliteSource(path, "F002", "project", "device", "messages")
+        with closing(sqlite3.connect(path)) as writer:
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            for state in ("unknown", "delivered"):
+                with writer:
+                    writer.execute("UPDATE deliveries SET status=?", (state,))
+                before = self.inventory()
+                self.assertTrue(os.access(path, os.W_OK))
+                self.assertIn("delivery.sqlite-shm", before)
+                result = collect(self.journal, reg, source, observed_at=STAMP)
+                self.assertEqual((result.status, result.emitted), ("available", 1), result)
+                self.assertEqual(self.events()[-1]["payload"]["state"], state)
+                self.assertEqual(self.inventory(), before)
+
+    def test_foreign_authoritative_database_is_refused_before_writable_open(self):
+        foreign_directory = self.journal.parent / "foreign"
+        foreign = foreign_directory / "delivery.sqlite"
+        delivery.enqueue(foreign, message_id="message-one", transport="fixture",
+                         payload={}, now=1700000000)
+        def inventory():
+            return {p.name: (p.stat().st_ino, p.stat().st_mode, p.read_bytes())
+                    for p in foreign_directory.iterdir()}
+
+        before = inventory()
+        reg = Registration("tasks", "F003", "device", "project")
+        source = SqliteSource(self.source / "tasks.sqlite", "F003", "project", "device", "tasks")
+        result = collect(foreign, reg, source, observed_at=STAMP)
+        self.assertEqual((result.status, result.error), ("unavailable", "denied"))
+        self.assertEqual(inventory(), before)
+
+    def test_delivery_native_identity_and_project_binding(self):
+        path = self.source / "delivery.sqlite"
+        legacy = "msg:legacy.1"
+        delivery.enqueue(path, message_id=legacy, transport="fixture", project_id="project",
+                         payload={}, now=1700000000)
+        delivery.enqueue(path, message_id="no-project", transport="fixture",
+                         payload={}, now=1700000000)
+        with self.assertRaises(delivery.DeliveryError):
+            delivery.enqueue(path, message_id=legacy, transport="fixture",
+                             project_id="other", payload={}, now=1700000000)
+        self.freeze(path)
+        wire_id = opaque_source_id("F002", legacy)
+        for project, emitted in (("other", 0), ("project", 1)):
+            reg = Registration(project, "F002", "device", project,
+                               message_ids=frozenset({wire_id, "no-project"}))
+            source = SqliteSource(path, "F002", project, "device", project)
+            result = collect(self.journal, reg, source, observed_at=STAMP)
+            self.assertEqual((result.status, result.emitted), ("available", emitted), result)
+            with closing(sqlite3.connect(self.journal)) as db:
+                cursor = db.execute("SELECT cursor FROM streams WHERE stream=?", (project,)).fetchone()[0]
+            self.assertTrue(cursor.endswith(":end:2"), cursor)
+        self.assertEqual(self.events()[0]["payload"]["message_id"], wire_id)
+        self.assertNotIn(legacy.encode(), self.journal.read_bytes())
+
+    def test_replaced_source_preserves_cursor_and_original_events(self):
+        path = self.source / "delivery.sqlite"
+        delivery.enqueue(path, message_id="message-one", transport="fixture", project_id="project",
+                         payload={}, now=1700000000)
+        self.freeze(path)
+        reg = Registration("messages", "F002", "device", "project",
+                           message_ids=frozenset({"message-one"}))
+        source = SqliteSource(path, "F002", "project", "device", "messages")
+        self.assertEqual(collect(self.journal, reg, source, observed_at=STAMP).emitted, 1)
+        before = self.journal.read_bytes()
+        self.source.chmod(0o700)
+        replacement = self.source / "replacement"
+        shutil.copy2(path, replacement)
+        self.assertNotEqual(replacement.stat().st_ino, path.stat().st_ino)
+        replacement.replace(path)
+        self.source.chmod(0o500)
+        result = collect(self.journal, reg, source, observed_at=STAMP)
+        self.assertEqual((result.status, result.error), ("unavailable", "conflict"))
+        self.assertEqual(self.journal.read_bytes(), before)

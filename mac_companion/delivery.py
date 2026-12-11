@@ -59,6 +59,10 @@ def _connect(path: Path) -> sqlite3.Connection:
             created_at REAL NOT NULL,
             updated_at REAL NOT NULL
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS delivery_projects (
+            message_id TEXT PRIMARY KEY REFERENCES deliveries(message_id),
+            project_id TEXT NOT NULL
+        )""")
     except BaseException:
         db.close()
         raise
@@ -66,12 +70,16 @@ def _connect(path: Path) -> sqlite3.Connection:
 
 
 def enqueue(path: Path, *, message_id: str, transport: str,
-            payload: dict[str, Any], now: float | None = None) -> bool:
+            payload: dict[str, Any], now: float | None = None,
+            project_id: str | None = None) -> bool:
     """Persist a message before sending. Exact duplicate enqueue is idempotent."""
     if not isinstance(message_id, str) or not _MESSAGE_ID.fullmatch(message_id):
         raise DeliveryError("invalid message_id")
     if not isinstance(transport, str) or not _TRANSPORT.fullmatch(transport):
         raise DeliveryError("invalid transport")
+    if project_id is not None and (not isinstance(project_id, str)
+                                   or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", project_id)):
+        raise DeliveryError("invalid project_id")
     if not isinstance(payload, dict):
         raise DeliveryError("payload must be an object")
     try:
@@ -93,6 +101,11 @@ def enqueue(path: Path, *, message_id: str, transport: str,
         if row:
             if row != (transport, digest):
                 raise DeliveryError("message_id reused with different content")
+            if project_id is not None:
+                binding = db.execute("SELECT project_id FROM delivery_projects WHERE message_id=?",
+                                     (message_id,)).fetchone()
+                if binding is not None and binding != (project_id,):
+                    raise DeliveryError("message_id bound to a different project")
             return False
         db.execute(
             """INSERT INTO deliveries
@@ -101,6 +114,8 @@ def enqueue(path: Path, *, message_id: str, transport: str,
             VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)""",
             (message_id, transport, encoded, digest, stamp, stamp, stamp),
         )
+        if project_id is not None:
+            db.execute("INSERT INTO delivery_projects VALUES (?, ?)", (message_id, project_id))
         return True
 
 

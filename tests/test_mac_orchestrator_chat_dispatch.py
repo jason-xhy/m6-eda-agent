@@ -1,5 +1,7 @@
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from mac_companion.delivery import claim_next, get_delivery
@@ -52,6 +54,9 @@ class ChatDispatchTests(unittest.TestCase):
         self.assertFalse(second["created"])
         self.assertEqual(first["message_id"], second["message_id"])
         self.assertFalse(first["api_call"])
+        with closing(sqlite3.connect(self.delivery_db)) as db:
+            self.assertEqual(db.execute("SELECT message_id, project_id FROM delivery_projects").fetchall(),
+                             [(first["message_id"], "m6-eda-agent")])
         queued = claim_next(self.delivery_db, transport="chatgpt.ui", now=100)
         self.assertEqual(queued["payload"]["task_id"], "M6-CHAT-001")
         self.assertEqual(queued["payload"]["mode"], "Chat")
