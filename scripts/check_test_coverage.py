@@ -9,6 +9,7 @@ from pathlib import Path
 
 TARGETS = (
     "factory_core/evaluation.py",
+    "factory_core/task.py",
     "mac_companion/supervisor.py",
     "mac_companion/delivery.py",
     "mac_companion/watchdog.py",
