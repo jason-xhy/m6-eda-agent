@@ -414,27 +414,28 @@ source-change execution remains a later mainline requirement.
 - `mac_orchestrator.result_evidence.collect_once` is a separate, disabled-by-
   default entry. The trusted local composition supplies a `ResultPolicy`
   with an independent proposal lookup, a current proof verifier and the exact
-  Chat and Mac reader instances. A proposal contains the candidate v3 envelope
-  and opaque proof bytes. This adapter's current proof claims v2 have two
-  parts. The pre-send evidence binds the task, attempt, delivery attempt,
-  conversation, local bootstrap
-  message and prompt, manifest, source commit, allowed/effective tool sets and
+  Chat and Mac reader instances. A proposal contains the candidate envelope
+  and opaque proof bytes. The native pairing uses a result v3 envelope and
+  proof v2 with two parts. The pre-send evidence binds the task, attempt,
+  delivery attempt, conversation, local bootstrap message and prompt,
+  manifest, source commit, allowed/effective tool sets and
   call limit to a native request digest. The post-run evidence binds the same
   native request digest to the SHA-256 of the exact v3 result bytes. The verifier
   authenticates origin, chronology and the completeness of the pre-send tool
   inventory. The offline native request digest uses the independently read
   conversation ID, native user message ID and exchange ID. This is a synthetic
   contract for this proof format. A live route using this format needs those
-  product fields. Equivalent evidence under Section 11 needs a separately
-  implemented and verified proof path before it can be accepted. Lookup and
-  verification are local trust functions. Neither role may use a task field,
-  composer selection, assistant prose or remote outbox bytes as an authority.
+  product fields. The offline equivalent path under Section 11 uses result v4
+  with proof v3 and the sources specified below. Its real providers await
+  verification. Lookup and verification are local trust functions. Neither
+  role may use a task field, composer selection, assistant prose or remote
+  outbox bytes as an authority.
   The first collection checks the live delivered first attempt and proposal
-  before either reader runs. The Chat reader must return the complete-turn
-  contract with the independently derived native request digest. The Mac
+  before either reader runs. The native Chat reader must return the complete-turn
+  contract with the independently derived native request digest. Its Mac
   observation supplies the scope and calls. Selector diagnostics cannot satisfy
   the complete-turn contract. Tool records or requests preceding the bootstrap
-  block complete collection. In the supported synthetic envelope, routing
+  block native collection. In the supported synthetic native envelope, routing
   other than a missing recipient or `all` must classify as an assistant
   request. A non-assistant record carrying that routing blocks complete
   collection. Scoped diagnostics can still show the recognized receipt pair.
@@ -457,10 +458,11 @@ source-change execution remains a later mainline requirement.
   F002 delivered receipts are terminal under the delivery API. No browser
   or transport I/O runs under these locks. A replay authenticates the stored
   proof and bytes again without re-collecting.
-- `mac_orchestrator.result_outbox.publish_once` verifies the local v3 envelope
-  and v2 proof with the current explicit local verifier before any remote lookup
-  or create. A legacy v1/v2 envelope or unproven row blocks collection acknowledgement and
-  publication even when the remote already has identical bytes. The caller pins a private remote
+- `mac_orchestrator.result_outbox.publish_once` verifies the saved native v3/v2
+  or equivalent v4/v3 result/proof pairing with the current explicit local
+  verifier before any remote lookup or create. A legacy v1/v2 envelope or
+  unproven row blocks collection acknowledgement and publication even when
+  the remote already has identical bytes. The caller pins a private remote
   target and supplies exact-byte read and create-if-absent operations; a
   missing read must be conclusive. The path is
   `outbox/b/<task-id>/attempt-<n>.json`. Upload acknowledgement alone is
@@ -473,6 +475,11 @@ The ordinary Chat send adapter is held. `ChatWeb.read_result` exposes a
 selector-based receipt view for diagnostics. The full-turn
 `ChatConversationReader` and `MacReceiptReader` can provide corroboration
 when paired with independently authenticated policy proof.
+`MacReceiptReader` accepts A's attempt-scoped `ReceiptSourceV1` capability.
+A returns native receipt records only. B turns them into the existing
+`(binding, deadline)` observation and requires a matching scope. The offline
+in-process fixture injects the read method. Production still needs a trusted
+transport and process identity.
 `PrivateGitHubOutbox.read` and `.create` supply the opt-in publication
 transport. The foreground and pilot do not compose these result adapters.
 
@@ -551,14 +558,19 @@ stays disabled. F003 remains incomplete and formal F004/F005 remain blocked.
 ### Offline equivalent evidence contract
 
 The collector accepts proof v2 with result schema v3 on the existing native
-route. A local composition explicitly selects proof v3 for result schema v4.
+route. A local composition explicitly selects proof v3 for result schema v4
+on first capture. Recollection and publication authenticate the stored pairing
+under the verifier's current trust and revocation policy.
 The equivalent path uses two injected, read-only sources:
 
 - An independent complete delivery observation supplies the exact posted prompt
   digest, bound conversation, task and attempt, bootstrap delivery binding,
   a unique trusted delivery identifier digest, complete result objects with
-  their receipts, and the identifiers of all additional operations. The
-  expected binding passed to the reader serves only as a lookup key.
+  their receipts, and stable identifiers for every material additional operation
+  defined in Section 11. This includes operations that could reach protected
+  resources outside the enforced path even if their outputs never entered the
+  result. The reader takes the binding and deadline. The binding serves only
+  as a lookup key.
 - A's sealed snapshot reader takes the task attempt scope and returns terminal
   receipt and canonical result object digest pairs for the entire admission
   set. An open or draining snapshot is pending. The collector requires one or

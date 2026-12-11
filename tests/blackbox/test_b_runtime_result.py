@@ -308,13 +308,14 @@ class BRuntimeResultTests(unittest.TestCase):
         request = self.submit.call_args.kwargs
         scope = attempt_scope(*(request[key] for key in
                               ("task_id", "attempt", "manifest_sha256", "source_commit_sha")))
-        guard = ExecutionGuard(D004AttemptOwner(self.tasks, self.task_id, 1, clock=lambda: self.now))
+        owner = D004AttemptOwner(self.tasks, self.task_id, 1, clock=lambda: self.now)
+        guard = ExecutionGuard(owner)
         result = guard.invoke(scope, "companion.eda.doc_api", {"class_name": "Fixture"},
                               lambda: {"status": "success", "exit_code": 0,
                                        "stdout_sha256": "f" * 64})
         source = Mock(return_value=None)
         self.chat = ChatConversationReader(source, app_id=APP, enabled=True, clock=lambda: self.now)
-        self.mac = MacReceiptReader(self.tasks, enabled=True, clock=lambda: self.now)
+        self.mac = MacReceiptReader(owner.read_receipts, enabled=True, clock=lambda: self.now)
         call = result["d004_receipt"]["call"]
         self.policy_lookup.side_effect = lambda binding: proposal(binding, [call])
         self.assertEqual(self.collect(enabled=True)["status"], "pending")

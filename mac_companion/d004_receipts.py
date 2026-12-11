@@ -6,7 +6,7 @@ import stat
 from contextlib import closing
 from uuid import uuid4
 
-from mac_orchestrator.receipt_scope import HEX, digest, validate_calls
+from d004_contract.receipt_scope import HEX, digest, validate_calls
 
 
 def checked_path(path):

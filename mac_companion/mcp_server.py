@@ -9,6 +9,7 @@ from pathlib import Path
 from mcp.server import MCPServer
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
+from mac_companion.d004_codes import CALL_NOT_ADMITTED
 from mac_companion.d004_execution import ExecutionDenied, ExecutionGuard
 from mac_companion.tools import (
     companion_health, companion_eda_doc_api,
@@ -34,7 +35,7 @@ def create_server(guard: ExecutionGuard | None = None) -> MCPServer:
         try:
             if guard is None:
                 if scope is not None:
-                    raise ExecutionDenied("D004_CALL_NOT_ADMITTED")
+                    raise ExecutionDenied(CALL_NOT_ADMITTED)
                 return run()
             result = guard.invoke(scope, tool, parameters, run)
         except ExecutionDenied as exc:

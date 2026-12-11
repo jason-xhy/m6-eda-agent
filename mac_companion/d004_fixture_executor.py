@@ -1,17 +1,13 @@
 """Trusted A side of the offline D004 composition. Executes synthetic reads only."""
 from hashlib import sha256
 
+from d004_contract.task import OPERATIONS
+from mac_companion.d004_codes import INVALID_REQUEST
 from mac_companion.d004_execution import ExecutionDenied, ExecutionGuard
 from mac_companion.d004_fixture_ipc import (
     REQUEST_BYTES, RESPONSE_BYTES, VERSION, read_frame, write_frame,
 )
 from mac_companion.protocol import validate_operation
-
-
-OPERATIONS = {
-    "companion.health": "eda.version",
-    "companion.eda.doc_api": "eda.doc_api",
-}
 
 
 def _execute_fixture(tool, parameters):
@@ -41,7 +37,7 @@ def serve_fixture_execution(channel, owner, scope):
         try:
             tool, parameters = _request(channel)
         except (OSError, ValueError, RecursionError):
-            response = {"version": VERSION, "error": "D004_INVALID_REQUEST"}
+            response = {"version": VERSION, "error": INVALID_REQUEST}
         else:
             try:
                 result = ExecutionGuard(owner).invoke(

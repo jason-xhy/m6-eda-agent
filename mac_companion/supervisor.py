@@ -392,6 +392,20 @@ def fence_running_attempt(path: Path, *, task_id: str, attempt: int, builder_id:
         yield check_deadline
 
 
+def apply_running_attempt_write(path: Path, *, task_id: str, attempt: int, builder_id: str,
+                                workspace_id: str, lease_until: float, clock, write):
+    """Run an A-owned ledger write in the same transaction as the attempt fence.
+
+    The trusted local writer may use the connection for its own tables. It must
+    not retain it, commit, or perform external I/O. Supervisor owns the commit
+    and rollback, and the writer checks its deadlines inside this fence.
+    """
+    with _running_attempt_transaction(path, task_id=task_id, attempt=attempt,
+                                      builder_id=builder_id, workspace_id=workspace_id,
+                                      lease_until=lease_until, clock=clock) as (db, check_lease):
+        return write(db, check_lease)
+
+
 def claim_started_at(path: Path, *, task_id: str, attempt: int) -> float | None:
     """Read the active attempt's original claim time, unaffected by heartbeat."""
     with closing(_connect(path)) as db:

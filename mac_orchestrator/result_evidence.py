@@ -148,14 +148,18 @@ def collect_once(tasks: Path, messages: Path, sessions: Path, outbox: Path, *,
                  clock: Callable[[], float] = time.time) -> dict:
     """Capture corroborated evidence under an explicitly trusted local policy.
 
-    Each reader receives the expected binding and deadline for lookup. It must
-    independently derive the returned binding and call IDs from its source,
-    never copy the lookup values onto unrelated records or trigger new calls.
-    For v2 the Chat reader covers the complete native turn, including extra
-    requests. For v3 it returns an independent DeliveredResultObservation
-    and the Mac reader accepts an attempt scope and returns A's terminal
-    receipt/digest pairs, or None until sealed and drained.
-    Missing or incomplete observations return None; I/O failures raise OSError.
+    For proof v2, both readers receive (binding, deadline). The Chat reader
+    covers the complete native turn and the Mac reader returns the native
+    receipt observation. For proof v3, the delivery reader receives
+    (binding, deadline) and returns a DeliveredResultObservation. A's snapshot
+    reader receives (scope) and returns terminal receipt/digest pairs once
+    the scope is sealed and drained.
+
+    Lookup keys cannot establish provenance. Readers independently verify
+    source identity, binding and call IDs without triggering new operations.
+    Readers return None when observations are pending and raise OSError on
+    I/O failure. The selected version governs first capture. A saved pair
+    is verified under current trust without invoking either reader.
     """
     if enabled is not True:
         return {"schema_version": "1", "status": "disabled"}

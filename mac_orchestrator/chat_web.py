@@ -5,12 +5,10 @@ import hashlib
 import json
 import math
 import re
-import sqlite3
 import time
 from urllib.parse import urlsplit
 
-from mac_companion.d004_receipts import read_scope
-from mac_orchestrator.receipt_scope import attempt_scope, observation
+from d004_contract.receipt_scope import ReceiptSourceV1, attempt_scope, observation
 
 _CHAT_ID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 _USER_MESSAGES = '[data-message-author-role="user"]'
@@ -95,8 +93,10 @@ class ChatWeb:
 
 
 class MacReceiptReader:
-    def __init__(self, path, *, enabled=False, clock=time.time):
-        self.path = path
+    """Adapt an A-owned receipt source to the native result reader callback."""
+
+    def __init__(self, read_receipts: ReceiptSourceV1, *, enabled=False, clock=time.time):
+        self.read_receipts = read_receipts
         self.enabled = enabled is True
         self.clock = clock
 
@@ -106,9 +106,9 @@ class MacReceiptReader:
         scope = attempt_scope(*(binding[field] for field in
                                 ("task_id", "attempt", "manifest_sha256", "source_commit_sha")))
         try:
-            rows = read_scope(self.path, scope)
+            rows = self.read_receipts(scope)
             if self.clock() >= deadline:
                 return None
             return observation(binding, rows)
-        except (ValueError, sqlite3.Error) as exc:
+        except (ValueError, OSError) as exc:
             raise OSError("D004 Mac tool evidence could not be read") from exc

@@ -3,15 +3,13 @@ import json
 from socket import SHUT_WR
 from time import monotonic
 
+from mac_companion.d004_codes import WIRE_REFUSALS as ERRORS
+
 
 VERSION = "1"
 REQUEST_BYTES = 4096
 RESPONSE_BYTES = 16384
 TIMEOUT = 5
-ERRORS = frozenset({
-    "D004_INVALID_REQUEST", "D004_CALL_NOT_ADMITTED",
-    "D004_TOOL_FAILED", "D004_OUTCOME_UNAVAILABLE",
-})
 
 
 class FixtureIPCError(RuntimeError):

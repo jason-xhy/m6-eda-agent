@@ -29,8 +29,10 @@ class DeliveredResultObservation:
 
     Binding comes from the actual delivery and observed prompt/session. Calls
     contain receipt and complete result object pairs. Additional operations
-    are identified by stable digests, including all non-A operations on the
-    observed result path. Return no observation when coverage is uncertain.
+    are identified by stable digests. Cover every operation outside the A
+    admission set that accessed or could access protected resources outside
+    the enforced path, or whose output affected the accepted result. Return
+    no observation when coverage is uncertain.
     """
 
     binding: dict

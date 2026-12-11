@@ -123,8 +123,10 @@ class EquivalentResultTests(unittest.TestCase):
         self.assertNotIn(pairs[0][1]["stdout_redacted"].encode(), wire)
         self.snapshot.reset_mock(side_effect=True)
         self.reader.reset_mock(side_effect=True)
+        self.lookup.reset_mock()
         self.runtime.now = 1100
-        self.assertEqual(self.collect()["status"], "already_captured")
+        self.assertEqual(self.collect(replace(self.policy, proof_version="2"))["status"], "already_captured")
+        self.lookup.assert_not_called()
         self.snapshot.assert_not_called()
         self.reader.assert_not_called()
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Protocol
 
+from mac_companion.d004_codes import CALL_NOT_ADMITTED, OUTCOME_UNAVAILABLE, TOOL_FAILED
+
 
 class AdmissionPort(Protocol):
     """D004 v1 execution operations. No cancellation, sealing or state access."""
@@ -25,14 +27,14 @@ class ExecutionGuard:
         try:
             reservation = self.owner.reserve(scope, tool, parameters)
         except (KeyError, ValueError, TypeError, OSError, OverflowError, sqlite3.Error) as exc:
-            raise ExecutionDenied("D004_CALL_NOT_ADMITTED") from exc
+            raise ExecutionDenied(CALL_NOT_ADMITTED) from exc
         try:
             result = run()
             if not isinstance(result, dict) or "d004_receipt" in result:
                 raise ValueError("invalid Companion result")
         except Exception as exc:
             self._finish(scope, reservation, None)
-            raise ExecutionDenied("D004_TOOL_FAILED") from exc
+            raise ExecutionDenied(TOOL_FAILED) from exc
         receipt = self._finish(scope, reservation, result)
         return {**result, "d004_receipt": receipt}
 
@@ -40,4 +42,4 @@ class ExecutionGuard:
         try:
             return self.owner.finish(scope, reservation, result)
         except (KeyError, ValueError, TypeError, OSError, sqlite3.Error) as exc:
-            raise ExecutionDenied("D004_OUTCOME_UNAVAILABLE") from exc
+            raise ExecutionDenied(OUTCOME_UNAVAILABLE) from exc

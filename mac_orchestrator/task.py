@@ -6,21 +6,14 @@ import json
 import re
 from datetime import datetime, timezone
 
+from d004_contract.task import ALLOWED_TOOLS as ALLOWED_TOOLS
+from d004_contract.task import SHA, TASK_ID, OrchestratorTaskError, execution_limits, task_timestamp
+
 SCHEMA_VERSION = "1"
 DEFAULT_REPOSITORY = "jason-xhy/m6-eda-agent"
-TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,79}$")
-SHA = re.compile(r"^[0-9a-f]{40}$")
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$")
 ALLOWED_BACKENDS = {"chatgpt_ui"}
-ALLOWED_TOOLS = {
-    "companion.health",
-    "companion.eda.doc_api",
-}
-
-
-class OrchestratorTaskError(ValueError):
-    pass
 
 
 def _unique_object(pairs):
@@ -30,35 +23,6 @@ def _unique_object(pairs):
             raise OrchestratorTaskError("duplicate JSON key")
         result[key] = value
     return result
-
-
-def task_timestamp(value: object, field: str) -> datetime:
-    if not isinstance(value, str):
-        raise OrchestratorTaskError(f"{field} must be ISO-8601")
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise OrchestratorTaskError(f"invalid {field}") from exc
-    if parsed.tzinfo is None:
-        raise OrchestratorTaskError(f"{field} must include timezone")
-    return parsed
-
-
-def execution_limits(task: dict) -> tuple[list[str], int, int]:
-    """Check the same tool and limit contract at intake and at execution."""
-    tools = task.get("allowed_tools")
-    if (not isinstance(tools, list) or not tools
-            or any(not isinstance(x, str) for x in tools)
-            or len(tools) != len(set(tools))
-            or not set(tools).issubset(ALLOWED_TOOLS)):
-        raise OrchestratorTaskError("requested tools exceed local allowlist")
-    runtime = task.get("max_runtime_minutes")
-    calls = task.get("max_tool_calls")
-    if type(runtime) is not int or not 1 <= runtime <= 120:
-        raise OrchestratorTaskError("max_runtime_minutes out of range")
-    if type(calls) is not int or not 1 <= calls <= 500:
-        raise OrchestratorTaskError("max_tool_calls out of range")
-    return tools, calls, runtime
 
 
 def parse_cloud_task(raw: bytes, *, now: datetime | None = None,

@@ -75,7 +75,8 @@ class MacReceiptsTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         tasks = Path(temp.name) / "tasks.db"
         self.binding, self.scope = active_task(tasks, tools=("companion.eda.doc_api", "companion.health"))
-        self.guard = ExecutionGuard(D004AttemptOwner(tasks, "FIXTURE-001", 1, clock=lambda: 1010))
+        self.owner = D004AttemptOwner(tasks, "FIXTURE-001", 1, clock=lambda: 1010)
+        self.guard = ExecutionGuard(self.owner)
         self.path = tasks
         self.tool = Mock(return_value={"status": "success", "exit_code": 0, "stdout_sha256": "d" * 64})
 
@@ -84,7 +85,7 @@ class MacReceiptsTests(unittest.TestCase):
                                      self.tool)["d004_receipt"] for _ in range(2)]
         self.assertNotEqual(records[0]["call"]["call_id_sha256"], records[1]["call"]["call_id_sha256"])
         self.assertEqual(records[0]["call"]["stdout_sha256"], records[1]["call"]["stdout_sha256"])
-        local = MacReceiptReader(self.path, enabled=True, clock=lambda: 10)(self.binding, 15)
+        local = MacReceiptReader(self.owner.read_receipts, enabled=True, clock=lambda: 10)(self.binding, 15)
         self.assertCountEqual(local["calls"], [record["call"] for record in records])
         self.assertNotIn(b"PrivateFixture", self.path.read_bytes())
         self.assertEqual(read_scope(self.path, "0" * 64), [])
@@ -97,15 +98,34 @@ class MacReceiptsTests(unittest.TestCase):
         self.assertEqual(read_scope(self.path, self.scope), [])
 
     def test_disabled_expired_missing_and_corrupt_local_receipt_store(self):
-        self.assertIsNone(MacReceiptReader(self.path)(self.binding, 15))
-        self.assertIsNone(MacReceiptReader(self.path, enabled=True, clock=lambda: 15)(self.binding, 15))
-        reader = MacReceiptReader(self.path, enabled=True, clock=lambda: 10)
+        source = Mock(side_effect=self.owner.read_receipts)
+        self.assertIsNone(MacReceiptReader(source)(self.binding, 15))
+        self.assertIsNone(MacReceiptReader(source, enabled=True, clock=lambda: 15)(self.binding, 15))
+        source.assert_not_called()
+        reader = MacReceiptReader(source, enabled=True, clock=lambda: 10)
         self.assertIsNone(reader(self.binding, 15))
+        source.assert_called_once_with(self.scope)
         corrupt = self.path.with_name("corrupt.db")
         corrupt.write_text("not a database")
         corrupt.chmod(0o600)
+        broken = D004AttemptOwner(corrupt, "FIXTURE-001", 1)
         with self.assertRaises(OSError):
-            MacReceiptReader(corrupt, enabled=True, clock=lambda: 10)(self.binding, 15)
+            MacReceiptReader(broken.read_receipts, enabled=True, clock=lambda: 10)(self.binding, 15)
+
+    def test_receipt_source_is_attempt_scoped_and_waits_for_a_durable_outcome(self):
+        reader = MacReceiptReader(self.owner.read_receipts, enabled=True, clock=lambda: 10)
+        with self.assertRaises(OSError):
+            reader(dict(self.binding, attempt=2), 15)
+        reservation = self.owner.reserve(self.scope, "companion.eda.doc_api", {"class_name": "Fixture"})
+        with self.assertRaises(OSError):
+            reader(self.binding, 15)
+        receipt = self.owner.finish(self.scope, reservation, self.tool())
+        self.assertEqual(reader(self.binding, 15)["calls"], [receipt["call"]])
+
+        source = Mock(return_value=[receipt])
+        expired = MacReceiptReader(source, enabled=True, clock=Mock(side_effect=(10, 15)))
+        self.assertIsNone(expired(self.binding, 15))
+        source.assert_called_once_with(self.scope)
 
     def test_scoped_health_has_a_receipt_without_using_the_eda_editor(self):
         output = self.guard.invoke(self.scope, "companion.health", {}, lambda: {"status": "degraded"})

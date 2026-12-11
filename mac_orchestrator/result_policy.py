@@ -38,6 +38,8 @@ class ResultPolicy:
     None for an absent proposal; verification returns None for untrusted proof.
     Both raise OSError for I/O failures. The verifier must use its current
     local trust policy, including any issuer revocations.
+    proof_version selects first capture. The current verifier decides whether
+    to trust each stored result/proof pair using its recorded format.
     There is no ordinary-Chat implementation of this authority.
     """
 
