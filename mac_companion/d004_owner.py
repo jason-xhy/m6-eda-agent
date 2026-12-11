@@ -5,7 +5,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from d004_contract.receipt_scope import HEX, attempt_scope
+from d004_contract.receipt_scope import HEX, attempt_scope, digest
 from d004_contract.task import OPERATIONS, SHA, TASK_ID, execution_limits, task_timestamp
 from mac_companion.d004_receipts import (
     checked_path, finish_call, read_scope, read_sealed_scope, reserve_call, seal_scope,
@@ -14,8 +14,12 @@ from mac_companion.protocol import validate_operation
 from mac_companion.supervisor import apply_running_attempt_write, claim_started_at, get_task
 
 
+LOCAL_BACKEND = "local_a"
+
+
 class D004AttemptOwner:
-    def __init__(self, tasks: Path, task_id: str, attempt: int, *, clock=time.time):
+    def __init__(self, tasks: Path, task_id: str, attempt: int, *, clock=time.time,
+                 backend="chatgpt_ui"):
         if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id) or type(attempt) is not int or not 1 <= attempt <= 10:
             raise ValueError("invalid local D004 task attempt binding")
         self.tasks = checked_path(tasks).resolve()
@@ -24,12 +28,17 @@ class D004AttemptOwner:
         self.task_id = task_id
         self.attempt = attempt
         self.clock = clock
+        if backend not in ("chatgpt_ui", LOCAL_BACKEND):
+            raise ValueError("invalid D004 execution backend")
+        self.backend = backend
 
     def _scoped_task(self, scope):
         task = get_task(checked_path(self.tasks), self.task_id, include_payload=True, read_only=True)
         if task is None:
             raise ValueError("D004 task is unavailable")
         payload = task["payload"]
+        if payload.get("session_backend") != self.backend:
+            raise ValueError("D004 task backend does not match the attempt owner")
         manifest, source = payload.get("manifest_sha256"), payload.get("source_commit_sha")
         if (not isinstance(manifest, str) or not HEX.fullmatch(manifest)
                 or not isinstance(source, str) or not SHA.fullmatch(source)
@@ -44,8 +53,7 @@ class D004AttemptOwner:
             raise ValueError("D004 task attempt is inactive")
         payload = task["payload"]
         allowed, limit, runtime = execution_limits(payload)
-        if (payload.get("mode") != "read_only" or payload.get("session_backend") != "chatgpt_ui"
-                or allowed != task["required_capabilities"]):
+        if payload.get("mode") != "read_only" or allowed != task["required_capabilities"]:
             raise ValueError("D004 execution policy differs from the authorized attempt")
         return task, allowed, limit, runtime
 
@@ -61,6 +69,10 @@ class D004AttemptOwner:
         if tool not in allowed:
             raise ValueError("D004 task does not authorize this tool")
         validate_operation(OPERATIONS[tool], parameters)
+        if self.backend == LOCAL_BACKEND and task["payload"].get("approved_call") != {
+            "tool": tool, "parameters_sha256": digest(parameters),
+        }:
+            raise ValueError("D004 call differs from the local approval")
         expiry = task_timestamp(task["payload"]["expires_at"], "expires_at")
         started = claim_started_at(self.tasks, task_id=self.task_id, attempt=self.attempt)
         if started is None:
