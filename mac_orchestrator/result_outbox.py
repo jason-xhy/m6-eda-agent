@@ -121,7 +121,8 @@ def publish_once(outbox: Path, *, task_id: str, attempt: int, enabled: bool = Fa
     """Publish saved evidence only. Read returns None solely for confirmed absence.
 
     The local verifier must authenticate the stored proof under current policy
-    before either transport operation runs.
+    before either transport operation runs. Both native and equivalent
+    results use the same exact-byte verifier on every publication attempt.
     The trusted transport is pinned to an authorized private repository/branch
     by the local caller. Create must be conditional on absence, including races.
     Transport I/O failures must raise OSError. The response from create alone

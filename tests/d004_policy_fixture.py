@@ -38,8 +38,12 @@ def proposal(binding, calls=None, *, result_version="3", schema_version="2",
     post = {"native_request_sha256": request if post_request is None else post_request,
             "result_sha256": hashlib.sha256(wire).hexdigest() if result_sha256 is None else result_sha256}
     claim = {"schema_version": schema_version, "pre_send": pre, "post_run": post}
+    return wire, sign_fixture(claim)
+
+
+def sign_fixture(claim):
     body = json.dumps(claim, sort_keys=True).encode()
-    return wire, hmac.digest(_FIXTURE_KEY, body, "sha256") + body
+    return hmac.digest(_FIXTURE_KEY, body, "sha256") + body
 
 
 def verify_fixture(proof):

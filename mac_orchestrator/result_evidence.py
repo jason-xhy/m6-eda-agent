@@ -13,11 +13,16 @@ from typing import Callable
 from mac_companion.delivery import DeliveryError, get_delivery
 from mac_companion.supervisor import SupervisorError, fence_running_attempt, get_task
 from mac_orchestrator.chat_dispatch import bootstrap_message
-from mac_orchestrator.receipt_scope import validate_calls
+from mac_orchestrator.receipt_scope import attempt_scope, digest, validate_calls
 from mac_orchestrator.registry import fence_bound_session, get_session
-from mac_orchestrator.result_contract import CompleteChatObservation, DIGEST, SESSION_REF
+from mac_orchestrator.result_contract import (
+    CompleteChatObservation, DeliveredResultObservation, DIGEST, EQUIVALENT_PROOF_VERSION,
+    SESSION_REF, sealed_result_calls,
+)
 from mac_orchestrator.result_outbox import OutboxError, load_result, result_path, store_result
-from mac_orchestrator.result_policy import PolicyError, ResultPolicy, result_wire, verify_result
+from mac_orchestrator.result_policy import (
+    PolicyError, ResultPolicy, equivalent_result_wire, result_wire, verify_result,
+)
 from mac_orchestrator.session_delivery import bootstrap_receipt
 from mac_orchestrator.task import ALLOWED_TOOLS, SHA, OrchestratorTaskError
 
@@ -106,6 +111,36 @@ def corroborate_once(binding, request, deadline, tools, limit, *, read_chat, rea
     return [chat_calls[key] for key in sorted(chat_calls)]
 
 
+def _corroborate_delivery(verified, deadline, *, read_chat, read_mac, clock):
+    binding = verified.binding
+    delivery = read_chat(dict(binding), deadline)
+    if delivery is None:
+        return None
+    if (not isinstance(delivery, DeliveredResultObservation)
+            or not isinstance(delivery.binding, dict)
+            or any(type(delivery.binding.get(key)) is not int for key in ("attempt", "delivery_attempt"))
+            or delivery.binding != binding or delivery.delivery_id_sha256 != verified.correlation):
+        raise EvidenceError("independent delivery differs from the verified attempt")
+    extra = delivery.additional_operations
+    if (not isinstance(extra, tuple)
+            or any(not _fullmatch(identifier) for identifier in extra)
+            or len(set(extra)) != len(extra)
+            or digest(sorted(extra)) != verified.isolated_operations_sha256):
+        raise EvidenceError("additional operations differ from the verified isolation evidence")
+    if clock() >= deadline:
+        raise EvidenceError("delivery read exceeded lease")
+    scope = attempt_scope(*(binding[field] for field in
+                            ("task_id", "attempt", "manifest_sha256", "source_commit_sha")))
+    snapshot = read_mac(scope)
+    if clock() >= deadline:
+        raise EvidenceError("sealed evidence read exceeded lease")
+    if snapshot is None:
+        return None
+    calls = sealed_result_calls(binding, delivery.outcomes, snapshot,
+                                verified.allowed_tools, verified.limit)
+    return equivalent_result_wire(binding, verified.correlation, calls)
+
+
 def collect_once(tasks: Path, messages: Path, sessions: Path, outbox: Path, *,
                  task_id: str, attempt: int, enabled: bool = False,
                  read_chat: Callable | None = None, read_mac: Callable | None = None,
@@ -116,7 +151,10 @@ def collect_once(tasks: Path, messages: Path, sessions: Path, outbox: Path, *,
     Each reader receives the expected binding and deadline for lookup. It must
     independently derive the returned binding and call IDs from its source,
     never copy the lookup values onto unrelated records or trigger new calls.
-    The Chat reader must cover the complete native turn, including extra requests.
+    For v2 the Chat reader covers the complete native turn, including extra
+    requests. For v3 it returns an independent DeliveredResultObservation
+    and the Mac reader accepts an attempt scope and returns A's terminal
+    receipt/digest pairs, or None until sealed and drained.
     Missing or incomplete observations return None; I/O failures raise OSError.
     """
     if enabled is not True:
@@ -138,18 +176,24 @@ def collect_once(tasks: Path, messages: Path, sessions: Path, outbox: Path, *,
         if proposed is None:
             raise PolicyError("no trusted proof for the delivered bootstrap")
         wire, proof = proposed
-        verified_binding, request, effective, allowed, proved_limit = verify_result(
-            wire, proof, task_id=task_id, attempt=attempt, verify=policy.verify)
-        if (verified_binding != binding or allowed != tools or proved_limit != limit
+        verified = verify_result(wire, proof, task_id=task_id, attempt=attempt, verify=policy.verify)
+        if (verified.proof_version != policy.proof_version or verified.binding != binding
+                or verified.allowed_tools != tools or verified.limit != limit
                 or clock() >= deadline):
             raise PolicyError("result proof differs from the active attempt")
-        calls = corroborate_once(binding, request, deadline, effective, limit,
-                                 read_chat=read_chat, read_mac=read_mac, clock=clock)
-        if calls is None:
+        if verified.proof_version == EQUIVALENT_PROOF_VERSION:
+            corroborated = _corroborate_delivery(verified, deadline,
+                                               read_chat=read_chat, read_mac=read_mac, clock=clock)
+        else:
+            calls = corroborate_once(binding, verified.correlation, deadline,
+                                     verified.effective_tools, limit, read_chat=read_chat,
+                                     read_mac=read_mac, clock=clock)
+            corroborated = None if calls is None else result_wire(binding, verified.correlation, calls)
+        if corroborated is None:
             return {"schema_version": "1", "status": "pending"}
         if before != _context(tasks, messages, sessions, task_id, attempt, clock()):
             raise EvidenceError("attempt changed during evidence collection")
-        if wire != result_wire(binding, request, calls):
+        if wire != corroborated:
             raise PolicyError("corroborated evidence differs from the attested result")
 
         @contextmanager

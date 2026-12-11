@@ -8,8 +8,10 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from mac_orchestrator.receipt_scope import HEX, attempt_scope, digest, observation, validate_calls
-from mac_orchestrator.result_contract import CompleteChatObservation, native_request_digest
+from mac_orchestrator.receipt_scope import attempt_scope, observation
+from mac_orchestrator.result_contract import (
+    CompleteChatObservation, native_request_digest, sealed_result_calls,
+)
 from mac_orchestrator.task import ALLOWED_TOOLS
 
 _ORIGIN = "https://chatgpt.com"
@@ -143,23 +145,11 @@ def compare_sealed_native_turn(conversation, binding, app_id, *, read_snapshot):
     snapshot = read_snapshot(scope)
     if snapshot is None:
         return None
-    receipts = observation(binding, [receipt for receipt, _ in snapshot])
-    if receipts is None:
-        raise OSError("Chat tool results have no corresponding sealed admissions")
     try:
-        chat_calls = validate_calls(report["calls"], ALLOWED_TOOLS, 500)
-        mac_calls = validate_calls(receipts["calls"], ALLOWED_TOOLS, 500)
-        chat_hashes = {receipt["call"]["call_id_sha256"]: digest(result)
-                       for receipt, result in outcomes}
+        calls = sealed_result_calls(binding, outcomes, snapshot, ALLOWED_TOOLS, 500)
     except (TypeError, ValueError, RecursionError) as exc:
-        raise OSError("Invalid complete D004 result evidence") from exc
-    mac_hashes = {receipt["call"]["call_id_sha256"]: sha for receipt, sha in snapshot}
-    if (chat_calls != mac_calls
-            or any(not isinstance(sha, str) or not HEX.fullmatch(sha) for sha in mac_hashes.values())
-            or chat_hashes != mac_hashes):
-        raise OSError("Native result objects differ from sealed D004 admissions")
-    return {"schema_version": "1", "scope": scope,
-            "calls": [dict(chat_calls[key], result_sha256=chat_hashes[key]) for key in sorted(chat_calls)]}
+        raise OSError("Native result objects differ from sealed D004 admissions") from exc
+    return {"schema_version": "1", "scope": scope, "calls": calls}
 
 
 def _inspect_native_turn(conversation, binding, app_id, *, require_complete=False):

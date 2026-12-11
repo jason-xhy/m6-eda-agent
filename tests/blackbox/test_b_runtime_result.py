@@ -30,13 +30,13 @@ def iso(stamp):
     return datetime.fromtimestamp(stamp, timezone.utc).isoformat()
 
 
-def observation(task_id):
+def observation(task_id, *, limit=1):
     raw = json.dumps({
         "schema_version": "1", "task_id": task_id, "title": "Fixture",
         "session_backend": "chatgpt_ui", "mode": "read_only",
         "repository": "jason-xhy/m6-eda-agent", "branch": "main",
         "objective": "Read synthetic API documentation.", "acceptance_criteria": ["Record evidence"],
-        "allowed_tools": ["companion.eda.doc_api"], "max_runtime_minutes": 1, "max_tool_calls": 1,
+        "allowed_tools": ["companion.eda.doc_api"], "max_runtime_minutes": 1, "max_tool_calls": limit,
         "created_at": iso(990), "expires_at": iso(1200), "requested_by_commit": "a" * 40,
     }).encode()
     task, digest = parse_cloud_task(raw, now=datetime.fromtimestamp(1000, timezone.utc))

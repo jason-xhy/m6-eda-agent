@@ -501,7 +501,7 @@ disabled by default and does not send a message or read browser credentials.
 The capture checks the bound session, exact bootstrap prompt, completed and
 unpaginated turn, and native tool author, exchange and parent request. It
 looks only at the Companion tool result envelope for the scoped receipt.
-In the current collector, extra tool requests and results block collection
+On the native proof path, extra tool requests and results block collection
 even when the Companion receipt matches the Mac ledger. `corroborate_once`
 runs the pair checks without task or
 outbox writes for a historical diagnostic replay. The ChatGPT conversation
@@ -545,10 +545,43 @@ extra native tool record in the existing isolated conversation.
 Qualify this route under Section 11. Existing product evidence corroborates a
 Companion invocation, but it does not establish protected-resource isolation,
 task-specific authorization, call-budget enforcement, cancellation at the
-operation boundary, or complete result provenance. The current sender stays
-disabled and the current collector continues to reject extra tool records
-until an implementation and independent evidence satisfy the revised contract.
-This route decision does not change F003 or attest to independent acceptance.
+operation boundary, or complete result provenance. The ordinary Chat sender
+stays disabled. F003 remains incomplete and formal F004/F005 remain blocked.
+
+### Offline equivalent evidence contract
+
+The collector accepts proof v2 with result schema v3 on the existing native
+route. A local composition explicitly selects proof v3 for result schema v4.
+The equivalent path uses two injected, read-only sources:
+
+- An independent complete delivery observation supplies the exact posted prompt
+  digest, bound conversation, task and attempt, bootstrap delivery binding,
+  a unique trusted delivery identifier digest, complete result objects with
+  their receipts, and the identifiers of all additional operations. The
+  expected binding passed to the reader serves only as a lookup key.
+- A's sealed snapshot reader takes the task attempt scope and returns terminal
+  receipt and canonical result object digest pairs for the entire admission
+  set. An open or draining snapshot is pending. The collector requires one or
+  more corroborated calls and rejects an inconsistent or incomplete result set.
+
+The independent proof verifier authenticates the binding, permitted tools,
+budget and controls applicable before protected work, including route isolation,
+operation limits and cancellation. Its post-run claims authenticate the
+delivery identifier and the SHA-256 of the exact v4 result bytes. They also
+authenticate the digest of the sorted additional-operation identifiers whose
+isolation was established and attest that the exact result is independent of
+those operations. The verifier must establish the meaning and origin of those
+claims from independent evidence. Uncertain delivery, isolation or dependency
+evidence leaves the result held.
+
+The collector compares the full receipt set and hashes each complete observed
+object to match A's sealed digests. It saves canonical result bytes and opaque
+proof under the existing attempt fence. The v4 result contains the delivery
+identifier digest, binding and sanitized calls with full object digests.
+Recollection of a saved result and every enabled publication attempt verify
+those exact bytes under current trust. They neither reopen the evidence readers
+nor replace an existing remote result. The equivalent path has only synthetic
+providers in tests.
 
 The offline regression suite exercises the public collect and publish
 entry points with disposable SQLite, authenticated synthetic proofs and
@@ -560,7 +593,8 @@ and when it already holds identical bytes. Run them with the following command.
 ```sh
 TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" python3 -B -m unittest -v \
   tests.blackbox.test_b_runtime_result tests.test_mac_orchestrator_result_evidence \
-  tests.test_mac_orchestrator_chat_native tests.test_mac_orchestrator_d004_adapters
+  tests.test_mac_orchestrator_chat_native tests.test_mac_orchestrator_d004_adapters \
+  tests.blackbox.test_d004_equivalent_result tests.test_mac_orchestrator_equivalent_policy
 ```
 
 For local regression runs, start unittest with a canonical temporary root.
