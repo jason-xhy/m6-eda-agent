@@ -18,6 +18,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from factory_core.evaluation import TEST_SUITES as _TEST_SUITES
+from factory_core.evaluation import both_passed as _both_passed
+from factory_core.evaluation import iteration_reports
+
 from mac_companion.ci_evidence import EvidenceError, Policy, verify_run
 from mac_companion.f006_supervisor_checkpoint import OwnedLedger
 from mac_companion.f006_supervisor_projection import commit_identity
@@ -26,10 +30,7 @@ _TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}$")
 _PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,79}$")
 _ACTOR_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]{1,127}$")
 _CAPABILITY = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
-_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_RUN_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{2,159}$")
-_TEST_SUITES = ("blackbox", "whitebox")
 _TASK_KINDS = {"engineering", "research", "maintenance", "integration", "validation"}
 _TERMINAL = {"completed", "failed", "cancelled", "blocked"}
 _STATES = {
@@ -622,41 +623,10 @@ def save_checkpoint(path: Path | OwnedLedger, *, task_id: str, builder_id: str,
 
 
 def _iteration_reports(evidence: dict, attempt: int, *, candidate: str | None = None) -> dict:
-    """Validate metadata only. A trusted runner must verify report bytes and provenance."""
-    tests = evidence.get("iteration_tests") if isinstance(evidence, dict) else None
-    if not isinstance(tests, dict) or set(tests) != {"attempt", "candidate_commit", *_TEST_SUITES}:
-        raise SupervisorError("both blackbox and whitebox iteration reports required")
-    if type(tests["attempt"]) is not int or tests["attempt"] != attempt:
-        raise SupervisorError("test evidence belongs to a different attempt")
-    commit = tests["candidate_commit"]
-    if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
-        raise SupervisorError("invalid candidate commit")
-    if candidate is not None and candidate != commit:
-        raise SupervisorError("evaluation candidate does not match submission")
-    refs = set()
-    for suite in _TEST_SUITES:
-        report = tests[suite]
-        if (not isinstance(report, dict) or
-                set(report) != {"status", "run_ref", "report_sha256", "passed", "failed", "skipped"}):
-            raise SupervisorError("invalid iteration test report")
-        status = report["status"]
-        if status not in ("passed", "failed", "blocked"):
-            raise SupervisorError("invalid iteration test status")
-        ref, digest = report["run_ref"], report["report_sha256"]
-        if (not isinstance(ref, str) or not _RUN_REF.fullmatch(ref)
-                or not isinstance(digest, str) or not _SHA256.fullmatch(digest)):
-            raise SupervisorError("invalid test run reference or report digest")
-        if ref in refs:
-            raise SupervisorError("blackbox and whitebox require distinct run references")
-        refs.add(ref)
-        if any(type(report[key]) is not int or not 0 <= report[key] <= 1_000_000
-               for key in ("passed", "failed", "skipped")):
-            raise SupervisorError("invalid iteration test counts")
-        if status == "passed" and (report["passed"] == 0 or report["failed"] != 0):
-            raise SupervisorError("passing report must contain executed passing tests and no failures")
-        if status == "failed" and report["failed"] == 0:
-            raise SupervisorError("failed report must contain failed tests")
-    return tests
+    try:
+        return iteration_reports(evidence, attempt, candidate=candidate)
+    except ValueError as exc:
+        raise SupervisorError(str(exc)) from exc
 
 
 def _store_test_runs(db, task_id: str, attempt: int, role: str, reports: dict) -> None:
@@ -670,10 +640,6 @@ def _store_test_runs(db, task_id: str, attempt: int, role: str, reports: dict) -
                VALUES (?, ?, ?, ?, ?)""",
             (task_id, attempt, role, suite, ref),
         )
-
-
-def _both_passed(reports: dict) -> bool:
-    return all(reports[suite]["status"] == "passed" for suite in _TEST_SUITES)
 
 
 def submit_for_evaluation(path: Path | OwnedLedger, *, task_id: str, builder_id: str,
