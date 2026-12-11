@@ -12,13 +12,14 @@ def report(lines=90, branches=80):
 
 
 class CoverageGateTests(unittest.TestCase):
-    def test_evaluation_target_is_required(self):
-        path = "factory_core/evaluation.py"
-        self.assertIn(path, TARGETS)
-        value = report()
-        del value["files"][path]
-        with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, path):
-            check(value)
+    def test_core_contract_targets_are_required(self):
+        for path in ("factory_core/evaluation.py", "factory_core/task.py"):
+            with self.subTest(path=path):
+                self.assertIn(path, TARGETS)
+                value = report()
+                del value["files"][path]
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, path):
+                    check(value)
 
     def test_visual_observer_is_an_explicit_coverage_target(self):
         self.assertIn("mac_orchestrator/visual_observer.py", TARGETS)
