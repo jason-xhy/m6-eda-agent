@@ -10,7 +10,7 @@ import tempfile
 from typing import Protocol
 import uuid
 
-from .envelope import ID, InvalidEvent, Registration, canonical, digest, matches, validate
+from .envelope import ID, InvalidEvent, Registration, canonical, decode, digest, matches, validate
 
 
 class Unavailable(Exception):
@@ -76,12 +76,12 @@ CREATE TABLE IF NOT EXISTS events (
 _APPLICATION_ID = 0x46303036
 
 
-def _journal_path(path):
+def _journal_path(path, *, read_only=False):
     path = path.parent.resolve(strict=True) / path.name
     directory = path.parent.stat()
     if directory.st_uid != os.geteuid() or stat.S_IMODE(directory.st_mode) & 0o077:
         raise Unavailable("denied")
-    if not os.path.lexists(path):
+    if not read_only and not os.path.lexists(path):
         fd, name = tempfile.mkstemp(prefix=".f006-", dir=path.parent)
         os.close(fd)
         staging = Path(name)
@@ -111,7 +111,69 @@ def _journal_path(path):
         if (not stat.S_ISREG(sidecar.st_mode) or sidecar.st_nlink != 1
                 or sidecar.st_uid != os.geteuid()):
             raise Unavailable("denied")
-    return path.as_uri() + "?mode=rw"
+    return path.as_uri() + ("?mode=ro" if read_only else "?mode=rw")
+
+
+@dataclass(frozen=True)
+class Original:
+    sequence: int
+    envelope: bytes
+    sha256: str
+
+
+@dataclass(frozen=True)
+class RepairGrant:
+    complete_stream: bool
+    registered_scopes: frozenset[str]
+    granted_scopes: frozenset[str]
+
+
+class RepairAuthority(Protocol):
+    def current_grant(self, principal: str, stream: str) -> RepairGrant | None:
+        """Resolve the registered stream and principal grants from the trusted registry."""
+
+
+def read_originals(path: Path, authority: RepairAuthority, principal: str,
+                   stream: str, first: int, last: int) -> tuple[Original, ...]:
+    """Read a complete inclusive range from the owner's retained journal."""
+    grant = authority.current_grant(principal, stream)
+    if (grant is None or grant.complete_stream is not True or not grant.registered_scopes
+            or not grant.registered_scopes <= grant.granted_scopes):
+        raise Unavailable("denied")
+    if (type(first) is not int or type(last) is not int
+            or not 1 <= first <= last <= (1 << 63) - 1 or last - first >= 100):
+        raise Unavailable("unsupported")
+    try:
+        with closing(sqlite3.connect(_journal_path(path, read_only=True),
+                                     uri=True, timeout=1)) as db:
+            db.execute("PRAGMA query_only=ON")
+            rows = db.execute("""
+                SELECT sequence, envelope, envelope_sha256, project FROM events
+                WHERE stream=? AND sequence BETWEEN ? AND ? ORDER BY sequence
+            """, (stream, first, last)).fetchall()
+    except FileNotFoundError:
+        raise Unavailable("missing") from None
+    except (OSError, sqlite3.Error):
+        raise Unavailable("corrupt") from None
+    if len(rows) != last - first + 1:
+        raise Unavailable("missing")
+    originals = []
+    for sequence, raw, expected, project in rows:
+        if project not in grant.registered_scopes:
+            raise Unavailable("denied")
+        if not isinstance(raw, bytes) or digest(raw) != expected:
+            raise Unavailable("conflict")
+        try:
+            envelope = decode(raw)
+            if (not isinstance(envelope, dict) or canonical(envelope) != raw
+                    or envelope.get("source_stream_id") != stream
+                    or envelope.get("source_sequence") != sequence
+                    or envelope.get("project_id") != project):
+                raise Unavailable("conflict")
+        except InvalidEvent:
+            raise Unavailable("conflict") from None
+        originals.append(Original(sequence, raw, expected))
+    return tuple(originals)
 
 
 def collect(path: Path, registration: Registration, source: Source, *,

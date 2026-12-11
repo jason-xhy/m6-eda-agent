@@ -97,6 +97,16 @@ def _connect(path: Path) -> sqlite3.Connection:
             created_at REAL NOT NULL,
             updated_at REAL NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS export_stages (
+            position INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            attempt INTEGER NOT NULL,
+            candidate_commit TEXT,
+            occurred_at REAL NOT NULL,
+            previous_stage TEXT NOT NULL,
+            stage TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS dependencies (
             task_id TEXT NOT NULL REFERENCES tasks(task_id),
             depends_on TEXT NOT NULL REFERENCES tasks(task_id),

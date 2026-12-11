@@ -1,7 +1,7 @@
 """Version 1 projections over the source owners' committed local data."""
 
 from contextlib import closing
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import json
 import os
@@ -63,6 +63,8 @@ class SqliteSource:
     project: str
     device: str
     stream: str
+    checkpoint: str | None = None
+    stages_only: bool = False
 
     def validate_destination(self, destination):
         if destination.resolve().parent == self.path.resolve().parent:
@@ -101,12 +103,16 @@ class SqliteSource:
                        LEFT JOIN delivery_projects AS binding ON binding.message_id=source.message_id"""
         elif self.system != "F003":
             raise Unavailable("unsupported")
+        if self.stages_only and (self.system != "F003" or not matches(_HEX, self.checkpoint)):
+            raise Unavailable("denied")
         try:
             path = self.path.resolve(strict=True)
             original = path.stat()
             identity = original.st_dev, original.st_ino
             cursor_scope = digest(canonical([self.system, self.project, self.device,
                                              self.stream, *identity]))
+            if self.stages_only:
+                cursor_scope = digest(canonical([cursor_scope, "stage-v1"]))
             previous = 0
             if cursor is not None:
                 parts = cursor.split(":")
@@ -114,18 +120,23 @@ class SqliteSource:
                         or not re.fullmatch(r"[0-9]{1,19}", parts[2])
                         or int(parts[2]) > (1 << 63) - 1):
                     raise Unavailable("conflict")
-                if parts[1] == "next":
+                if parts[1] == "next" or self.stages_only:
                     previous = int(parts[2])
             with closing(_readonly(path, confined=confined)) as db:
                 db.execute("BEGIN")
+                if self.checkpoint is not None:
+                    from mac_companion.f006_supervisor_owner import projection_checkpoint
+                    if (self.system != "F003" or not matches(_HEX, self.checkpoint)
+                            or projection_checkpoint(db) != self.checkpoint):
+                        raise Unavailable("conflict")
                 if self.system == "F003":
-                    query = self._supervisor_query(db)
+                    query = self._stage_query() if self.stages_only else self._supervisor_query(db)
                 rows = db.execute(
                     f"{query} WHERE source.rowid > ? ORDER BY source.rowid LIMIT ?",
                     (previous, limit + 1),
                 ).fetchall()
                 records = tuple(record for row in rows[:limit]
-                                if (record := self._project(scope, row[1:])) is not None)
+                                if (record := self._project(scope, row[1:], row[0])) is not None)
                 current = path.stat()
                 if identity != (current.st_dev, current.st_ino) or path != self.path.resolve():
                     raise Unavailable("conflict")
@@ -144,6 +155,11 @@ class SqliteSource:
         return Page(records, f"{cursor_scope}:{boundary}:{last}", end)
 
     @staticmethod
+    def _stage_query():
+        return """SELECT source.rowid, task_id, project_id, attempt, candidate_commit,
+                         occurred_at, previous_stage, stage FROM export_stages AS source"""
+
+    @staticmethod
     def _supervisor_query(db):
         columns = """SELECT source.rowid, source.task_id, source.project_id,
                             source.status, source.attempt_count, source.updated_at"""
@@ -153,7 +169,18 @@ class SqliteSource:
                 ON submission.task_id=source.task_id AND submission.attempt=source.attempt_count"""
         return columns + ", NULL FROM tasks AS source"
 
-    def _project(self, scope, row):
+    def _project(self, scope, row, position):
+        if self.stages_only:
+            task, project, attempt, candidate, occurred_at, previous, stage = row
+            task = opaque_source_id(self.system, task)
+            if project != scope.project or task not in scope.task_ids:
+                return None
+            if previous not in scope.stages or stage not in scope.stages:
+                raise Unavailable("denied")
+            key = digest(canonical(["stage", position]))
+            return Observation(key, "task.stage_changed", _utc(occurred_at),
+                               {"previous_stage": previous, "stage": stage}, task_id=task,
+                               attempt=attempt, candidate_commit=candidate)
         if self.system == "F003":
             task, project, state, attempt, updated, candidate = row
             task = opaque_source_id(self.system, task)
@@ -174,6 +201,26 @@ _HEX = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)
+class F003Source:
+    """Compose the owner projection with a current independent checkpoint."""
+
+    source: SqliteSource
+    current_checkpoint: Callable[[], str | None]
+
+    def validate_destination(self, destination):
+        self.source.validate_destination(destination)
+
+    def read_page(self, scope, cursor, limit):
+        checkpoint = self.current_checkpoint()
+        if self.source.system != "F003" or not matches(_HEX, checkpoint):
+            raise Unavailable("denied")
+        page = replace(self.source, checkpoint=checkpoint).read_page(scope, cursor, limit)
+        if self.current_checkpoint() != checkpoint:
+            raise Unavailable("conflict")
+        return page
+
+
+@dataclass(frozen=True)
 class WatchdogSource:
     directory: Path
     device: str
@@ -183,6 +230,7 @@ class WatchdogSource:
     epoch: int
     publisher: str
     verify_manifest: Callable[[bytes], bool]
+    members: frozenset[str] | None = None
 
     def validate_destination(self, destination):
         if destination.resolve().is_relative_to(self.directory.resolve()):
@@ -200,8 +248,13 @@ class WatchdogSource:
             identity = {"device": self.device, "stream": self.stream, "project": self.project,
                         "session": self.session, "epoch": self.epoch, "version": "2",
                         "publisher": self.publisher}
-            if (not shape(manifest, identity.keys() | {"scan"}) or not number(manifest["epoch"])
-                    or any(manifest[key] != value for key, value in identity.items())):
+            expected_manifest = dict(identity)
+            if self.members is not None:
+                if not scope.worker_ids <= self.members:
+                    raise Unavailable("denied")
+                expected_manifest["members"] = sorted(self.members)
+            if (not shape(manifest, expected_manifest.keys() | {"scan"}) or not number(manifest["epoch"])
+                    or any(manifest[key] != value for key, value in expected_manifest.items())):
                 raise Unavailable("conflict")
             scan = manifest["scan"]
             if scan is None:
@@ -234,8 +287,7 @@ class WatchdogSource:
     def read_page(self, scope, cursor, limit):
         snapshot = self.read_snapshot(scope)
         if snapshot is None:
-            if cursor is not None:
-                raise Unavailable("conflict")
+            self._check_position(cursor, 0, "")
             return None
         workers = snapshot["workers"]
         if not isinstance(workers, list):
@@ -247,8 +299,10 @@ class WatchdogSource:
             worker_id = worker["worker_id"]
             if not matches(ID, worker_id):
                 raise Unavailable("corrupt")
+            if self.members is not None and worker_id not in self.members:
+                raise Unavailable("denied")
             if worker_id in scope.worker_ids:
-                key = digest(canonical([self.session, snapshot["generation"], worker_id]))
+                key = digest(canonical([self.device, self.session, snapshot["generation"], worker_id]))
                 records.append(Observation(key, "worker.observed", snapshot["scan_at"], worker))
         records.sort(key=lambda record: record.key)
         if len(records) > limit or len({record.key for record in records}) != len(records):
@@ -256,14 +310,22 @@ class WatchdogSource:
         generation = snapshot["generation"]
         fingerprint = digest(canonical([snapshot["scan_at"], [record.projection() for record in records]]))
         next_cursor = f"{self.session}:{self.epoch}:{generation}:{fingerprint}"
-        if cursor is not None:
-            parts = cursor.split(":")
-            if len(parts) != 4 or not re.fullmatch(r"[0-9]{1,16}", parts[2]):
-                raise Unavailable("corrupt")
-            session, epoch, previous, previous_fingerprint = parts
-            if (session != self.session or epoch != str(self.epoch) or generation < int(previous)
-                    or (generation == int(previous) and fingerprint != previous_fingerprint)):
-                raise Unavailable("conflict")
-            if cursor == next_cursor:
-                return Page((), cursor, True)
+        self._check_position(cursor, generation, fingerprint)
+        if cursor == next_cursor:
+            return Page((), cursor, True)
         return Page(tuple(records), next_cursor, True)
+
+    def _check_position(self, cursor, generation, fingerprint):
+        if cursor is None:
+            return
+        parts = cursor.split(":")
+        if len(parts) != 4 or any(not re.fullmatch(r"[0-9]{1,16}", part) for part in parts[1:3]):
+            raise Unavailable("corrupt")
+        session, epoch, previous, previous_fingerprint = parts
+        if session != self.session:
+            if self.members is None or self.epoch <= int(epoch):
+                raise Unavailable("conflict")
+            return
+        if (self.epoch != int(epoch) or generation < int(previous)
+                or (generation == int(previous) and fingerprint != previous_fingerprint)):
+            raise Unavailable("conflict")

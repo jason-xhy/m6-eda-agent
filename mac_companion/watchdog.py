@@ -22,7 +22,7 @@ from mac_companion.supervisor import recover_expired_tasks, runtime_summary
 
 def tick(supervisor_db: Path, delivery_db: Path, status_path: Path, *,
          now: float | None = None, heartbeat_timeout: int = 180,
-         progress_timeout: int = 900) -> dict:
+         progress_timeout: int = 900, publish_v2=None) -> dict:
     stamp = time.time() if now is None else now
     if type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0:
         raise ValueError("invalid watchdog timestamp")
@@ -53,6 +53,8 @@ def tick(supervisor_db: Path, delivery_db: Path, status_path: Path, *,
         "automatic_replay": False,
     }
     _atomic_json(status_path, snapshot)
+    if publish_v2 is not None:
+        publish_v2(snapshot)
     return snapshot
 
 
