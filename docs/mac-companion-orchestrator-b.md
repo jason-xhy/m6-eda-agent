@@ -617,6 +617,14 @@ reports an unavailable outcome when the endpoint cannot provide a receipt.
 Ordinary Companion startup retains its existing read-only tools. A D004
 listener requires an explicit endpoint and exposes only the guarded tools.
 
+For synthetic runs, A's test driver can start
+`python -m mac_companion.d004_offline_launcher SCOPE EXECUTION_FD [EXECUTION_FD ...]`
+with the connected ends of Unix stream socket pairs inherited by the child.
+A serves each peer with the synthetic fixture executor. The launcher passes
+the fixed attempt scope and one-shot channels to the guarded Companion entry
+point and binds `127.0.0.1` on an OS-assigned port. The launcher accepts no
+database location. This entry point is for disposable offline runs.
+
 The equivalent-result black-box suite uses the MCP SDK in-memory transport and
 the synthetic A socket-pair executor. It drives B's dispatch and collection
 against disposable stores, reads the fixture receiver's result independently

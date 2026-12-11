@@ -106,7 +106,8 @@ def create_server(guard: ExecutionGuard | None = None, *,
 mcp = create_server()
 
 
-def main(argv: list[str] | None = None, *, execute_d004: D004Executor | None = None) -> None:
+def main(argv: list[str] | None = None, *, execute_d004: D004Executor | None = None,
+         port: int = 8765) -> None:
     """Start ordinary Companion or a D004 listener composed by trusted local code."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--d004", action="store_true", help="Require a supplied A execution endpoint.")
@@ -127,7 +128,7 @@ def main(argv: list[str] | None = None, *, execute_d004: D004Executor | None = N
     server.run(
         transport="streamable-http",
         host="127.0.0.1",
-        port=8765,
+        port=port,
         streamable_http_path="/mcp",
         stateless_http=True,
         json_response=True,
