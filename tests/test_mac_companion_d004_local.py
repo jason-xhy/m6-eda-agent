@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from d004_contract.receipt_scope import attempt_scope, digest
 from mac_companion.d004_execution import ExecutionDenied
-from mac_companion.d004_local import claim_local_task, invoke_local, register_local_task
+from mac_companion.d004_local import claim_local_task, evaluate_local_task, invoke_local, register_local_task
 from mac_companion.d004_owner import D004AttemptOwner
 from mac_companion.d004_receipts import seal_scope
 from mac_companion import supervisor as s
@@ -96,7 +96,7 @@ class LocalTaskTests(unittest.TestCase):
             "missing-review": "Evaluator result reference is required",
             "wrong-binding": "Evaluator result reference binding mismatch",
             "wrong-digest": "Evaluator result digest differs",
-            "missing-store": "trusted result store is required",
+            "missing-reader": "trusted result reader is required",
             "no-ci": "requires verified CI evidence",
             "negative": None,
         }
@@ -148,17 +148,19 @@ class LocalTaskTests(unittest.TestCase):
                     body.write_bytes(body.read_bytes() + b" ")
                 kwargs = dict(task_id=task, evaluator_id="reviewer", evaluator_workspace_id="review",
                               verdict="rejected" if case == "negative" else "passed",
-                              evidence=review, now=1003,
-                              trusted_result_store=None if case == "missing-store" else store)
+                              evidence=review, now=1003)
                 if error:
                     with self.assertRaisesRegex(s.SupervisorError, error):
-                        s.evaluate_task(self.ledger, **kwargs)
+                        if case == "missing-reader":
+                            s.evaluate_task(self.ledger, **kwargs)
+                        else:
+                            evaluate_local_task(self.ledger, store, **kwargs)
                     self.assertEqual(get_task(self.ledger, task)["status"], "awaiting_evaluation")
                     self.assertNotIn("evaluated", [event["event_type"]
                                                    for event in s.task_events(self.ledger, task)])
                     dependent_status = "queued"
                 else:
-                    result = s.evaluate_task(self.ledger, **kwargs)
+                    result = evaluate_local_task(self.ledger, store, **kwargs)
                     self.assertEqual(result["status"], "failed" if case == "negative" else "completed")
                     dependent_status = "blocked" if case == "negative" else "ready"
                 self.assertEqual(get_task(self.ledger, "DEPENDENT-001")["status"], dependent_status)

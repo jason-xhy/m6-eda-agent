@@ -1,4 +1,5 @@
 """White-box negative paths for F004 per-attempt evidence binding."""
+import hashlib
 import sqlite3
 import tempfile
 import unittest
@@ -159,6 +160,30 @@ class IterationGateTests(unittest.TestCase):
         with self.assertRaisesRegex(s.SupervisorError, "verified CI evidence"):
             self.review(altered)
         self.assertEqual(self.review(reports(role="eval"))["status"], "completed")
+
+    def test_pass_uses_injected_result_reader_and_checks_returned_bytes(self):
+        body = b"fixture from a non-D004 result backend"
+        binding = dict(project_id="demo", task_id="ITER-001", attempt=1, candidate="a" * 40)
+        reference = dict(binding, result_sha256=hashlib.sha256(body).hexdigest())
+        builder = dict(reports(), actual_tool_result=reference)
+        review = dict(reports(role="eval"), actual_tool_result=reference)
+        self.submit(builder)
+        self.verify_fixture(evidence=builder)
+        self.verify_fixture(role="evaluator", evidence=review)
+        kwargs = dict(task_id="ITER-001", evaluator_id="evaluator-a", evaluator_workspace_id="eval-wt",
+                      evidence=review, verdict="passed", now=106)
+        with self.assertRaisesRegex(s.SupervisorError, "must return bytes"):
+            s.evaluate_task(self.db, **kwargs, trusted_result_reader=lambda _: "not bytes")
+        self.assertEqual(self.state(), "awaiting_evaluation")
+        with self.assertRaisesRegex(s.SupervisorError, "Builder result digest differs"):
+            s.evaluate_task(self.db, **kwargs, trusted_result_reader=lambda _: b"different bytes")
+        self.assertEqual(self.state(), "awaiting_evaluation")
+
+        def read(actual):
+            self.assertEqual(actual._asdict(), binding)
+            return body
+
+        self.assertEqual(s.evaluate_task(self.db, **kwargs, trusted_result_reader=read)["status"], "completed")
 
     def test_unconfigured_policy_and_changed_pin_fail_closed(self):
         self.submit(reports())

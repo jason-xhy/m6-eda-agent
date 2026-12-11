@@ -13,6 +13,7 @@ import math
 import re
 import sqlite3
 import stat
+from collections.abc import Callable
 from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
@@ -776,9 +777,7 @@ def _require_verified_ci(db, task_id, attempt, commit, submission_digest,
             raise SupervisorError("verified CI repository differs from pinned policy")
 
 
-def _require_bound_result(path, binding, builder, evaluator, result_store):
-    from mac_companion.d004_local import read_local_result
-
+def _require_bound_result(binding, builder, evaluator, read_result):
     references = []
     for role, evidence in (("Builder", builder), ("Evaluator", evaluator)):
         reference = evidence.get("actual_tool_result")
@@ -791,14 +790,16 @@ def _require_bound_result(path, binding, builder, evaluator, result_store):
         if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
             raise SupervisorError(f"{role} result digest is invalid")
         references.append(digest)
-    if result_store is None:
-        raise SupervisorError("trusted result store is required")
+    if read_result is None:
+        raise SupervisorError("trusted result reader is required")
     try:
-        body = read_local_result(_storage_path(path), result_store, binding=binding)
+        body = read_result(binding)
     except FileNotFoundError as exc:
         raise SupervisorError("authoritative result body is missing") from exc
     except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
         raise SupervisorError(f"authoritative result could not be verified: {exc}") from exc
+    if not isinstance(body, bytes):
+        raise SupervisorError("trusted result reader must return bytes")
     digest = hashlib.sha256(body).hexdigest()
     if references[0] != digest:
         raise SupervisorError("Builder result digest differs from authoritative body")
@@ -809,8 +810,8 @@ def _require_bound_result(path, binding, builder, evaluator, result_store):
 def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                   evaluator_workspace_id: str, verdict: str,
                   evidence: dict[str, Any], now: float | None = None,
-                  trusted_result_store: Path | None = None) -> dict:
-    """Evaluate with an operator-supplied local store when the task binds a body."""
+                  trusted_result_reader: Callable[[ResultBinding], bytes] | None = None) -> dict:
+    """Evaluate with an operator-supplied reader when the task binds a body."""
     if (not isinstance(evaluator_id, str) or not _ACTOR_ID.fullmatch(evaluator_id)
             or not isinstance(evaluator_workspace_id, str) or not _ACTOR_ID.fullmatch(evaluator_workspace_id)):
         raise SupervisorError("invalid evaluator identity or workspace")
@@ -863,7 +864,7 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                 if ("actual_tool_result" in builder_evidence
                         or isinstance(payload, dict) and payload.get("require_actual_tool_result") is True):
                     binding = ResultBinding(project, task_id, attempts, candidate_commit)
-                    _require_bound_result(path, binding, builder_evidence, evidence, trusted_result_store)
+                    _require_bound_result(binding, builder_evidence, evidence, trusted_result_reader)
         db.execute(
             """INSERT INTO evaluations(task_id, evaluator_id, evaluator_workspace_id,
                verdict, evidence_json, evidence_sha256, created_at)

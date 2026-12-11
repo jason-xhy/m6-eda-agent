@@ -13,7 +13,7 @@ from mac_companion.d004_owner import D004AttemptOwner, LOCAL_BACKEND
 from mac_companion.d004_receipts import checked_path
 from mac_companion.d004_result_store import body_path, save_body
 from mac_companion.protocol import validate_operation
-from mac_companion.supervisor import claim_next, create_task, get_task
+from mac_companion.supervisor import claim_next, create_task, evaluate_task, get_task
 from mac_companion.tools import companion_health, run_readonly_operation
 
 
@@ -123,3 +123,13 @@ def read_local_result(tasks, result_store, *, binding: ResultBinding):
         raise ValueError("local D004 receipt has no bound result")
     path = body_path(result_store, scope, receipt["call"]["call_id_sha256"])
     return verify_result_body(binding, actual, path.read_bytes(), expected_sha256)
+
+
+def evaluate_local_task(tasks, result_store, *, task_id, evaluator_id,
+                        evaluator_workspace_id, verdict, evidence, now=None):
+    """Compose Supervisor evaluation with the operator's sealed local result store."""
+    return evaluate_task(
+        tasks, task_id=task_id, evaluator_id=evaluator_id,
+        evaluator_workspace_id=evaluator_workspace_id, verdict=verdict, evidence=evidence,
+        now=now, trusted_result_reader=lambda binding: read_local_result(tasks, result_store, binding=binding),
+    )
