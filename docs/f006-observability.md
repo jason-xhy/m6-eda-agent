@@ -42,9 +42,9 @@ The design reuses the following existing components; the listed limitations are 
 
 | Component | Existing responsibility | F006 integration boundary / current gap |
 |---|---|---|
-| F003 supervisor | Mac-local SQLite task backlog and lifecycle; task attempts, dependencies, approvals, leases, checkpoints, evidence and append-only event history with SHA-256 integrity checks. | Sole authority for task lifecycle. No cloud process may edit its database. A read-only local exporter/API is still to be designed and implemented. |
+| F003 supervisor | Mac-local SQLite task backlog and lifecycle; task attempts, dependencies, approvals, leases, checkpoints, evidence and append-only event history with SHA-256 integrity checks. | Sole authority for task lifecycle. No cloud process may edit its database. The read-only export interface in §4.4 is a requirement for a later phase. |
 | F002 delivery | Separate durable SQLite delivery ledger; pending, sending, delivered, retry_wait, failed and unknown states; ambiguous sends are reconciled rather than blindly resent. | Sole authority for delivery state. It is not the task lifecycle and must not be collapsed into it. A read-only projection is still required. |
-| Watchdog | Foreground local scan loop; observes F003/F002 leases and worker phases; writes a sanitized atomic snapshot. It does not kill/restart processes or replay tasks. | Worker freshness and task progress are separate observations. The current snapshot is not a distributed lease or proof of remote acknowledgement. |
+| Watchdog | Foreground local scan loop; observes F003/F002 leases and worker phases; writes a sanitized atomic snapshot. Its tick also runs expiry recovery in F003 and F002. It does not kill/restart processes or replay tasks. | Worker freshness and task progress are separate observations. The current snapshot is not a distributed lease or proof of remote acknowledgement. |
 | status_sync | Publishes the sanitized local watchdog snapshot to the fixed private control-repository path `status/mac-runtime.json`; validates schema and identity, rejects stale/conflicting updates, and reads back the written bytes. Can be run once or as an explicitly started foreground loop. | Interim snapshot transport only. It is not a general event stream, query API, dashboard backend, or two-way database. Cloud must never overwrite the Mac-owned status file. |
 | Daemon A / B | A has a bounded allowlisted local executor and inbox poller. B has task intake/dispatch preparation and UI-session orchestration work in progress. | A/B observations must be source-labelled. B's intake/polling phase is not proof that a ChatGPT UI message was sent or acknowledged. |
 | GitHub Actions / F004 | Separate black-box and white-box CI jobs emit report artifacts; a read-only verifier can validate runs/artifacts against a locally pinned workflow. | CI run/job/artifact metadata is evidence, not proof of Evaluator identity or isolation. Builder and Evaluator evidence must remain distinct. |
@@ -97,7 +97,8 @@ The diagram is logical, not a claim that these collectors, APIs, or services alr
 | Cloud mirror publication | Mac status publisher | Publish sanitized data only; cloud cannot author or edit the source snapshot. |
 | CI run, job and artifact facts | GitHub Actions | Fetch/read and retain source URLs/IDs/digests. |
 | Verified CI evidence envelope | Trusted local F004 verifier under a reviewer-pinned workflow policy | Display as verified only when verification receipt is available. |
-| F005 architecture review and Evaluator verdict | Independent reviewer/Evaluator | Display the role, candidate, attempt, report and verification state; never infer. |
+| Builder contract checks and F005 self-review | Builder | Bind Builder evidence to the candidate and attempt and label it Builder. |
+| Independent contract checks, F005 review and Evaluator verdict | Independent Evaluator | Bind separately authored evidence to the same candidate and attempt and show provenance and verification state. |
 | Dashboard current-state projection | F006 projection service | Derived, rebuildable read model; never an authority for execution. |
 | Dotmail messages | Dotmail/Dot interaction | Optional human-facing notification/summarization only; not a machine event source or transport. |
 
@@ -120,6 +121,80 @@ Keep the broader layers separate:
 - **Project Applications:** project-specific stage labels, milestones, metadata and acceptance gates.
 
 Core must not import EDA, EasyEDA, macOS GUI, GitHub SDK, Dotmail or a particular hosting vendor. Adapters depend on stable versioned contracts. Project-specific names and milestones are data/configuration, not branches in Core logic.
+
+### 4.4 Read-only source interface (proposed)
+
+Source-owner adapters expose `read_page(scope, cursor, limit)` for F003 and F002 and
+`read_snapshot(scope)` for Watchdog. Scope is an authorized project/stream, the
+cursor is an opaque source-owned continuation bound to that scope and stream,
+and the limit is a positive row bound capped at 100. A page returns projected
+records and the cursor through the last scanned source position, including
+positions filtered by policy, with an explicit end-of-page indication. Snapshot
+returns the latest committed observation for the registered source session.
+Each operation returns data (including a valid empty result), `unobserved`
+(no committed observation in a healthy source), or `unavailable` with a bounded
+error category (missing, busy, denied, corrupt or unsupported source). Failed
+reads carry no new cursor or counts. A successful empty page is distinct from
+an absent database. Adapter results are source-specific data, not authority to
+write, recover or trigger a producer.
+
+F003 and F002 must use their own versioned read projections with consistent
+read transactions, explicit columns and SQLite URI `mode=ro`. Use query-only
+connections and read-only filesystem access to the source directory and files.
+Keep WAL semantics for live sources. If the database or its sidecars cannot be
+read without creating or changing source files, return unavailable. Never use
+`immutable=1` on a live database, or retry with a writable connection. Source
+schema details stay inside source-owner adapters. Existing supervisor
+`get_task`, `list_tasks`, `task_events`, `runtime_summary` and delivery
+`get_delivery`, `delivery_summary` use write-capable connection setup and
+are out of bounds. Watchdog reads use the committed publication described
+below and validate its bytes and source identity. Do not call
+`watchdog.tick`, recovery, snapshot regeneration or status publication on read.
+
+Keep legacy Watchdog v1 on `runtime-status.json` and its existing
+`status/mac-runtime.json` mirror with the exact v1 fields and existing
+publisher. Publish the F006 Watchdog v2 manifest and snapshots separately,
+under the Watchdog owner's private state directory. The legacy synchronizer
+continues consuming v1 on both paths during coexistence. F006 reads v2 only
+for current observations. Legacy snapshots have no session proof and may
+appear as authorized history. Any retirement of the v1 paths requires a
+separate consumer migration.
+
+The Watchdog owner publishes a durable authenticated manifest binding
+device, publication identity, allowed scopes, a new session ID on each
+restart, and a strictly increasing session epoch for that device/source.
+The manifest has an explicit no-scan marker at session start. For each
+committed scan it names the positive scan generation, the immutable v2
+snapshot and its digest. Stage the complete snapshot before atomically
+replacing the manifest. Only the replacement commits the scan. Keep the
+named snapshot readable to readers of that manifest, or fail the read
+without changing their cursor. Each snapshot binds the same device, session
+and generation and contains the source scan time and scope-bound data.
+
+Read one committed manifest and verify its authorization and identity.
+A valid no-scan marker yields unobserved even when no snapshot file exists,
+an earlier session's file remains, or an uncommitted file has been staged.
+Missing, corrupt or denied manifest reads are unavailable. Under a committed
+scan reference, missing, corrupt, denied or mismatched bytes are unavailable.
+A failure contributes no new observation or cursor. For each authorized
+export stream, use
+(device, session, generation, projected record key) as the observation
+identity and compare canonical source projection bytes before assigning any
+adapter timestamps. Equal bytes under that identity are a replay. Differing
+bytes under that identity or a generation rollback within a session are source
+conflicts and must preserve the last good observation and cursor.
+
+Legacy counts cover the device's backing stores as a whole. Display them only
+in an explicitly authorized device-wide view. A project view requires
+owner-projected project counts and worker membership validated for that
+project. Withhold totals or records lacking that scope binding.
+
+Source sequence in §6 is an export stream counter, independent of a source
+cursor. It starts at 1 for each registered stream. Persist the validated
+event(s), allocated sequence(s) and next cursor in one F006-owned transaction.
+Policy-filtered inputs consume no export sequence. A failed read or failed
+transaction leaves the cursor and sequence allocation unchanged. A repeat of
+the same committed Watchdog observation does not allocate another event.
 
 ## 5. Canonical state model
 
@@ -158,7 +233,7 @@ Stage is a separate, project-configurable dimension, e.g. `requirements`, `desig
 
 Represent observation freshness separately from reported phase.
 
-- Canonical freshness: `fresh`, `stale`, `unobserved`; preserve the source's raw freshness value (the current mirror uses values such as `recent` and `unknown`) alongside the normalized value.
+- Canonical freshness: `fresh`, `stale`, `unobserved`, `unavailable` (see §7); preserve the source's raw freshness value (the current mirror uses values such as `recent` and `unknown`) alongside the normalized value.
 - Phase: source-reported values such as `polling`, `idle`, `degraded`, `stopped`, `intake_complete`, or `unobserved`.
 - Include last heartbeat/observation time, last progress time, source and clock.
 - `idle` is not failure. `intake_complete` is not proof of a live GUI sender.
@@ -195,65 +270,197 @@ A missing report is `missing`/blocked, not passed. A CI run cannot stand in for 
 
 ## 6. Versioned event envelope
 
-All event producers use a versioned, bounded, declarative schema. The initial contract is:
+### 6.1 Validation and canonical bytes
+
+The proposed v1 envelope below lists every required key. Unknown keys at any
+depth, duplicate keys (including escape-equivalent keys), unknown event types,
+and unsupported versions are rejected before persistence. Every accepted
+string is ASCII and must satisfy its field grammar or enum. Reject floats,
+exponents, negative integers and booleans. For integer fields accept decimal
+JSON integers from 1 through 9007199254740991, with zero permitted only
+for the pre-claim lifecycle case in §6.2. Reject a BOM, invalid UTF-8,
+trailing JSON values and ingress bodies over 16384 bytes.
+
+Canonical form is UTF-8 JSON with object keys sorted recursively by ASCII byte
+order, arrays in input order, no whitespace or final newline, and integers in
+decimal with no leading zero. Emit the validated ASCII field values literally
+between double quotes (the field grammars admit neither quote, backslash nor
+control characters). Input JSON escape spelling and insignificant whitespace
+do not affect identity. No Unicode normalization or coercion is applied.
+Canonical payload size is at most 1024 bytes and canonical envelope size at
+most 4096 bytes. Digests are SHA-256 over the specified canonical bytes,
+encoded as 64 lowercase hex characters.
 
 ```json
 {
   "schema_version": "1",
-  "event_id": "globally-unique-id",
+  "event_id": "evt-001",
   "event_type": "task.stage_changed",
   "source": {
     "system": "F003",
     "component": "supervisor",
-    "device_id": "registered-mac-id"
+    "device_id": "device-001"
   },
-  "source_stream_id": "f003-event-stream",
+  "source_stream_id": "stream-001",
   "source_sequence": 123,
   "occurred_at": "2026-12-10T01:20:00Z",
   "observed_at": "2026-12-10T01:20:02Z",
-  "project_id": "m6-eda-agent",
-  "task_id": "F006-OBSERVABILITY-001",
+  "project_id": "project-001",
+  "task_id": "task-001",
   "attempt": 1,
   "candidate_commit": null,
   "payload": {
     "previous_stage": "requirements",
-    "stage": "architecture_design",
-    "summary": "Architecture contract drafted"
+    "stage": "design"
   },
-  "payload_sha256": "sha256-of-canonical-payload",
+  "payload_sha256": "9e71e99d6b047f1221bf7e3fdb028ac63581cf602a11273ccda8746de117bbe9",
   "visibility": "owner_private",
   "evidence_refs": []
 }
 ```
 
-This is a proposed schema, not an existing F003/F002 wire format. It must be versioned and reviewed before implementation.
+- `schema_version` and `visibility` are exactly `1` (string) and `owner_private`.
+- IDs and stage codes have full-match grammar `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`.
+  ID grammar is necessary but insufficient. ID values come from trusted
+  registration or opaque source mappings. Stage codes come from the approved
+  project dictionary. Validate scope and the producer registration separately.
+- `source` has exactly the three keys shown. `system` / `component` pairs
+  are `F003/supervisor`, `F002/delivery`, and `Watchdog/watchdog`.
+- `source_sequence` and non-null `attempt` use the integer rules above.
+  `occurred_at` and `observed_at` are valid UTC Gregorian date/times using
+  exactly `YYYY-MM-DDTHH:MM:SSZ` (years 0001–9999, seconds 00–59).
+  `occurred_at` is the source event or committed observation timestamp.
+  For Watchdog it is the source scan time, including the legacy snapshot's
+  source-side `observed_at` when reading authorized history. Envelope
+  `observed_at` is the adapter's first successful collection time. The
+  receiver records its receipt time separately. Replay preserves the original
+  timestamps. Clock skew does not rewrite times.
+- `candidate_commit` is null or exactly 40 lowercase hexadecimal digits.
+  `evidence_refs` contains 0–8 distinct opaque IDs in ascending ASCII order.
+  Each ID must resolve through an owner-authorized immutable evidence index in
+  the same project to a verified digest and identity. No paths, URLs, signed
+  links or report bodies are embedded. Evidence links are resolved under a
+  separate access check.
+- A current gate association additionally requires the exact verified
+  (project, task, positive attempt, immutable candidate commit, role, gate
+  kind) of the target §5.5 gate and its required provenance. A v1 event
+  supplies context only. Gate role and kind come from the trusted gate request
+  and verified evidence record. An authorized same-project reference for a
+  different subject can appear only with its actual subject as a historical
+  or related link. It cannot satisfy, replace or increment a current gate.
+  Suppress inaccessible references at lookup. At ingress reject references
+  that fail the same-project identity and authorization requirements above.
+- `payload_sha256` covers exactly the canonical `payload`.
+  The full envelope digest covers **all** keys shown, including
+  `payload_sha256`. It is stored as receipt/index metadata outside the envelope.
 
-Contract requirements:
+### 6.2 Closed initial v1 event types
 
-- `event_id` is immutable and unique. Retries reuse the same ID and exact payload; changed payload under an existing ID is rejected/quarantined.
-- `source_stream_id + source_sequence` identifies ordering within one producer stream. Sequences are not compared across different producers.
-- `occurred_at` is source event time; `observed_at` is collector/receiver observation time. Preserve both to expose clock skew and delayed delivery.
-- Events are append-only. Corrections are new compensating events that reference the prior event; never silently rewrite history.
-- Consumers are idempotent. Duplicate event delivery must not duplicate a timeline item or increment progress twice.
-- Out-of-order events are retained and reconciled using source sequence and source-specific rules. A sequence gap is visible as a telemetry gap, not filled by inference.
-- Unknown schema versions fail closed into a quarantined/unsupported state; do not discard silently.
-- Canonicalization, digest algorithm, maximum payload size, allowed event types and field allowlists are specified in the schema version.
-- Event summaries are short and sanitized. Raw stdout/stderr, prompt text, private design data, local absolute paths, credentials and cookies are excluded.
-- Evidence references identify immutable GitHub run/artifact/commit or a local verified digest; they do not embed private raw evidence in the dashboard event.
+All listed payload keys are required and the list for each event is exhaustive.
+Other events (including review verdict or notification events) need a reviewed
+schema revision before publication. Evidence adapters can supply their own
+verified read-model records under §4.2 without pretending to be v1 producers.
 
-Initial event taxonomy (not exhaustive):
-- `task.created`, `task.approved`, `task.claimed`, `task.stage_changed`, `task.checkpointed`, `task.evidence_submitted`, `task.evaluation_started`, `task.evaluation_result`, `task.completed`, `task.failed`, `task.blocked`, `task.interrupted`, `task.reconciled`, `task.cancelled`
-- `worker.observed`, `worker.phase_changed`, `worker.heartbeat`
-- `delivery.enqueued`, `delivery.claimed`, `delivery.acknowledged`, `delivery.retry_wait`, `delivery.unknown`, `delivery.failed`, `delivery.reconciled`
-- `quality_gate.started`, `quality_gate.result`, `evidence.verified`, `evidence.rejected`
-- `sync.started`, `sync.completed`, `sync.delayed`, `sync.conflict`
+| Type | Source system | Scope fields | Payload keys and values |
+|---|---|---|---|
+| `task.stage_changed` | F003 | Task ID and attempt required, candidate nullable | `previous_stage` and `stage`, both approved stage codes |
+| `task.lifecycle_observed` | F003 | Task ID and attempt required. Use the committed F003 attempt count, including zero before the first claim. Candidate must be null at zero, otherwise nullable. | `state`, one of §5.1 lifecycle values |
+| `delivery.state_observed` | F002 | Task ID and attempt both present or both null, candidate null | `message_id` (opaque registered ID), `state` (one of §5.4) |
+| `worker.observed` | Watchdog | Task ID, attempt and candidate null, evidence refs empty | `worker_id` (registered ID), `phase` (`polling`, `idle`, `degraded`, `stopped`, `intake_complete`, `unobserved`), `raw_freshness` (`recent`, `stale`, `unknown`, `clock_anomaly`), `heartbeat_at` (UTC grammar above or null) |
+
+### 6.3 Event identity and ordering
+
+Only lifecycle observations can carry zero, and only with a committed F003
+state reachable before the first claim. A projection of such a record must
+encode zero even when the task was blocked or cancelled before claiming.
+Once claimed, preserve the positive committed count through later lifecycle
+states. A pre-claim lifecycle observation cannot satisfy an attempt-bound gate.
+
+`event_id` is globally unique and immutable. Authenticate and validate before
+checking indexes. With the same ID, every canonical envelope byte must match
+the accepted record for an idempotent replay. If payload matches but a source,
+scope, timestamp, sequence or evidence reference changed, that is still a
+conflict. Same registered stream and sequence with a different event ID is
+also a conflict. The stream registration pins system, component, device and
+the set of eligible scopes. Watchdog streams additionally pin the session as
+specified below.
+Do not compare counters across streams. Conflicts retain the accepted event
+and record only a safe error category and approved correlation metadata.
+An internal receiver authorized for the complete registered stream detects
+missing positions before project filtering. It retains valid out-of-order
+events and tracks missing positions until filled under §11. If complete
+stream authorization is unavailable, pause stream-level gap processing and
+report it unavailable to authorized stream operators. Project-only views
+receive authorized events in stream order through opaque, scope-bound
+pagination, with global position numbers, watermarks, gap metadata and
+out-of-scope event identities withheld. Project-only views neither infer
+gaps nor request backfill. Never let a late observation rewind a newer
+projection. A correction uses a new ID and sequence, with the corrected value.
+
+### 6.4 Trusted Watchdog session propagation
+
+Use the verified local manifest to export a separate, versioned session
+registration over authenticated F006 publication, including before the first
+scan. It binds device, source, publisher, session ID, epoch, and authorized
+stream IDs and scopes. Each session receives new stream IDs and its own
+sequences starting at 1. The unchanged v1 worker event derives its session
+from that immutable stream binding. Only the authorized registration path
+can advance the receiver's active epoch. Require verified source and scope
+bindings, treat exact repeats as idempotent, and reject a different binding
+at the same epoch or an older registration as an active-state update.
+
+The cloud registration receiver owns the accepted registration history and
+the current acceptance checkpoint per device/source. The checkpoint binds
+that key, the active epoch and a digest of the complete accepted registration
+history through that epoch, including immutable stream and scope bindings.
+Persist the history and advance the checkpoint at the acceptance boundary
+before acknowledging registration. Serialize acceptance for that key and
+do not expose a new active epoch until the checkpoint is committed. Store the
+checkpoint in a recovery authority that survives rollback of the registration
+and projection backup. Reads of that authority must establish the latest
+committed checkpoint, including commits whose acknowledgement was lost.
+A checkpoint copied into the same backup cannot establish that boundary.
+
+The publisher waits for that acknowledgement
+before sending observations on a newly registered stream. Reject reuse of an
+existing stream ID with a new binding. Ingest cannot accept an observation
+for an unknown registration. A retained and authorized
+old stream may ingest delayed events for history and gap repair, with no
+effect on the active epoch or live projection. On rebuild, verify the
+restored history and bindings against the authoritative checkpoint before
+replaying observations. Recover any missing accepted records from verified
+F006 retention. Before serving current state, verify that the recovered
+history, bindings and active epoch match the checkpoint and fence publication
+against concurrent acceptance, so a checkpoint advance requires rechecking.
+If the authority is unavailable, its currentness or integrity is uncertain,
+or recovery cannot match the checkpoint, report the affected current
+projection unavailable and exclude it from live totals until verified
+reconciliation. An older verified scan may remain available through authorized
+historical reads. Enforce current authorization on historical reads and backfill.
+
+Fixed payload bytes for the example above are
+`{"previous_stage":"requirements","stage":"design"}`. Its full digest is
+`c32b504822eda281ad941da5cf580bbe9700854de1d24d9812b7346d3fce71b2`.
+
+| Vector | Change relative to the JSON example | Expected |
+|---|---|---|
+| V1-01 | Original example with valid source/scope registration | Accept once |
+| V1-02 | Reverse object key order at every depth and remove formatting | Same canonical bytes, idempotent replay |
+| V1-03 | Change `observed_at` to `2026-12-10T01:20:03Z` | ID conflict with same payload digest |
+| V1-04 | Change `event_id` to `evt-002` | Stream-position conflict |
+| V1-05 | Change `payload.stage` to approved code `review` and keep old digest | Digest mismatch |
+| V1-06 | Add `payload.summary` with a raw prompt | Schema rejection before outbox |
+| V1-07 | Repeat `schema_version` in input JSON | Duplicate key rejection |
+| V1-08 | Change `schema_version` to `2` | Unsupported version |
+| V1-09 | Replay V1-01 using an unapproved project or evidence scope | Authorization rejection before deduplication |
+| V1-10 | Change `project_id` to another approved project in the registered stream | ID conflict with same payload digest |
 
 ## 7. Freshness, progress and outage semantics
 
 Use explicit freshness labels for every source and every panel:
 
 - `fresh`: source observation is within its configured freshness threshold.
-- `stale`: a source was previously observed but its latest observation exceeds that threshold.
+- `stale`: source observation age is at or above the threshold, or negative with a skew flag.
 - `unobserved`: no valid observation exists for the current source/session.
 - `unavailable`: the collector or query failed and has reported that failure.
 
@@ -265,8 +472,38 @@ Rules:
 - A worker can be fresh while a task has no progress; a worker can be stale while a task has a valid recent checkpoint.
 - A Mac sleep, network outage, blocked poll or failed cloud publish can make a mirror stale without proving the Mac process died.
 - Never auto-kill/restart a process, expire a task lease, replay a task, or resend an ambiguous message from the dashboard.
-- Show the last successful sync, latest source observation, sync delay, missing sequence ranges and error category separately.
-- When no new data arrives, retain the last known state with a visible “as of” time and stale indicator. Never present old data as live.
+- Show the last successful sync, latest source observation, sync delay and
+  scoped error category separately. Show missing sequence ranges only to
+  authorized full-stream operators under §6.3.
+- For a healthy source with a valid observation, compute elapsed time using
+  that observation's source `occurred_at` and the read model's UTC clock. Age from
+  zero up to the configured threshold exclusive is fresh. Age at or above it is
+  stale. A negative age is stale with a clock-skew flag. A healthy source
+  without a valid current-session observation is unobserved. An explicitly
+  failed latest read is unavailable regardless of cached data. Show the
+  retained last-known value with its original source “as of” time and compute
+  its own age/freshness from that timestamp, even when the read is unavailable.
+  Use adapter collection and receiver receipt timestamps for collection and
+  transport diagnostics. A silent mirror keeps aging from the source timestamp
+  without implying an explicit read failure. Use cache only for the same authorized scope, and
+  exclude unobserved, unavailable and stale values from live totals.
+- Worker heartbeat freshness uses `heartbeat_at`, with the same age rule.
+  The legacy Watchdog snapshot provides a scan timestamp and raw worker
+  freshness but omits per-worker heartbeat timestamps. With a null heartbeat,
+  preserve the phase and raw value as of the scan. Display raw `stale` as stale,
+  raw `clock_anomaly` as stale with a skew flag, and raw `recent` or
+  `unknown` as unobserved for live heartbeat freshness. The latest read
+  failure still takes precedence. Never substitute scan, collection or receipt
+  time for the heartbeat.
+- Cloud Watchdog currentness is relative to the latest verified session
+  registration the receiver has accepted, subject to the rebuild verification
+  in §6.4. Display its sync time separately
+  from the source scan time. Before a newer registration reaches the
+  receiver, the old authorized observation remains an as-of observation and
+  ages from its original source time. After acceptance of the newer
+  registration, report unobserved until its first verified observation,
+  subject to the explicit read-failure rule. Earlier-session values remain
+  historical and do not contribute to live totals.
 - If clocks differ, preserve source timestamps and observed timestamps; flag suspicious skew rather than rewriting source times.
 
 ## 8. Dashboard information architecture
@@ -280,7 +517,8 @@ Show:
 - Active/recent workers with phase, freshness and last observation.
 - F002 message counts by delivery state, including unknown.
 - Quality gate roll-up with missing/blocked gates visible.
-- Cloud sync freshness and telemetry gaps.
+- Cloud sync freshness and telemetry gaps within the viewer's authorized
+  operating scope under §6.3.
 
 Counts must be derived from the current read model and carry an “as of” timestamp. Do not count stale/unobserved data as current.
 
@@ -343,15 +581,44 @@ Integration constraints:
 
 ## 11. Delivery, reconciliation and recovery
 
-- Persist local events/outbox records before network publication.
+- Before any outbox write, temporary spill, failure record or cursor commit,
+  project only allowed fields and approved values. Strip free text, raw
+  source payloads, prompts, private design data, secrets, local paths and raw
+  evidence locators. Reject an event whose required value cannot safely be
+  mapped. Then validate scope and schema, canonicalize and digest the sanitized
+  envelope. Store only that envelope and safe metadata. Rejections and
+  quarantines record a bounded category and approved correlation data without
+  retaining rejected bytes. The same rules apply to publisher retries and logs.
+  The publisher only reads already-validated outbox records and verifies them
+  before sending.
 - Use stable event IDs, per-stream cursors and bounded retry for definite transport failures.
-- A timeout after a possible cloud acceptance is ambiguous: read back by exact event ID/digest before retrying.
-- Duplicate exact events are idempotent. Same ID with different digest is quarantined.
+- A timeout after a possible cloud acceptance is ambiguous: read back by event ID and verify the full envelope digest before retrying. An exact receipt confirms acceptance, a conflicting receipt stops retry, and an authoritative absence permits a bounded retry of the original bytes. A failed or ambiguous lookup leaves the send pending reconciliation.
+- Duplicate exact events are idempotent. A differing envelope under the same ID is quarantined as specified in §6.3.
 - Do not use the dashboard to resolve F002 `unknown`; the actual F002 reconciliation workflow owns that transition.
 - On Mac restart, resume from the durable cursor/outbox, not from the last UI refresh.
-- On cloud rebuild, replay retained events/snapshots and verify source digests. Do not write rebuilt state back to Mac.
-- On sequence gaps, preserve the gap marker and request a source-side bounded backfill through a separately authorized read operation. Never fabricate missing events.
-- If the Mac is offline, the dashboard remains available with last-known snapshots and explicit stale state.
+- On cloud rebuild, establish coverage of the authoritative Watchdog
+  acceptance checkpoint under §6.4, replay retained events/snapshots and
+  verify source digests. Do not write
+  rebuilt state back to Mac.
+- The Mac F006 export owner retains original canonical envelopes and full
+  digests indexed by authorized scope, stream and sequence in its durable
+  journal. Commit these atomically with sequence allocation and the source
+  cursor. Send acknowledgement may remove pending work but does not remove a
+  retained original within the declared retention window.
+- On sequence gaps, use a separately authorized, bounded read from that F006
+  journal by stream and inclusive sequence range, open only to a repair
+  principal with access to the complete registered stream. Verify the
+  principal's current authorization before lookup, including all registered
+  scopes. A partial-scope request returns a generic denial with no range
+  information. Verify current scope again on ingest and replay original
+  bytes and digests through normal ingest.
+  Clear each position only after
+  verification and acceptance. If the owner cannot supply a verified
+  original, retain the unresolved gap and record a bounded reason (for
+  example expired, unavailable or integrity conflict). Upstream projections
+  cannot reconstruct allocated positions, event IDs or first collection
+  times. The backfill read cannot trigger producer work or allocate events.
+- If the Mac is offline, the dashboard remains available with last-known snapshots and the freshness or failure state defined in §7.
 
 ## 12. Implementation phases
 
@@ -385,7 +652,26 @@ Run fault injection for Mac offline/sleep, network outage, duplicate/reordered e
 
 ## 13. Acceptance contract
 
-### Black-box cases
+### F006.1 document evidence
+
+Builder runs offline contract checks against the exact candidate: read the
+document as a consumer and exercise §6 vectors, lifecycle/delivery separation,
+the §7 threshold and unavailable/unobserved rules, and the proposed reader
+and privacy failure outcomes. For white-box document checks verify the JSON
+example, canonical bytes/digests, schema closure, links, consistency across
+sections and agreement with the existing call paths. The Builder owns these
+reports and its F005 self-review under the current repository policy.
+
+An independently authorized Evaluator owns separate black-box, white-box and
+F005 reports from a separate read-only snapshot. Bind both roles to the same
+immutable candidate and attempt, and record identities, session/workspace,
+policy revision, results and coverage gaps, raw evidence references, digest
+and time. Record delegated authority and any shared account/UID where used.
+The trusted Supervisor verifies provenance and formal F004/F005 gates.
+Historic CI and document vector checks do not establish the new candidate's
+trusted CI runs, independent sign-off or deployed behavior.
+
+### Future implementation black-box cases
 
 At minimum:
 1. Fresh task, worker, delivery and gate sources render independently.
@@ -397,15 +683,18 @@ At minimum:
 7. CI green without independent Evaluator evidence does not show task acceptance.
 8. Missing F005 report blocks quality roll-up.
 9. Duplicate exact event does not duplicate timeline/counts.
-10. Same event ID with changed digest is quarantined.
-11. Out-of-order event and sequence gap remain visible and do not fabricate progress.
+10. Same event ID with changed payload or changed envelope metadata is quarantined.
+11. Out-of-order events do not fabricate progress. A missing position remains
+    visible to authorized full-stream operators until verified replay.
 12. Unknown schema version fails closed.
 13. Private project, raw prompt, secret and absolute path are not exposed to an unauthorized viewer.
 14. Browser assets contain no GitHub credential or write-capable API.
-15. Mac offline leaves last-known state marked stale and does not trigger task replay.
+15. With no update from a silent Mac, the last-known observation ages to stale
+    at the threshold. An explicit read failure shows unavailable, with cache
+    age and freshness separately displayed. Neither triggers task replay.
 16. Dotmail unavailable does not affect dashboard or task execution.
 
-### White-box cases
+### Future implementation white-box cases
 
 At minimum:
 - Schema/version validation, canonical digest, event ID uniqueness and per-stream sequence fencing.
@@ -415,8 +704,56 @@ At minimum:
 - Project/owner authorization on every API route and evidence lookup.
 - Redaction allowlists and tests for path, prompt, token and private-design leakage.
 - No write path from dashboard/API to F003, F002, Mac process control or EDA operations.
+- Against fixture copies with expired task/send leases, reads preserve business
+  state, file bytes, inode/mode and DB/sidecar inventory. Absent DB/snapshot
+  creates no artifacts or zero counts. Check the authenticated Watchdog
+  no-scan marker before interpreting an absent snapshot. Busy, denied, corrupt and missing
+  sources preserve prior cursor and cached timestamps and report unavailable.
+  Include a healthy populated and healthy empty source, plus a WAL read
+  containing committed data. Spy on the legacy connection/recovery/tick
+  entry points and verify zero calls. Check failed F006-owned commits cannot
+  advance the source cursor or allocate a persistent sequence.
+- Inject private paths, prompts, tokens and raw evidence references. Inspect
+  outbox, its sidecars, temporary files, rejected-record metadata and logs
+  before any network send, including with an authorized dashboard viewer.
+  Approved opaque evidence references must survive and still require scope
+  authorization on lookup.
 - Retention, deletion, backup and rebuild behaviour.
+- Rebuild from a complete epoch 2 history with no epoch 2 scan and expect
+  unobserved. Rebuild the same epoch 1 backup against authoritative
+  checkpoints for epoch 1 and epoch 2. With epoch 1 expect the original
+  as-of value with unchanged observation time. With epoch 2 and its
+  accepted tail missing, expect unavailable and no live contribution.
+  Repeat with the checkpoint authority unreadable and with a checkpoint
+  advance before publication.
 - Adapter contract tests proving Core does not import vendor/project-specific implementations.
+- Exercise pre-claim and claimed lifecycle projections with real F003 fixture
+  data. Reject zero for stage and delivery events and reject fabricated
+  positive counts or candidate commits before claim.
+- Exercise late first collection and receiver delay, an explicit read failure
+  with a 179-second cache, and silence at 180 seconds.
+- Verify exact gate subjects and authorized historical links, including same
+  task with a different attempt, candidate, role or gate kind.
+- Read an old-session snapshot after a registered restart, a first new scan,
+  an identical repeat and a conflicting observation. Check project views
+  withhold legacy device-wide counts.
+- Read the legacy v1 file and historical remote mirror using the existing
+  consumer during v2 coexistence. Exercise a healthy no-scan manifest with
+  absent, old or staged snapshot files, and a committed manifest with a
+  missing or mismatched snapshot. Include an absent or unauthenticated
+  manifest. Verify no source writes on those reads.
+- Check cloud state before and after a verified restart registration arrives,
+  including an early event on an unknown stream, an unauthorized registration,
+  an epoch collision, a delayed old event, and a rebuild from registration
+  history. Verify the first new scan and original source timestamps.
+- Recover a range from retained F006 originals, preserving IDs, timestamps
+  and digests. Test expired, inaccessible and conflicting originals and keep
+  unresolved positions visible without consulting the upstream projection.
+- Ingest A:1 and A:3 on a stream also registered for B. The full receiver
+  detects position 2, a project A reader sees only its two records with
+  no shared gap metadata, and only the full-stream repair principal can
+  retrieve B:2. After replay the receiver clears the gap and the A view
+  keeps the same records. Exercise revoked full-stream repair access.
 - Failure isolation: notification and cloud outage cannot block F003/F002/Watchdog local work.
 
 ### F005 architecture review
