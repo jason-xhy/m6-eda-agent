@@ -100,7 +100,7 @@ def validate_manifest_task(task: dict, manifest: PendingTask, now: float) -> flo
             or checked["acceptance_criteria"] != task["acceptance_criteria"]
             or any(checked[k] != payload.get(k) for k in
                    ("repository", "branch", "mode", "session_backend", "allowed_tools",
-                    "max_runtime_minutes", "max_tool_calls"))):
+                    "max_runtime_minutes", "max_tool_calls", "expires_at"))):
         raise supervisor.SupervisorError("manifest differs from active task")
     return datetime.fromisoformat(checked["expires_at"].replace("Z", "+00:00")).timestamp()
 

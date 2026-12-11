@@ -1,11 +1,12 @@
 import asyncio
 import importlib.util
 import json
-import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+from tests.d004_execution_fixture import ARGS, DOC, active_task
 
 
 @unittest.skipUnless(importlib.util.find_spec("mcp"), "optional MCP SDK not installed")
@@ -14,7 +15,7 @@ class MCPServerTests(unittest.TestCase):
         from mac_companion import mcp_server
 
         with patch.object(mcp_server.mcp, "run") as run:
-            mcp_server.main()
+            mcp_server.main([])
         kwargs = run.call_args.kwargs
         self.assertEqual(kwargs["transport"], "streamable-http")
         self.assertEqual(kwargs["host"], "127.0.0.1")
@@ -37,25 +38,71 @@ class MCPServerTests(unittest.TestCase):
     def test_scoped_native_tool_result_matches_local_receipt(self):
         from mcp import Client
         from mac_companion import mcp_server
+        from mac_companion.d004_execution import ExecutionGuard
         from mac_companion.d004_receipts import read_scope
 
-        scope = "a" * 64
-
-        async def invoke(arguments):
-            async with Client(mcp_server.mcp, raise_exceptions=True) as client:
-                return await client.call_tool("companion.eda.doc_api", arguments)
+        async def invoke(server, tool, arguments):
+            async with Client(server, raise_exceptions=False) as client:
+                return await client.call_tool(tool, arguments)
 
         with TemporaryDirectory() as temp:
-            path = Path(temp) / "receipts.db"
-            with patch.dict(os.environ, {"M6_D004_RECEIPTS_DB": str(path)}), \
-                 patch.object(mcp_server, "companion_eda_doc_api", return_value={
-                     "status": "success", "exit_code": 0, "stdout_sha256": "b" * 64}) as call:
-                result = asyncio.run(invoke({"class_name": "Fixture", "d004_scope": scope}))
-                legacy = asyncio.run(invoke({"class_name": "Fixture"}))
+            tasks = Path(temp) / "tasks.db"
+            _, scope = active_task(tasks, limit=1)
+            guard = ExecutionGuard(tasks, "FIXTURE-001", 1, clock=lambda: 1010)
+            server = mcp_server.create_server(guard)
+            tool = "companion.eda.doc_api"
+            with patch.object(mcp_server, "companion_eda_doc_api", return_value=DOC) as call, \
+                 patch.object(mcp_server, "companion_health") as health, \
+                 patch.object(mcp_server, "companion_eda_invoke_help") as help_runner:
+                for name, args in (
+                    (tool, ARGS),
+                    (tool, {"class_name": "invalid dotted value", "d004_scope": scope}),
+                    (tool, dict(ARGS, d004_scope="0" * 64)),
+                    ("companion.health", {"d004_scope": scope}),
+                    ("companion.eda.invoke_help", {"d004_scope": scope}),
+                ):
+                    with self.subTest(name=name, args=args):
+                        self.assertTrue(asyncio.run(invoke(server, name, args)).is_error)
+                call.assert_not_called()
+                health.assert_not_called()
+                help_runner.assert_not_called()
+                result = asyncio.run(invoke(server, tool, dict(ARGS, d004_scope=scope)))
+                self.assertFalse(result.is_error)
+                self.assertTrue(asyncio.run(invoke(server, tool, dict(ARGS, d004_scope=scope))).is_error)
+                self.assertTrue(asyncio.run(invoke(mcp_server.mcp, tool,
+                                                   dict(ARGS, d004_scope=scope))).is_error)
+                legacy = asyncio.run(invoke(mcp_server.mcp, tool, ARGS))
             self.assertEqual(call.call_count, 2)
             call.assert_called_with("Fixture", None)
             native = result.model_dump(by_alias=True)["structuredContent"]["d004_receipt"]
-            self.assertEqual([native], read_scope(path, scope))
+            self.assertEqual([native], read_scope(tasks, scope))
             self.assertEqual(json.loads(result.content[0].text)["d004_receipt"], native)
             self.assertIsNone(legacy.structured_content)
             self.assertNotIn("d004_receipt", json.loads(legacy.content[0].text))
+
+    def test_partial_d004_startup_does_not_fall_back_to_ordinary_listener(self):
+        from mac_companion import mcp_server
+
+        with patch.object(mcp_server.mcp, "run") as run, patch("sys.stderr"):
+            for args in (["--d004"], ["--task-id", "FIXTURE-001"]):
+                with self.subTest(args=args), self.assertRaises(SystemExit):
+                    mcp_server.main(args)
+            with patch.dict("os.environ", {"M6_D004_RECEIPTS_DB": "/synthetic/legacy.db"}):
+                with self.assertRaises(SystemExit):
+                    mcp_server.main([])
+        run.assert_not_called()
+
+    def test_d004_startup_composes_guarded_listener(self):
+        from mac_companion import mcp_server
+
+        with TemporaryDirectory() as temp:
+            tasks = Path(temp) / "tasks.db"
+            active_task(tasks)
+            server = mcp_server.create_server()
+            with patch.object(mcp_server, "create_server", return_value=server) as create, \
+                 patch.object(server, "run") as run:
+                mcp_server.main(["--d004", "--supervisor-db", str(tasks),
+                                 "--task-id", "FIXTURE-001", "--attempt", "1"])
+            guard, = create.call_args.args
+            self.assertEqual((guard.tasks, guard.task_id, guard.attempt), (tasks.resolve(), "FIXTURE-001", 1))
+            self.assertEqual(run.call_args.kwargs["host"], "127.0.0.1")

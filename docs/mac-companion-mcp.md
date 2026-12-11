@@ -35,6 +35,33 @@ No MCP tools currently expose:
 
 Tool annotations declare read-only behavior, but annotations are hints only. The server's own allowlist and fixed subprocess argument mapping enforce the actual boundary.
 
+### D004 execution composition
+
+The D004 Builder candidate uses the same module with an explicit local binding
+`--d004 --supervisor-db <absolute-private-A-db> --task-id <id> --attempt <n>`.
+The local launcher selects one A-owned task and attempt. Guarded mode exposes
+only health and documentation. Each call requires the matching scope. The
+server checks the running attempt, lease, manifest and runtime deadlines,
+manifest allowlist and read-only parameter schema, then reserves one call in
+SQLite before invoking the operation. The ordinary listener retains the four
+unbound tools and rejects requests carrying a D004 scope. An incomplete D004
+binding or a legacy receipt-only configuration refuses startup.
+
+The guarded ledger is a separate table in the A database, so cancellation
+and reservation serialize in the same durable store. Pass the A database
+path to `MacReceiptReader` for candidate tests. Legacy
+receipt databases remain historical evidence. A-owned tasks created without
+persisted expiry require a newly authorized task before guarded execution.
+Trusted local control can pin cancellation to the active attempt via
+`supervisor.cancel_task(..., expected_running_attempt=n)`. A call reserved
+before cancellation may finish within its read-only boundary. Incomplete
+outcome persistence consumes the reservation and blocks scoped evidence readback.
+
+Scope correlates evidence. It cannot identify a caller or establish which
+Chat conversation can reach this listener. Formal use still requires a
+verified isolation boundary, delivery and result provenance, and independent
+acceptance. The ordinary Chat send adapter remains held in this candidate.
+
 ## Network boundary
 
 The server binds to `127.0.0.1:8765` only and exposes Streamable HTTP at:

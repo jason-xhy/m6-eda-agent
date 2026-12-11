@@ -18,6 +18,7 @@ def fixture(task_id):
         "acceptance_criteria": ["Record bounded evidence"],
         "allowed_tools": ["companion.health"],
         "max_runtime_minutes": 10, "max_tool_calls": 5,
+        "expires_at": "2070-01-01T00:00:00+00:00",
     }
 
 

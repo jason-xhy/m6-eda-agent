@@ -476,14 +476,17 @@ when paired with independently authenticated policy proof.
 `PrivateGitHubOutbox.read` and `.create` supply the opt-in publication
 transport. The foreground and pilot do not compose these result adapters.
 
-The earlier smoke evidence contains matching argument and output digests,
-but no verified common invocation ID. With a private local
-`M6_D004_RECEIPTS_DB` configured, a scoped Companion call creates a random
-invocation ID, records its digest and the sanitized result in SQLite, and
-returns the same `d004_receipt` in the MCP tool result. The attempt scope
-is derived from task ID, attempt, manifest digest and source commit. Scope
-alone is a lookup label and does not authorize a call or prove its identity.
-The Mac reader uses its local ledger. The Chat reader requires the bound
+The earlier smoke evidence contains matching argument and output digests
+without a verified common invocation ID. The guarded Builder candidate pins
+one A-owned task and attempt at the Companion launcher. It reserves an
+invocation in the private ledger before running an allowed operation and
+returns the same `d004_receipt` that it commits to the ledger. The ledger also
+retains a digest of the exact result object before the receipt is attached.
+A missing outcome blocks readback of the scope. The attempt scope is derived
+from task ID, attempt, manifest digest and source commit. The local launcher
+and A's task state authorize execution. Scope correlates results.
+See [the execution composition](mac-companion-mcp.md#d004-execution-composition).
+The Chat reader requires the bound
 conversation URL and exact posted prompt digest, then reads receipts only
 from locally reviewed selectors for native tool results of the completed
 turn. It never treats assistant prose as tool evidence. A missing or

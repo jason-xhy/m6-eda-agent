@@ -1,7 +1,9 @@
 import hashlib
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -27,6 +29,7 @@ class SupervisorIntakeTests(unittest.TestCase):
             "mode": "read_only",
             "max_runtime_minutes": 30,
             "max_tool_calls": 100,
+            "expires_at": "2070-01-01T00:00:00+00:00",
         }
         self.manifest = hashlib.sha256(b"trusted immutable manifest").hexdigest()
         self.commit = "a" * 40
@@ -43,6 +46,7 @@ class SupervisorIntakeTests(unittest.TestCase):
         stored = get_task(self.db, self.task["task_id"], include_payload=True)
         self.assertEqual(stored["payload"]["manifest_sha256"], self.manifest)
         self.assertEqual(stored["payload"]["source_commit_sha"], self.commit)
+        self.assertEqual(stored["payload"]["expires_at"], self.task["expires_at"])
         self.assertEqual(stored["required_capabilities"], self.task["allowed_tools"])
 
     def test_duplicate_import_is_idempotent(self):
@@ -57,6 +61,20 @@ class SupervisorIntakeTests(unittest.TestCase):
         self.assertTrue(created)
         self.assertFalse(duplicate_created)
         self.assertEqual(first["payload_sha256"], second["payload_sha256"])
+
+    def test_legacy_duplicate_keeps_original_immutable_payload(self):
+        import_cloud_task(self.db, task=self.task, manifest_sha256=self.manifest,
+                          source_commit_sha=self.commit)
+        payload = get_task(self.db, self.task["task_id"], include_payload=True)["payload"]
+        del payload["expires_at"]
+        raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE tasks SET payload_json=?, payload_sha256=?", (raw, digest))
+        current, created = import_cloud_task(self.db, task=self.task, manifest_sha256=self.manifest,
+                                             source_commit_sha=self.commit)
+        self.assertFalse(created)
+        self.assertEqual(current["payload_sha256"], digest)
 
     def test_task_id_reuse_with_changed_manifest_is_rejected(self):
         import_cloud_task(self.db, task=self.task, manifest_sha256=self.manifest,

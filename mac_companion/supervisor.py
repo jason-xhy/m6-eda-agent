@@ -351,15 +351,10 @@ def recover_expired_tasks(path: Path, *, now: float | None = None) -> list[str]:
 
 
 @contextmanager
-def fence_running_attempt(path: Path, *, task_id: str, attempt: int, builder_id: str,
-                          workspace_id: str, lease_until: float, clock):
-    """Serialize a local commit with F003 state changes without writing task state.
-
-    Enter only after acquiring the destination write transaction. The caller
-    must check the deadline immediately before committing and finish the
-    destination transaction before exiting. No external I/O belongs inside.
-    """
-    with closing(_connect(path)) as db:
+def running_attempt_transaction(path: Path, *, task_id: str, attempt: int, builder_id: str,
+                                workspace_id: str, lease_until: float, clock):
+    """Serialize attempt-owned data writes with changes in Supervisor state."""
+    with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         current = db.execute(
             """SELECT attempt_count, builder_id, workspace_id, lease_until FROM tasks
@@ -372,11 +367,42 @@ def fence_running_attempt(path: Path, *, task_id: str, attempt: int, builder_id:
 
         def check_deadline():
             now = clock()
-            if now is None or _stamp(now) >= lease_until:
+            if now is None:
                 raise SupervisorError("attempt expired before local commit")
+            stamp = _stamp(now)
+            if stamp >= lease_until:
+                raise SupervisorError("attempt expired before local commit")
+            return stamp
 
         check_deadline()
+        yield db, check_deadline
+
+
+@contextmanager
+def fence_running_attempt(path: Path, *, task_id: str, attempt: int, builder_id: str,
+                          workspace_id: str, lease_until: float, clock):
+    """Fence a destination commit without exposing the Supervisor transaction.
+
+    Acquire the destination write transaction first and check the deadline
+    before committing it. No external I/O belongs inside.
+    """
+    with running_attempt_transaction(path, task_id=task_id, attempt=attempt,
+                                     builder_id=builder_id, workspace_id=workspace_id,
+                                     lease_until=lease_until, clock=clock) as (_, check_deadline):
         yield check_deadline
+
+
+def claim_started_at(path: Path, *, task_id: str, attempt: int) -> float | None:
+    """Read the active attempt's original claim time, unaffected by heartbeat."""
+    with closing(_connect(path)) as db:
+        row = db.execute(
+            """SELECT events.created_at FROM tasks JOIN events USING(task_id)
+               WHERE tasks.task_id=? AND tasks.status='running' AND tasks.attempt_count=?
+                 AND events.event_type='claimed'
+               ORDER BY events.event_id DESC LIMIT 1""",
+            (task_id, attempt),
+        ).fetchone()
+    return row[0] if row else None
 
 
 def record_worker_heartbeat(path: Path, *, worker: str, phase: str,
@@ -870,22 +896,30 @@ def reconcile_interrupted(path: Path, *, task_id: str, decision: str,
 
 
 def cancel_task(path: Path, *, task_id: str, actor_id: str,
-                now: float | None = None) -> dict:
+                now: float | None = None, expected_running_attempt: int | None = None) -> dict:
+    """Cancel from trusted local control. Pin active attempts with fenced executors."""
     stamp = _stamp(now)
     if not _ACTOR_ID.fullmatch(actor_id):
         raise SupervisorError("invalid actor_id")
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT status FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+        row = db.execute("SELECT status, attempt_count FROM tasks WHERE task_id=?", (task_id,)).fetchone()
         if row is None:
             raise SupervisorError("unknown task_id")
-        if row[0] not in {"waiting_approval", "queued", "ready", "interrupted"}:
+        if expected_running_attempt is not None:
+            if type(expected_running_attempt) is not int or expected_running_attempt < 1:
+                raise SupervisorError("invalid running attempt")
+            if row != ("running", expected_running_attempt):
+                raise SupervisorError("running attempt changed before cancellation")
+        elif row[0] not in {"waiting_approval", "queued", "ready", "interrupted"}:
             raise SupervisorError("task cannot be cancelled in its current state")
         db.execute(
-            "UPDATE tasks SET status='cancelled', updated_at=? WHERE task_id=?",
+            """UPDATE tasks SET status='cancelled', updated_at=?, builder_id=NULL,
+               workspace_id=NULL, lease_until=NULL WHERE task_id=?""",
             (stamp, task_id),
         )
-        _event(db, task_id, actor_id, "cancelled", {}, stamp)
+        details = {} if expected_running_attempt is None else {"attempt": expected_running_attempt}
+        _event(db, task_id, actor_id, "cancelled", details, stamp)
         _refresh_readiness(db, stamp)
         db.execute("COMMIT")
         return get_task(path, task_id)

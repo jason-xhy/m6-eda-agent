@@ -1,8 +1,6 @@
 """Bridge validated D004 cloud tasks into the generic F003 supervisor."""
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from pathlib import Path
 
@@ -47,6 +45,7 @@ def import_cloud_task(path: Path, *, task: dict, manifest_sha256: str,
         "source_commit_sha": source_commit_sha,
         "max_runtime_minutes": task["max_runtime_minutes"],
         "max_tool_calls": task["max_tool_calls"],
+        "expires_at": task["expires_at"],
     }
     constraints = {
         "mode": "read_only",
@@ -77,8 +76,12 @@ def import_cloud_task(path: Path, *, task: dict, manifest_sha256: str,
     existing = get_task(path, task["task_id"], include_payload=True)
     if existing is None:
         raise SupervisorError("task disappeared during idempotent import")
-    expected_payload = json.dumps(payload, ensure_ascii=False, sort_keys=True,
-                                  separators=(",", ":"), allow_nan=False).encode()
+    stored_payload = existing["payload"]
+    # Keep polling older immutable intake rows idempotent. Dispatch and the
+    # execution guard require saved expiry; old rows do not gain authorization.
+    expected_payload = dict(payload)
+    if "expires_at" not in stored_payload:
+        del expected_payload["expires_at"]
     if (
         existing["project_id"] != project_id
         or existing["kind"] != "engineering"
@@ -87,7 +90,7 @@ def import_cloud_task(path: Path, *, task: dict, manifest_sha256: str,
         or existing["acceptance_criteria"] != task["acceptance_criteria"]
         or existing["constraints"] != constraints
         or existing["required_capabilities"] != tools
-        or existing["payload_sha256"] != hashlib.sha256(expected_payload).hexdigest()
+        or stored_payload != expected_payload
     ):
         raise SupervisorError("task_id reused with a different cloud manifest")
     return existing, False
