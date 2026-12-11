@@ -88,24 +88,14 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--task-id")
     parser.add_argument("--attempt", type=int)
     arguments = parser.parse_args(argv)
-    binding = (arguments.supervisor_db, arguments.task_id, arguments.attempt)
     legacy_path = os.environ.get("M6_D004_RECEIPTS_DB")
-    server = mcp
     if legacy_path is not None:
         parser.error("M6_D004_RECEIPTS_DB is unsupported by the guarded candidate")
-    if arguments.d004:
-        if any(value is None for value in binding):
-            parser.error("--d004 requires --supervisor-db, --task-id and --attempt")
-        try:
-            guard = ExecutionGuard(*binding)
-        except (ValueError, OSError) as exc:
-            parser.error(str(exc))
-        server = create_server(guard)
-    elif any(value is not None for value in binding):
-        parser.error("D004 settings require a complete --d004 binding")
+    if arguments.d004 or any(value is not None for value in
+                             (arguments.supervisor_db, arguments.task_id, arguments.attempt)):
+        parser.error("D004 requires a separately authorized A execution endpoint")
 
-    # The standard Companion and the D004 composition both bind loopback only.
-    server.run(
+    mcp.run(
         transport="streamable-http",
         host="127.0.0.1",
         port=8765,

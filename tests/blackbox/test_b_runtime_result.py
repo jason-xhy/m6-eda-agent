@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 from mac_companion.d004_execution import ExecutionGuard
+from mac_companion.d004_owner import D004AttemptOwner
 from mac_orchestrator.chat_native import ChatConversationReader
 from mac_orchestrator.chat_web import ChatWeb, MacReceiptReader
 from mac_orchestrator.github_outbox import PrivateGitHubOutbox
@@ -307,7 +308,7 @@ class BRuntimeResultTests(unittest.TestCase):
         request = self.submit.call_args.kwargs
         scope = attempt_scope(*(request[key] for key in
                               ("task_id", "attempt", "manifest_sha256", "source_commit_sha")))
-        guard = ExecutionGuard(self.tasks, self.task_id, 1, clock=lambda: self.now)
+        guard = ExecutionGuard(D004AttemptOwner(self.tasks, self.task_id, 1, clock=lambda: self.now))
         result = guard.invoke(scope, "companion.eda.doc_api", {"class_name": "Fixture"},
                               lambda: {"status": "success", "exit_code": 0,
                                        "stdout_sha256": "f" * 64})

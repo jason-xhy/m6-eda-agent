@@ -32,7 +32,7 @@ def _unique_object(pairs):
     return result
 
 
-def _timestamp(value: object, field: str) -> datetime:
+def task_timestamp(value: object, field: str) -> datetime:
     if not isinstance(value, str):
         raise OrchestratorTaskError(f"{field} must be ISO-8601")
     try:
@@ -42,6 +42,23 @@ def _timestamp(value: object, field: str) -> datetime:
     if parsed.tzinfo is None:
         raise OrchestratorTaskError(f"{field} must include timezone")
     return parsed
+
+
+def execution_limits(task: dict) -> tuple[list[str], int, int]:
+    """Check the same tool and limit contract at intake and at execution."""
+    tools = task.get("allowed_tools")
+    if (not isinstance(tools, list) or not tools
+            or any(not isinstance(x, str) for x in tools)
+            or len(tools) != len(set(tools))
+            or not set(tools).issubset(ALLOWED_TOOLS)):
+        raise OrchestratorTaskError("requested tools exceed local allowlist")
+    runtime = task.get("max_runtime_minutes")
+    calls = task.get("max_tool_calls")
+    if type(runtime) is not int or not 1 <= runtime <= 120:
+        raise OrchestratorTaskError("max_runtime_minutes out of range")
+    if type(calls) is not int or not 1 <= calls <= 500:
+        raise OrchestratorTaskError("max_tool_calls out of range")
+    return tools, calls, runtime
 
 
 def parse_cloud_task(raw: bytes, *, now: datetime | None = None,
@@ -91,21 +108,9 @@ def parse_cloud_task(raw: bytes, *, now: datetime | None = None,
     if (not isinstance(criteria, list) or not 1 <= len(criteria) <= 20
             or any(not isinstance(x, str) or not x.strip() or len(x) > 500 for x in criteria)):
         raise OrchestratorTaskError("invalid acceptance_criteria")
-    tools = task["allowed_tools"]
-    if (not isinstance(tools, list) or not tools
-            or any(not isinstance(x, str) for x in tools)
-            or len(tools) != len(set(tools))
-            or not set(tools).issubset(ALLOWED_TOOLS)):
-        raise OrchestratorTaskError("requested tools exceed local allowlist")
-    runtime = task["max_runtime_minutes"]
-    calls = task["max_tool_calls"]
-    if type(runtime) is not int or not 1 <= runtime <= 120:
-        raise OrchestratorTaskError("max_runtime_minutes out of range")
-    if type(calls) is not int or not 1 <= calls <= 500:
-        raise OrchestratorTaskError("max_tool_calls out of range")
-
-    created = _timestamp(task["created_at"], "created_at")
-    expires = _timestamp(task["expires_at"], "expires_at")
+    execution_limits(task)
+    created = task_timestamp(task["created_at"], "created_at")
+    expires = task_timestamp(task["expires_at"], "expires_at")
     current = now or datetime.now(timezone.utc)
     if created > current or expires <= current or expires <= created:
         raise OrchestratorTaskError("task is not currently valid")

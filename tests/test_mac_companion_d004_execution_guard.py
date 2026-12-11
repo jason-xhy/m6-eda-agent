@@ -9,6 +9,7 @@ from threading import Event
 from unittest.mock import Mock, patch
 
 from mac_companion.d004_execution import ExecutionGuard, ExecutionDenied
+from mac_companion.d004_owner import D004AttemptOwner
 from mac_companion.d004_receipts import read_scope
 from mac_companion.supervisor import SupervisorError, cancel_task, heartbeat
 from mac_orchestrator.receipt_scope import digest
@@ -27,7 +28,8 @@ class ExecutionGuardTests(unittest.TestCase):
         self.guard = self.new_guard()
 
     def new_guard(self, *, task_id="FIXTURE-001", attempt=1):
-        return ExecutionGuard(self.db, task_id, attempt, clock=lambda: self.now)
+        self.owner = D004AttemptOwner(self.db, task_id, attempt, clock=lambda: self.now)
+        return ExecutionGuard(self.owner)
 
     def call(self, run, *, guard=None, scope=None):
         return (guard or self.guard).invoke(self.scope if scope is None else scope,
@@ -91,7 +93,7 @@ class ExecutionGuardTests(unittest.TestCase):
         for guard, scope in ((self.new_guard(task_id="UNKNOWN"), self.scope),
                              (self.new_guard(attempt=2), self.scope),
                              (self.guard, "0" * 64)):
-            with self.subTest(scope=scope, task=guard.task_id, attempt=guard.attempt):
+            with self.subTest(scope=scope, owner=guard.owner):
                 with self.assertRaises(ExecutionDenied):
                     self.call(run, guard=guard, scope=scope)
         run.assert_not_called()
@@ -139,7 +141,7 @@ class ExecutionGuardTests(unittest.TestCase):
     def test_outcome_write_failure_leaves_pending_evidence_and_charges_call(self):
         self.prepare(limit=1)
         run = Mock(return_value=DOC)
-        with patch("mac_companion.d004_execution.finish_call", side_effect=sqlite3.OperationalError):
+        with patch("mac_companion.d004_owner.finish_call", side_effect=sqlite3.OperationalError):
             with self.assertRaises(ExecutionDenied):
                 self.call(run)
         self.assertEqual(self.incomplete_calls(), 1)
@@ -152,15 +154,15 @@ class ExecutionGuardTests(unittest.TestCase):
     def test_admission_store_failure_never_starts_runner(self):
         self.prepare()
         run = Mock()
-        with patch("mac_companion.d004_execution.reserve_call", side_effect=sqlite3.OperationalError):
+        with patch("mac_companion.d004_owner.reserve_call", side_effect=sqlite3.OperationalError):
             with self.assertRaisesRegex(ExecutionDenied, "D004_CALL_NOT_ADMITTED"):
                 self.call(run)
         run.assert_not_called()
 
     def test_deadline_crossed_inside_reservation_rolls_back_row(self):
         self.prepare(expiry=1050)
-        self.guard = ExecutionGuard(self.db, self.guard.task_id, 1,
-                                    clock=Mock(side_effect=[1049, 1049, 1050]))
+        self.guard = ExecutionGuard(D004AttemptOwner(self.db, "FIXTURE-001", 1,
+                                    clock=Mock(side_effect=[1049, 1049, 1050])))
         run = Mock()
         with self.assertRaisesRegex(ExecutionDenied, "D004_CALL_NOT_ADMITTED"):
             self.call(run)
@@ -175,3 +177,35 @@ class ExecutionGuardTests(unittest.TestCase):
         old.chmod(0o600)
         with self.assertRaises(OSError):
             read_scope(old, self.scope)
+
+    def test_seal_waits_for_admitted_call_and_refuses_late_admission(self):
+        self.prepare(limit=2)
+        late = Mock()
+        self.assertIsNone(self.owner.snapshot(self.scope))
+
+        def run():
+            # The reservation is committed before the runner. A different
+            # transaction seals it while the runner still has no outcome.
+            self.owner.seal(self.scope)
+            self.assertIsNone(self.owner.snapshot(self.scope))
+            with self.assertRaisesRegex(ExecutionDenied, "D004_CALL_NOT_ADMITTED"):
+                self.call(late)
+            return DOC
+
+        result = self.call(run)
+        snapshot = self.owner.snapshot(self.scope)
+        self.assertEqual(snapshot, [(result["d004_receipt"], digest(DOC))])
+        self.owner.seal(self.scope)
+        self.assertEqual(self.owner.snapshot(self.scope), snapshot)
+        late.assert_not_called()
+
+    def test_wrong_scope_does_not_seal_and_cancelled_attempt_cannot_create_seal(self):
+        self.prepare()
+        with self.assertRaises(ValueError):
+            self.owner.seal("0" * 64)
+        self.call(lambda: DOC)
+        cancel_task(self.db, task_id="FIXTURE-001", actor_id="local-operator",
+                    expected_running_attempt=1, now=self.now)
+        with self.assertRaises(ValueError):
+            self.owner.seal(self.scope)
+        self.assertIsNone(self.owner.snapshot(self.scope))

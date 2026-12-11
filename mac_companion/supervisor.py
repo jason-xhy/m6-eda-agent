@@ -351,7 +351,7 @@ def recover_expired_tasks(path: Path, *, now: float | None = None) -> list[str]:
 
 
 @contextmanager
-def running_attempt_transaction(path: Path, *, task_id: str, attempt: int, builder_id: str,
+def _running_attempt_transaction(path: Path, *, task_id: str, attempt: int, builder_id: str,
                                 workspace_id: str, lease_until: float, clock):
     """Serialize attempt-owned data writes with changes in Supervisor state."""
     with closing(_connect(path)) as db, db:
@@ -386,7 +386,7 @@ def fence_running_attempt(path: Path, *, task_id: str, attempt: int, builder_id:
     Acquire the destination write transaction first and check the deadline
     before committing it. No external I/O belongs inside.
     """
-    with running_attempt_transaction(path, task_id=task_id, attempt=attempt,
+    with _running_attempt_transaction(path, task_id=task_id, attempt=attempt,
                                      builder_id=builder_id, workspace_id=workspace_id,
                                      lease_until=lease_until, clock=clock) as (_, check_deadline):
         yield check_deadline

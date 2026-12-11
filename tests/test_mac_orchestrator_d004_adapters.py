@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 from mac_companion.d004_execution import ExecutionGuard, ExecutionDenied
+from mac_companion.d004_owner import D004AttemptOwner
 from mac_companion.d004_receipts import read_scope
 from mac_orchestrator.chat_web import ChatWeb, MacReceiptReader, _sha
 from mac_orchestrator.github_outbox import PrivateGitHubOutbox
@@ -74,7 +75,7 @@ class MacReceiptsTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         tasks = Path(temp.name) / "tasks.db"
         self.binding, self.scope = active_task(tasks, tools=("companion.eda.doc_api", "companion.health"))
-        self.guard = ExecutionGuard(tasks, "FIXTURE-001", 1, clock=lambda: 1010)
+        self.guard = ExecutionGuard(D004AttemptOwner(tasks, "FIXTURE-001", 1, clock=lambda: 1010))
         self.path = tasks
         self.tool = Mock(return_value={"status": "success", "exit_code": 0, "stdout_sha256": "d" * 64})
 

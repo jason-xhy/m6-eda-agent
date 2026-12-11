@@ -39,6 +39,7 @@ class MCPServerTests(unittest.TestCase):
         from mcp import Client
         from mac_companion import mcp_server
         from mac_companion.d004_execution import ExecutionGuard
+        from mac_companion.d004_owner import D004AttemptOwner
         from mac_companion.d004_receipts import read_scope
 
         async def invoke(server, tool, arguments):
@@ -48,7 +49,7 @@ class MCPServerTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             tasks = Path(temp) / "tasks.db"
             _, scope = active_task(tasks, limit=1)
-            guard = ExecutionGuard(tasks, "FIXTURE-001", 1, clock=lambda: 1010)
+            guard = ExecutionGuard(D004AttemptOwner(tasks, "FIXTURE-001", 1, clock=lambda: 1010))
             server = mcp_server.create_server(guard)
             tool = "companion.eda.doc_api"
             with patch.object(mcp_server, "companion_eda_doc_api", return_value=DOC) as call, \
@@ -92,17 +93,16 @@ class MCPServerTests(unittest.TestCase):
                     mcp_server.main([])
         run.assert_not_called()
 
-    def test_d004_startup_composes_guarded_listener(self):
+    def test_db_only_d004_startup_refuses_to_listen(self):
         from mac_companion import mcp_server
 
         with TemporaryDirectory() as temp:
             tasks = Path(temp) / "tasks.db"
             active_task(tasks)
-            server = mcp_server.create_server()
-            with patch.object(mcp_server, "create_server", return_value=server) as create, \
-                 patch.object(server, "run") as run:
+            with patch.object(mcp_server, "create_server") as create, \
+                 patch.object(mcp_server.mcp, "run") as run, patch("sys.stderr"), \
+                 self.assertRaises(SystemExit):
                 mcp_server.main(["--d004", "--supervisor-db", str(tasks),
                                  "--task-id", "FIXTURE-001", "--attempt", "1"])
-            guard, = create.call_args.args
-            self.assertEqual((guard.tasks, guard.task_id, guard.attempt), (tasks.resolve(), "FIXTURE-001", 1))
-            self.assertEqual(run.call_args.kwargs["host"], "127.0.0.1")
+            create.assert_not_called()
+            run.assert_not_called()

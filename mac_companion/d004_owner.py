@@ -1,0 +1,90 @@
+"""Local A-owned policy and durable state operations for one D004 attempt."""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from mac_companion.d004_receipts import (
+    checked_path, finish_call, read_sealed_scope, reserve_call, seal_scope,
+)
+from mac_companion.protocol import validate_operation
+from mac_companion.supervisor import claim_started_at, get_task, _running_attempt_transaction
+from mac_orchestrator.receipt_scope import HEX, attempt_scope
+from mac_orchestrator.task import SHA, TASK_ID, execution_limits, task_timestamp
+
+
+class D004AttemptOwner:
+    def __init__(self, tasks: Path, task_id: str, attempt: int, *, clock=time.time):
+        if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id) or type(attempt) is not int or not 1 <= attempt <= 10:
+            raise ValueError("invalid local D004 task attempt binding")
+        self.tasks = checked_path(tasks).resolve()
+        if not self.tasks.is_file():
+            raise OSError("D004 supervisor database is unavailable")
+        self.task_id = task_id
+        self.attempt = attempt
+        self.clock = clock
+
+    def _scoped_task(self, scope):
+        task = get_task(checked_path(self.tasks), self.task_id, include_payload=True)
+        if task is None:
+            raise ValueError("D004 task is unavailable")
+        payload = task["payload"]
+        manifest, source = payload.get("manifest_sha256"), payload.get("source_commit_sha")
+        if (not isinstance(manifest, str) or not HEX.fullmatch(manifest)
+                or not isinstance(source, str) or not SHA.fullmatch(source)
+                or scope != attempt_scope(self.task_id, self.attempt, manifest, source)):
+            raise ValueError("D004 scope does not match the authorized attempt")
+        return task
+
+    def _bound_attempt(self, scope):
+        task = self._scoped_task(scope)
+        if (task["status"] != "running" or task["attempt_count"] != self.attempt
+                or not task["builder_id"] or not task["workspace_id"] or task["lease_until"] is None):
+            raise ValueError("D004 task attempt is inactive")
+        payload = task["payload"]
+        allowed, limit, runtime = execution_limits(payload)
+        if (payload.get("mode") != "read_only" or payload.get("session_backend") != "chatgpt_ui"
+                or allowed != task["required_capabilities"]):
+            raise ValueError("D004 execution policy differs from the authorized attempt")
+        return task, allowed, limit, runtime
+
+    def _transaction(self, task):
+        return _running_attempt_transaction(
+            self.tasks, task_id=self.task_id, attempt=self.attempt,
+            builder_id=task["builder_id"], workspace_id=task["workspace_id"],
+            lease_until=task["lease_until"], clock=self.clock,
+        )
+
+    def reserve(self, scope, tool, parameters):
+        task, allowed, limit, runtime = self._bound_attempt(scope)
+        if tool not in allowed:
+            raise ValueError("D004 task does not authorize this tool")
+        validate_operation("eda.version" if tool == "companion.health" else "eda.doc_api", parameters)
+        expiry = task_timestamp(task["payload"]["expires_at"], "expires_at")
+        started = claim_started_at(self.tasks, task_id=self.task_id, attempt=self.attempt)
+        if started is None:
+            raise ValueError("invalid D004 task deadline")
+        with self._transaction(task) as (db, check_lease):
+            stamp = check_lease()
+            hard_deadline = min(expiry.timestamp(), started + 60 * runtime)
+            if stamp >= hard_deadline:
+                raise ValueError("D004 task deadline passed")
+            reservation = reserve_call(db, scope, tool, parameters, limit, stamp)
+            if check_lease() >= hard_deadline:
+                raise ValueError("D004 task deadline passed")
+        return reservation
+
+    def finish(self, scope, reservation, result):
+        self._scoped_task(scope)
+        return finish_call(self.tasks, scope, reservation, result)
+
+    def seal(self, scope):
+        """Close admission on trusted local instruction, including during drain."""
+        task, _, _, _ = self._bound_attempt(scope)
+        with self._transaction(task) as (db, check_lease):
+            seal_scope(db, scope)
+            check_lease()
+
+    def snapshot(self, scope):
+        """Read only complete, terminal evidence for a previously sealed scope."""
+        return read_sealed_scope(self.tasks, scope)

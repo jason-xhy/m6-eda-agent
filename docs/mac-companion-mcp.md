@@ -37,25 +37,32 @@ Tool annotations declare read-only behavior, but annotations are hints only. The
 
 ### D004 execution composition
 
-The D004 Builder candidate uses the same module with an explicit local binding
-`--d004 --supervisor-db <absolute-private-A-db> --task-id <id> --attempt <n>`.
-The local launcher selects one A-owned task and attempt. Guarded mode exposes
-only health and documentation. Each call requires the matching scope. The
-server checks the running attempt, lease, manifest and runtime deadlines,
-manifest allowlist and read-only parameter schema, then reserves one call in
-SQLite before invoking the operation. The ordinary listener retains the four
-unbound tools and rejects requests carrying a D004 scope. An incomplete D004
-binding or a legacy receipt-only configuration refuses startup.
+Offline composition injects the A-owned admission port into the guarded MCP
+adapter. The port exposes reservation and completion. A checks the active
+attempt, lease, manifest and runtime deadlines, allowlist and read-only
+parameters before reserving in SQLite. Guarded fixtures expose health and
+documentation and require the matching scope. The ordinary listener retains
+its four tools and rejects D004-scoped requests.
 
-The guarded ledger is a separate table in the A database, so cancellation
-and reservation serialize in the same durable store. Pass the A database
-path to `MacReceiptReader` for candidate tests. Legacy
-receipt databases remain historical evidence. A-owned tasks created without
-persisted expiry require a newly authorized task before guarded execution.
-Trusted local control can pin cancellation to the active attempt via
-`supervisor.cancel_task(..., expected_running_attempt=n)`. A call reserved
-before cancellation may finish within its read-only boundary. Incomplete
-outcome persistence consumes the reservation and blocks scoped evidence readback.
+The old D004 flags are rejected at startup, including a complete
+`--d004 --supervisor-db ... --task-id ... --attempt ...` binding. A deployment
+needs a trusted A endpoint and OS restrictions that deny the listener direct
+access to A state. The offline composition uses a local object in one process.
+
+Cancellation, reservation and sealing serialize through A. Trusted local
+control can cancel the active attempt via
+`supervisor.cancel_task(..., expected_running_attempt=n)`. A trusted completion
+source must request the seal. A call reserved before cancellation or sealing
+can finish within its read-only boundary. A failed outcome write consumes the
+reservation and leaves the sealed snapshot pending.
+
+`compare_sealed_native_turn` is an offline diagnostic over the complete native
+reader and A's terminal snapshot. It compares the receipt and canonical full
+result object digest for each call. The digest excludes the added receipt.
+The formal collector and outbox still require their existing trusted proof
+and separately bind the published bytes. Older receipt-only reads provide
+historical correlation. Tasks created without persisted manifest expiry
+require a newly authorized task before guarded execution.
 
 Scope correlates evidence. It cannot identify a caller or establish which
 Chat conversation can reach this listener. Formal use still requires a

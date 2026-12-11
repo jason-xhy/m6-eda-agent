@@ -32,8 +32,8 @@ def _sha(text):
 class ChatWeb:
     """Access a dedicated normal-Chat tab without navigating or opening new tabs.
 
-    Ordinary Chat submission is held until the product exposes a verifiable
-    complete pre-send tool inventory. Read-only observation still requires
+    Ordinary Chat submission is held pending trusted isolation, delivery
+    correlation and result provenance. Read-only observation still requires
     independently reviewed selectors for tool results and turn completion.
     The tool selector must identify native tool payloads, never model prose.
     The constructor keeps the previous sender arguments for local callers.

@@ -8,8 +8,9 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from mac_orchestrator.receipt_scope import observation
+from mac_orchestrator.receipt_scope import HEX, attempt_scope, digest, observation, validate_calls
 from mac_orchestrator.result_contract import CompleteChatObservation, native_request_digest
+from mac_orchestrator.task import ALLOWED_TOOLS
 
 _ORIGIN = "https://chatgpt.com"
 _CHAT_ID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
@@ -90,7 +91,16 @@ def _check_prompt(user, binding, app_id):
         raise OSError("Chat prompt differs from the delivered bootstrap")
 
 
-def _tool_receipt(record):
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate native result key")
+        result[key] = value
+    return result
+
+
+def _tool_result(record):
     resource = record.get("metadata", {}).get("invoked_resource")
     content = record.get("content", {})
     text = content.get("text") if isinstance(content, dict) else None
@@ -100,12 +110,13 @@ def _tool_receipt(record):
             or len(text) > _MAX_TOOL_TEXT):
         raise OSError("Unverified Companion tool result envelope")
     try:
-        result = json.loads(text)
+        result = json.loads(text, object_pairs_hook=_unique_object)
     except ValueError as exc:
         raise OSError("Invalid Companion tool result JSON") from exc
     if not isinstance(result, dict) or "d004_receipt" not in result:
         raise OSError("Native tool response has no D004 receipt")
-    return result["d004_receipt"]
+    receipt = result.pop("d004_receipt")
+    return receipt, result
 
 
 def inspect_native_turn(conversation, binding, app_id):
@@ -115,8 +126,40 @@ def inspect_native_turn(conversation, binding, app_id):
     tool record. This projection allows reporting a matched Companion pair
     without claiming that the entire Chat turn complied with the tool policy.
     """
-    report, unexpected, _ = _inspect_native_turn(conversation, binding, app_id)
+    report, unexpected, _, _ = _inspect_native_turn(conversation, binding, app_id)
     return report, unexpected
+
+
+def compare_sealed_native_turn(conversation, binding, app_id, *, read_snapshot):
+    """Compare offline result objects against A's closed ledger without writing."""
+    report, unexpected, _, outcomes = _inspect_native_turn(
+        conversation, binding, app_id, require_complete=True)
+    if unexpected:
+        raise OSError("Unexpected native tool record in the completed Chat turn")
+    if report is None:
+        return None
+    scope = attempt_scope(*(binding[field] for field in
+                            ("task_id", "attempt", "manifest_sha256", "source_commit_sha")))
+    snapshot = read_snapshot(scope)
+    if snapshot is None:
+        return None
+    receipts = observation(binding, [receipt for receipt, _ in snapshot])
+    if receipts is None:
+        raise OSError("Chat tool results have no corresponding sealed admissions")
+    try:
+        chat_calls = validate_calls(report["calls"], ALLOWED_TOOLS, 500)
+        mac_calls = validate_calls(receipts["calls"], ALLOWED_TOOLS, 500)
+        chat_hashes = {receipt["call"]["call_id_sha256"]: digest(result)
+                       for receipt, result in outcomes}
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise OSError("Invalid complete D004 result evidence") from exc
+    mac_hashes = {receipt["call"]["call_id_sha256"]: sha for receipt, sha in snapshot}
+    if (chat_calls != mac_calls
+            or any(not isinstance(sha, str) or not HEX.fullmatch(sha) for sha in mac_hashes.values())
+            or chat_hashes != mac_hashes):
+        raise OSError("Native result objects differ from sealed D004 admissions")
+    return {"schema_version": "1", "scope": scope,
+            "calls": [dict(chat_calls[key], result_sha256=chat_hashes[key]) for key in sorted(chat_calls)]}
 
 
 def _inspect_native_turn(conversation, binding, app_id, *, require_complete=False):
@@ -126,7 +169,7 @@ def _inspect_native_turn(conversation, binding, app_id, *, require_complete=Fals
     page = conversation.get("page_info")
     if not isinstance(page, dict) or any(page.get(key) is not False for key in
                                          ("has_previous_page", "has_next_page")):
-        return None, (), None
+        return None, (), None, ()
     messages = conversation.get("messages")
     if not isinstance(messages, list) or not 1 <= len(messages) <= _MAX_MESSAGES:
         raise OSError("Invalid Chat conversation message list")
@@ -150,10 +193,10 @@ def _inspect_native_turn(conversation, binding, app_id, *, require_complete=Fals
     if (final["id"] != conversation.get("current_node") or _role(final) != "assistant"
             or final.get("recipient") != "all" or final.get("status") != _FINISHED
             or final.get("end_turn") is not True or _exchange(final) != exchange):
-        return None, (), None
+        return None, (), None, ()
 
     requests = set()
-    receipts = []
+    outcomes = []
     unexpected = []
     for index, message in enumerate(messages):
         role = _role(message)
@@ -189,11 +232,11 @@ def _inspect_native_turn(conversation, binding, app_id, *, require_complete=Fals
         if not isinstance(parent, str) or parent not in requests or positions[parent] >= index:
             raise OSError("Native tool response is not bound to a unique request")
         requests.remove(parent)
-        receipts.append(_tool_receipt(record))
+        outcomes.append(_tool_result(record))
     if requests:
-        return None, tuple(unexpected), None
+        return None, tuple(unexpected), None, ()
     request = native_request_digest(conversation["conversation_id"], user["id"], exchange)
-    return observation(binding, receipts), tuple(unexpected), request
+    return observation(binding, [receipt for receipt, _ in outcomes]), tuple(unexpected), request, outcomes
 
 
 class ChatConversationReader:
@@ -216,7 +259,7 @@ class ChatConversationReader:
         response = self.read_conversation(ref, deadline)
         if response is None or not _remaining(deadline, self.clock):
             return None
-        report, unexpected, request = _inspect_native_turn(
+        report, unexpected, request, _ = _inspect_native_turn(
             response, binding, self.app_id, require_complete=True)
         if unexpected:
             raise OSError("Unexpected native tool record in the completed Chat turn")
