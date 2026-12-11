@@ -10,11 +10,11 @@ import sys
 import unittest
 from pathlib import Path
 
+from scripts.check_test_coverage import TARGETS, check
+
 ROOT = Path(__file__).resolve().parents[1]
 JOBS = {"blackbox": "blackbox-contract", "whitebox": "whitebox-coverage"}
-INCLUDE = ["*/mac_companion/" + name + ".py" for name in
-           ("supervisor", "delivery", "watchdog", "status_sync", "ci_evidence", "local_runtime", "ssh_runtime")]
-INCLUDE.append("*/mac_orchestrator/visual_observer.py")
+INCLUDE = [f"*/{path}" for path in TARGETS]
 
 
 class Outcome(unittest.TextTestResult):
@@ -35,7 +35,8 @@ def _load(suite):
         ])
     return unittest.TestSuite([
         unittest.TestLoader().discover(str(ROOT / "tests"), pattern=pattern)
-        for pattern in ("test_mac_companion*.py", "test_mac_orchestrator*.py", "test_ci_evidence.py", "test_iteration_suite_runner.py")
+        for pattern in ("test_mac_companion*.py", "test_mac_orchestrator*.py", "test_ci_evidence.py",
+                        "test_coverage_gate.py", "test_iteration_suite_runner.py")
     ])
 
 
@@ -83,7 +84,6 @@ def run(suite, output, coverage_output=None):
         report["failed"] = len(result.failures) + len(result.errors) + len(result.unexpectedSuccesses)
         report["skipped"] = len(result.skipped) + len(result.expectedFailures)
         if cov is not None:
-            from scripts.check_test_coverage import check
             cov.json_report(outfile=str(coverage_output))
             report["coverage_gate"] = check(json.loads(coverage_output.read_text()))
         if not _clean_tracked():

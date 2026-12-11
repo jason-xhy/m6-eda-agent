@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 TARGETS = (
+    "factory_core/evaluation.py",
     "mac_companion/supervisor.py",
     "mac_companion/delivery.py",
     "mac_companion/watchdog.py",

@@ -14,9 +14,18 @@ def body_path(store, scope, call_id):
 
 
 def save_body(path, result):
+    # The admission ledger issues a unique call ID to exactly one producer.
+    if path.exists():
+        raise FileExistsError(path)
     wire = canonical_bytes(result)
-    with NamedTemporaryFile(dir=path.parent) as staged:
-        staged.write(wire)
-        staged.flush()
-        os.fsync(staged.fileno())
-        os.link(staged.name, path)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as staged:
+        try:
+            staged.write(wire)
+            staged.flush()
+            os.fsync(staged.fileno())
+            os.replace(staged.name, path)
+        finally:
+            try:
+                os.unlink(staged.name)
+            except FileNotFoundError:
+                pass
