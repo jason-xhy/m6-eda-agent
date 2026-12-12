@@ -24,6 +24,19 @@ class CoverageGateTests(unittest.TestCase):
     def test_visual_observer_is_an_explicit_coverage_target(self):
         self.assertIn("mac_orchestrator/visual_observer.py", TARGETS)
 
+    def test_synthetic_lines_requires_module_and_branch_counts(self):
+        path = "mac_companion/synthetic_lines.py"
+        self.assertIn(path, TARGETS)
+        with contextlib.redirect_stdout(io.StringIO()):
+            value = report()
+            del value["files"][path]
+            with self.assertRaisesRegex(ValueError, path):
+                check(value)
+            value = report()
+            value["files"][path]["summary"].update(covered_branches=0, num_branches=0)
+            with self.assertRaisesRegex(ValueError, path):
+                check(value)
+
     def test_separate_branch_and_statement_floors(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(check(report()))

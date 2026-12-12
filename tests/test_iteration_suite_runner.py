@@ -29,6 +29,10 @@ class SuiteRunnerTests(unittest.TestCase):
                     yield item
         identifiers = [test.id() for test in flatten(runner._load("whitebox"))]
         self.assertTrue(any("test_mac_orchestrator_visual_observer" in item for item in identifiers))
+        self.assertIn(
+            "test_mac_companion_synthetic_lines.SyntheticLinesWhiteboxTests.test_check_reads_both_artifacts",
+            identifiers,
+        )
 
     def test_counts_actual_success(self):
         code, report = self.execute(lambda: None)
