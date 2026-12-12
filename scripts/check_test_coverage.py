@@ -21,6 +21,22 @@ TARGETS = (
     "mac_companion/__main__.py",
     "mac_orchestrator/visual_observer.py",
 )
+# Keep the approved floor independent of the editable collection list above.
+# Additional collection targets must also meet the existing coverage thresholds.
+REQUIRED_TARGETS = frozenset({
+    "factory_core/evaluation.py",
+    "factory_core/task.py",
+    "mac_companion/supervisor.py",
+    "mac_companion/delivery.py",
+    "mac_companion/watchdog.py",
+    "mac_companion/status_sync.py",
+    "mac_companion/ci_evidence.py",
+    "mac_companion/local_runtime.py",
+    "mac_companion/ssh_runtime.py",
+    "mac_companion/synthetic_lines.py",
+    "mac_companion/__main__.py",
+    "mac_orchestrator/visual_observer.py",
+})
 MIN_STATEMENTS = 80
 MIN_BRANCHES = 65
 MIN_FILE_STATEMENTS = 65
@@ -28,6 +44,9 @@ MIN_FILE_BRANCHES = 45
 
 
 def check(report):
+    absent = REQUIRED_TARGETS.difference(TARGETS)
+    if absent:
+        raise ValueError("missing required coverage configuration: " + ", ".join(sorted(absent)))
     if report.get("meta", {}).get("branch_coverage") is not True:
         raise ValueError("branch coverage not enabled")
     files = report.get("files", {})

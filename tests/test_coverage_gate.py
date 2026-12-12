@@ -1,7 +1,10 @@
 import contextlib
 import io
 import unittest
-from scripts.check_test_coverage import TARGETS, check
+from unittest.mock import patch
+
+from scripts import check_test_coverage
+from scripts.check_test_coverage import REQUIRED_TARGETS, TARGETS, check
 
 
 def report(lines=90, branches=80):
@@ -12,6 +15,40 @@ def report(lines=90, branches=80):
 
 
 class CoverageGateTests(unittest.TestCase):
+    def test_configuration_cannot_drop_any_approved_target(self):
+        self.assertEqual(len(REQUIRED_TARGETS), 12)
+        full_report = report()
+        for missing in sorted(REQUIRED_TARGETS):
+            reduced = tuple(path for path in TARGETS if path != missing)
+            with self.subTest(missing=missing), patch.object(check_test_coverage, "TARGETS", reduced):
+                with self.assertRaisesRegex(ValueError, f"missing required coverage configuration: {missing}"):
+                    check(full_report)
+
+    def test_report_needs_valid_counts_for_each_approved_target(self):
+        for path in sorted(REQUIRED_TARGETS):
+            with self.subTest(path=path), contextlib.redirect_stdout(io.StringIO()):
+                evidence = report()
+                del evidence["files"][path]
+                with self.assertRaisesRegex(ValueError, "missing or ambiguous coverage target"):
+                    check(evidence)
+                for covered, denominator in (("covered_lines", "num_statements"),
+                                             ("covered_branches", "num_branches")):
+                    evidence = report()
+                    evidence["files"][path]["summary"].update({covered: 0, denominator: 0})
+                    with self.assertRaisesRegex(ValueError, "invalid coverage counts"):
+                        check(evidence)
+
+    def test_valid_additional_collection_target_is_accepted(self):
+        added = "mac_companion/configured_extension.py"
+        evidence = report()
+        evidence["files"][added] = evidence["files"][TARGETS[0]]
+        with patch.object(check_test_coverage, "TARGETS", (*TARGETS, added)):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(check(evidence))
+                del evidence["files"][added]
+                with self.assertRaisesRegex(ValueError, "missing or ambiguous coverage target"):
+                    check(evidence)
+
     def test_core_contract_targets_are_required(self):
         for path in ("factory_core/evaluation.py", "factory_core/task.py"):
             with self.subTest(path=path):
