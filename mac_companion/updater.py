@@ -8,6 +8,7 @@ import os
 import shutil
 import tarfile
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
@@ -151,6 +152,38 @@ def _write_active(pointer: Path, release_id: str) -> None:
             pending.unlink(missing_ok=True)
 
 
+class RollbackFailed(TaskError):
+    def __init__(self, failure: str, activation_error: Exception, rollback_error: Exception):
+        super().__init__(f"update {failure}, then rollback failed")
+        self.failure = failure
+        self.activation_error_type = type(activation_error).__name__
+        self.rollback_error_type = type(rollback_error).__name__
+
+
+@contextmanager
+def _locked_installation(install_root: Path):
+    if not install_root.is_absolute() or install_root.is_symlink() or not install_root.is_dir():
+        raise TaskError("update requires an existing absolute installation directory")
+    with (install_root / ".update.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _active_release(install_root: Path) -> str:
+    pointer = install_root / "active"
+    versions = install_root / "versions"
+    if pointer.is_symlink() or not pointer.is_file() or versions.is_symlink():
+        raise TaskError("active update installation is invalid")
+    previous = pointer.read_text().strip()
+    try:
+        release_version(previous)
+    except TaskError as exc:
+        raise TaskError("previous release is unavailable") from exc
+    if (versions / previous).is_symlink() or not (versions / previous).is_dir():
+        raise TaskError("previous release is unavailable")
+    return previous
+
+
 def stage_and_activate_local(
     raw_manifest: bytes,
     signature: bytes,
@@ -169,44 +202,39 @@ def stage_and_activate_local(
     The health callback checks the expected running version within its own
     bounded timeout. No manifest field selects a callback or command.
     """
-    if not install_root.is_absolute() or install_root.is_symlink() or not install_root.is_dir():
-        raise TaskError("update requires an existing absolute installation directory")
+    with _locked_installation(install_root):
+        return _activate_locked(raw_manifest, signature, artifact, public_key, install_root,
+                                _active_release(install_root), platform, restart, healthy)
+
+
+def _activate_locked(raw_manifest, signature, artifact, public_key, install_root,
+                     previous, platform, restart, healthy):
     pointer = install_root / "active"
     versions = install_root / "versions"
-    with (install_root / ".update.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if pointer.is_symlink() or not pointer.is_file() or versions.is_symlink():
-            raise TaskError("active update installation is invalid")
-        previous = pointer.read_text().strip()
-        try:
-            previous_version = release_version(previous)
-        except TaskError as exc:
-            raise TaskError("previous release is unavailable") from exc
-        if (versions / previous).is_symlink() or not (versions / previous).is_dir():
-            raise TaskError("previous release is unavailable")
-        if healthy(previous_version) is not True:
-            raise TaskError("previous release is not healthy")
+    previous_version = release_version(previous)
+    if healthy(previous_version) is not True:
+        raise TaskError("previous release is not healthy")
 
-        staged = stage_signed_update(
-            raw_manifest, signature, artifact, public_key, versions,
-            platform=platform, current_version=previous_version,
-        )
-        release = staged["release_id"]
-        _write_active(pointer, release)
-        failure = "restart_failed"
+    staged = stage_signed_update(
+        raw_manifest, signature, artifact, public_key, versions,
+        platform=platform, current_version=previous_version,
+    )
+    release = staged["release_id"]
+    _write_active(pointer, release)
+    failure = "restart_failed"
+    try:
+        restart()
+        failure = "unhealthy"
+        if healthy(release_version(release)) is not True:
+            raise TaskError("candidate failed health check")
+    except Exception as activation_error:
         try:
+            _write_active(pointer, previous)
             restart()
-            failure = "unhealthy"
-            if healthy(release_version(release)) is not True:
-                raise TaskError("candidate failed health check")
-        except Exception as activation_error:
-            try:
-                _write_active(pointer, previous)
-                restart()
-                if healthy(previous_version) is not True:
-                    raise TaskError("previous release failed health check after restart")
-            except Exception as rollback_error:
-                raise TaskError(f"update {failure}, then rollback failed") from rollback_error
-            return {**staged, "status": "rolled_back", "active_release": previous,
-                    "failure": failure, "error_type": type(activation_error).__name__}
-        return {**staged, "status": "activated", "activated": True, "active_release": release}
+            if healthy(previous_version) is not True:
+                raise TaskError("previous release failed health check after restart")
+        except Exception as rollback_error:
+            raise RollbackFailed(failure, activation_error, rollback_error) from rollback_error
+        return {**staged, "status": "rolled_back", "active_release": previous,
+                "failure": failure, "error_type": type(activation_error).__name__}
+    return {**staged, "status": "activated", "activated": True, "active_release": release}
