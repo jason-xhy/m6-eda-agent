@@ -7,6 +7,26 @@ from pathlib import Path
 
 
 class NamedConnectivityCliTests(unittest.TestCase):
+    def test_retains_an_explicit_schematic_pin_without_either_net_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sch = root / "sch.json"
+            pcb = root / "pcb.json"
+            net = {"name": "TEST_IN", "pins": [{"ref": "X1", "num": "1"}]}
+            sch.write_text(json.dumps([{"schematic": "Factory", "nets": [net],
+                                        "unconnected": [{"ref": "X1", "num": "2"}]}]))
+            pcb.write_text(json.dumps([{"pcb": "Factory", "nets": [net], "pads": 3}]))
+            actual = json.loads(subprocess.check_output([
+                sys.executable, "-B", "-m", "m6eda", "compare-named-nets", str(sch),
+                "--pcb-netlist", str(pcb),
+            ]))
+            self.assertEqual(actual["endpoints"], [
+                {"ref": "X1", "physical_number": "1", "sch_net": "TEST_IN",
+                 "pcb_net": "TEST_IN", "verdict": "match"},
+                {"ref": "X1", "physical_number": "2", "sch_net": None,
+                 "pcb_net": None, "verdict": "unobserved"},
+            ])
+
     def test_reads_two_netlists_and_reports_an_observed_change(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

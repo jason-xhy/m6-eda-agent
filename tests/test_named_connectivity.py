@@ -53,3 +53,24 @@ class NamedConnectivityTests(unittest.TestCase):
             with self.subTest(expected=expected), self.assertRaisesRegex(ValueError, expected):
                 self.write(self.sch, "schematic", assignments)
                 compare_observations(self.sch, self.pcb)
+
+    def test_schematic_unconnected_rows_require_identity_and_preserve_named_assignments(self):
+        self.write(self.sch, "schematic", [("1", "IN")])
+        self.write(self.pcb, "pcb", [("1", "IN"), ("2", "OUT")])
+        document = json.loads(self.sch.read_text())
+        document[0]["unconnected"] = [
+            {"ref": "X1", "num": "1"},
+            {"ref": "X1", "num": "2"},
+            {"ref": "X1"},
+            {"ref": "", "num": "3"},
+            {"ref": "X1", "num": 4},
+            None,
+        ]
+        self.sch.write_text(json.dumps(document))
+        result = compare_observations(self.sch, self.pcb)["endpoints"]
+        self.assertEqual([(row["physical_number"], row["sch_net"], row["pcb_net"],
+                           row["verdict"]) for row in result],
+                         [("1", "IN", "IN", "match"), ("2", None, "OUT", "unobserved")])
+        document[0]["unconnected"] = {"ref": "X1", "num": "3"}
+        self.sch.write_text(json.dumps(document))
+        self.assertEqual(compare_observations(self.sch, self.pcb)["endpoints"], result)

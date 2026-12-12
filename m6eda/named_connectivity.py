@@ -29,6 +29,15 @@ def _observation(path, identity):
             if key in assignments:
                 raise ValueError(f"ambiguous assignment for {ref}.{number}")
             assignments[key] = name
+    if identity == "schematic":
+        unconnected = design.get("unconnected", [])
+        if isinstance(unconnected, list):
+            for pin in unconnected:
+                if not isinstance(pin, dict):
+                    continue
+                ref, number = pin.get("ref"), pin.get("num")
+                if all(isinstance(value, str) and value.strip() for value in (ref, number)):
+                    assignments.setdefault((ref, number), None)
     return assignments, {"design": design[identity], "sha256": hashlib.sha256(raw).hexdigest()}
 
 
