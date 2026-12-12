@@ -1229,6 +1229,9 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
         elif verdict == "rejected" or attempts >= max_attempts:
             new_status = "failed"
             error_code = "EVALUATION_REJECTED"
+        elif _has_upstream_invalidation(db, task_id):
+            new_status = "blocked"
+            error_code = "UPSTREAM_EVIDENCE_INVALIDATED"
         else:
             new_status = "ready"
             error_code = "EVALUATION_CHANGES_REQUESTED"
@@ -1312,7 +1315,7 @@ def invalidate_evidence(path: Path | OwnedLedger, *, task_id: str, reason_code: 
     """Trusted local provisioning only. Records append-only invalidation; actor is not authenticated."""
     if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
         raise SupervisorError("invalid task_id")
-    if not isinstance(reason_code, str) or not re.fullmatch(r"^[A-Z][A-Z0-9_]{2,63}$", reason_code):
+    if not isinstance(reason_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{2,63}", reason_code):
         raise SupervisorError("invalid invalidation reason_code")
     if not isinstance(evidence_ref, str) or not evidence_ref.strip() or len(evidence_ref) > 300:
         raise SupervisorError("invalid evidence_ref")
