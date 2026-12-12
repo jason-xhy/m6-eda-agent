@@ -15,7 +15,9 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
 from uuid import uuid4
+from unittest.mock import patch
 
+from mac_companion import update_controller
 from mac_companion.protocol import TaskError
 from mac_companion.update_controller import (
     ServiceObservation, approve_staged_update, read_audit, recover_update,
@@ -350,6 +352,43 @@ class ControllerContract(unittest.TestCase):
                           "terminal": finished, "cold_pid": cold["reader_pid"],
                           "health": cold["health"], "restarts": self.restarts}))
 
+    def test_recovers_when_stage_directory_was_published_before_the_record(self):
+        identity = str(uuid4())
+        material = bundle("0.1.0", "0.2.0")
+        for name, value in zip(("manifest", "signature", "artifact", "key"), material):
+            (self.root / name).write_bytes(value)
+        _, interrupted = external("crash-stage-publication", self.root, identity)
+        self.assertEqual(interrupted.returncode, -signal.SIGKILL, interrupted.stderr)
+        published = json.loads(interrupted.stdout)
+        directory = self.root / "versions/companion-0.2.0"
+        self.assertEqual(directory.stat().st_ino, published["inode"])
+        self.assertFalse((self.root / f".update-stage-{identity}.json").exists())
+        self.assert_current(self.cold(self.port), "0.1.0")
+        _, retry = external("stage-local", self.root, identity)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        recovered = json.loads(retry.stdout)
+        self.assertNotEqual(recovered["pid"], published["pid"])
+        self.assertEqual(directory.stat().st_ino, published["inode"])
+        self.assertEqual(stage_update(identity, *material, self.root, platform="macos-arm64"),
+                         recovered["stage"])
+        with self.assertRaisesRegex(TaskError, "approval is missing"):
+            self.resume(identity, material)
+        before = self.cold(self.port)
+        self.assert_current(before, "0.1.0")
+        self.assertEqual(before["audit"]["records"], [])
+        self.assertEqual(self.restarts, [])
+        approve_staged_update(identity, self.root, expires_at=approval_expiry())
+        finished = self.resume(identity, material)
+        self.assertEqual(finished["status"], "activated")
+        self.assertEqual(self.resume(identity, material), finished)
+        self.assertEqual(self.restarts, ["companion-0.2.0"])
+        after = self.cold(self.port)
+        self.assert_current(after, "0.2.0")
+        self.assertEqual([row["event"] for row in after["audit"]["records"]], ["started", "finished"])
+        print(json.dumps({"scenario": "stage_publication_recovery", "interrupted": published,
+                          "recovered": recovered, "before_approval": before,
+                          "after_activation": after, "restarts": self.restarts}))
+
     def test_rejected_stages_never_switch_or_consume_approval(self):
         identity = str(uuid4())
         material = bundle("0.1.0", "0.2.0")
@@ -475,13 +514,26 @@ def process_entry(mode, root, argument):
         print(json.dumps({"reader_pid": os.getpid(), "pointer": (root / "active").read_text().strip(),
                           "health": health(int(argument)), "audit": read_audit(root)}))
         return
-    if mode in ("stage-local", "crash-staged"):
+    if mode in ("stage-local", "crash-staged", "crash-stage-publication"):
         material = tuple((root / name).read_bytes()
                          for name in ("manifest", "signature", "artifact", "key"))
         if mode == "stage-local":
             stage = stage_update(argument, *material, root, platform="macos-arm64")
             print(json.dumps({"pid": os.getpid(), "stage": stage}))
             return
+        if mode == "crash-stage-publication":
+            write_record = update_controller._write_local_record
+
+            def interrupt(path, record):
+                if path.name == f".update-stage-{argument}.json":
+                    directory = root / "versions" / record["target_release"]
+                    print(json.dumps({"pid": os.getpid(), "inode": directory.stat().st_ino}), flush=True)
+                    os.kill(os.getpid(), signal.SIGKILL)
+                write_record(path, record)
+
+            with patch.object(update_controller, "_write_local_record", side_effect=interrupt):
+                stage_update(argument, *material, root, platform="macos-arm64")
+            raise AssertionError("stage publication was not interrupted")
     identity, port_text, *apply_args = argument.split(",")
     port = int(port_text)
     if mode == "recover":

@@ -108,17 +108,27 @@ def stage_signed_update(
         raw_manifest, signature, artifact, public_key,
         platform=platform, current_version=current_version, updater_version=updater_version,
     )
+    return _publish_verified_stage(staged, artifact, versions_root)
+
+
+def _version_directory(versions_root: Path, release_id: str) -> Path:
     if not isinstance(versions_root, Path) or not versions_root.is_absolute():
         raise TaskError("versions root must be an absolute local path")
     if versions_root.is_symlink():
         raise TaskError("versions root cannot be a symlink")
+    return versions_root / release_id
+
+
+def _publish_verified_stage(staged, artifact, versions_root, *, before_publish=None):
+    target = _version_directory(versions_root, staged["release_id"])
     versions_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    target = versions_root / staged["release_id"]
     if target.exists():
         raise TaskError("release already staged")
     temporary = Path(tempfile.mkdtemp(prefix=f".{staged['release_id']}.", dir=versions_root))
     try:
         _extract_safe(artifact, temporary)
+        if before_publish is not None:
+            before_publish(temporary)
         os.replace(temporary, target)
     except Exception:
         shutil.rmtree(temporary, ignore_errors=True)

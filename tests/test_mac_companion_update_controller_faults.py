@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +13,7 @@ from uuid import uuid4
 
 from mac_companion import update_controller as controller
 from mac_companion.protocol import TaskError
-from tests.blackbox.test_update_controller import bundle, external
+from tests.blackbox.test_update_controller import approval_expiry, bundle, external
 
 
 class ControllerFaults(unittest.TestCase):
@@ -34,6 +35,77 @@ class ControllerFaults(unittest.TestCase):
             identity, *material, self.root, platform="macos-arm64",
             restart=restart or self.restart, healthy=healthy or (lambda _: True),
         )
+
+    def test_incomplete_stage_retries_only_with_evidence_of_ownership(self):
+        identity = str(uuid4())
+        material = bundle("0.1.0", "0.2.0")
+        stage_path = self.root / f".update-stage-{identity}.json"
+        target = self.root / "versions/companion-0.2.0"
+        write_record = controller._write_local_record
+
+        def stage(operation=identity, bundle_material=material, root=None):
+            return controller.stage_update(operation, *bundle_material, root or self.root,
+                                           platform="macos-arm64")
+
+        def interrupt(path, record):
+            if path == stage_path:
+                raise OSError("publication interrupted")
+            write_record(path, record)
+
+        with patch.object(controller, "_write_local_record", side_effect=interrupt):
+            with self.assertRaisesRegex(OSError, "publication interrupted"):
+                stage()
+        self.assertFalse(stage_path.exists())
+        self.assertTrue(target.is_dir())
+        with self.assertRaisesRegex(TaskError, "not owned"):
+            stage(str(uuid4()))
+        alternate_material = bundle("0.1.0", "0.2.0", good=False)
+        with self.assertRaisesRegex(TaskError, "intent does not match"):
+            stage(bundle_material=alternate_material)
+        copied = self.root.parent / f"copied-{identity}"
+        self.addCleanup(shutil.rmtree, copied)
+        shutil.copytree(self.root, copied)
+        with self.assertRaisesRegex(TaskError, "intent does not match"):
+            stage(root=copied)
+        payload = target / "worker/companion.py"
+        original = payload.read_bytes()
+        payload.write_bytes(b"changed")
+        with self.assertRaisesRegex(TaskError, "contents changed"):
+            stage()
+        payload.write_bytes(original)
+        original_dir = target.with_name("preserved-dir")
+        target.rename(original_dir)
+        shutil.copytree(original_dir, target)
+        with self.assertRaisesRegex(TaskError, "not owned"):
+            stage()
+        shutil.rmtree(target)
+        original_dir.rename(target)
+        record = stage()
+        self.assertEqual(stage(), record)
+        with self.assertRaisesRegex(TaskError, "existing stage does not match"):
+            stage(bundle_material=alternate_material)
+        self.assertFalse((self.root / f".update-stage-intent-{identity}.json").exists())
+        self.assertEqual(self.pointer.read_text(), "companion-0.1.0\n")
+        self.assertFalse(self.journal.exists())
+
+    def test_stage_persists_before_approval_and_activates_once(self):
+        identity = str(uuid4())
+        material = bundle("0.1.0", "0.2.0")
+        controller.stage_update(identity, *material, self.root, platform="macos-arm64")
+
+        def resume():
+            return controller.resume_staged_update(identity, *material, self.root,
+                                                   platform="macos-arm64", restart=self.restart,
+                                                   healthy=lambda _: True)
+
+        with self.assertRaisesRegex(TaskError, "approval is missing"):
+            resume()
+        self.assertEqual(self.restarts, [])
+        controller.approve_staged_update(identity, self.root, expires_at=approval_expiry())
+        result = resume()
+        self.assertEqual(result["status"], "activated")
+        self.assertEqual(resume(), result)
+        self.assertEqual(self.restarts, ["companion-0.2.0"])
 
     def test_torn_terminal_keeps_complete_prefix_and_recovers_once(self):
         first_id, torn_id = str(uuid4()), str(uuid4())

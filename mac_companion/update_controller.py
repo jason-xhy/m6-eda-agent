@@ -20,9 +20,10 @@ from mac_companion.updater import (
     _activate_locked,
     _active_release,
     _locked_installation,
+    _publish_verified_stage,
     _switch_release,
     _verified_material,
-    stage_signed_update,
+    _version_directory,
 )
 
 _JOURNAL = "update-audit.jsonl"
@@ -194,6 +195,10 @@ def _stage_path(root: Path, operation_id: str) -> Path:
     return root / f".update-stage-{operation_id}.json"
 
 
+def _stage_intent_path(root: Path, operation_id: str) -> Path:
+    return root / f".update-stage-intent-{operation_id}.json"
+
+
 def _approval_path(root: Path, operation_id: str) -> Path:
     return root / f".update-approval-{operation_id}.json"
 
@@ -269,22 +274,63 @@ def _material_identity(raw, signature, artifact, public_key, platform):
             "platform": platform}
 
 
+def _directory_identity(path: Path) -> list:
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise TaskError("invalid staged update directory")
+    return [info.st_dev, info.st_ino]
+
+
 def stage_update(operation_id, raw, signature, artifact, public_key, install_root, *, platform):
     """Stage inside a controller-owned root and record the exact material for approval."""
     _check_id(operation_id)
     with _locked_installation(install_root):
         previous = _active_release(install_root)
         path = _stage_path(install_root, operation_id)
+        intent_path = _stage_intent_path(install_root, operation_id)
         audit = read_audit(install_root)
-        if path.exists() or path.is_symlink() or operation_id in audit["terminal"] or audit["pending"]:
+        if operation_id in audit["terminal"] or audit["pending"]:
             raise TaskError("stage UUID already exists or an update is pending")
-        staged = stage_signed_update(raw, signature, artifact, public_key, install_root / "versions",
-                                     platform=platform, current_version=release_version(previous))
+        staged = _verified_material(raw, signature, artifact, public_key, platform=platform,
+                                    current_version=release_version(previous))
+        versions = install_root / "versions"
+        target = _version_directory(versions, staged["release_id"])
         binding = {"operation_id": operation_id, "installation": _root_identity(install_root),
                    "prior_release": previous, "target_release": staged["release_id"],
-                   "material": _material_identity(raw, signature, artifact, public_key, platform),
-                   "contents": _staged_inventory(Path(staged["staged_path"]), durable=True)}
+                   "material": _material_identity(raw, signature, artifact, public_key, platform)}
+        if path.exists() or path.is_symlink():
+            record, _ = _read_local_record(path, "stage")
+            if record != {**binding, "contents": _staged_inventory(target)}:
+                raise TaskError("existing stage does not match the operation or contents")
+            return record
+
+        if intent_path.exists() or intent_path.is_symlink():
+            intent, _ = _read_local_record(intent_path, "stage intent")
+            if any(intent.get(key) != value for key, value in binding.items()):
+                raise TaskError("stage intent does not match the operation or material")
+        else:
+            intent = None
+
+        if target.exists() or target.is_symlink():
+            if intent is None or intent.get("directory") != _directory_identity(target):
+                raise TaskError("existing staged directory is not owned by this operation")
+            contents = _staged_inventory(target, durable=True)
+            if contents != intent.get("contents"):
+                raise TaskError("staged update contents changed")
+        else:
+            def prepare(directory):
+                prepared = {**binding, "directory": _directory_identity(directory),
+                            "contents": _staged_inventory(directory, durable=True)}
+                _write_local_record(intent_path, prepared)
+
+            _publish_verified_stage(staged, artifact, versions, before_publish=prepare)
+            _sync_directory(versions)
+            intent, _ = _read_local_record(intent_path, "stage intent")
+            contents = intent["contents"]
+
+        binding["contents"] = contents
         _write_local_record(path, binding)
+        intent_path.unlink(missing_ok=True)
         return binding
 
 
