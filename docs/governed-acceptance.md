@@ -59,7 +59,7 @@ Builder（提交在 `submit_for_evaluation` 的 `evidence["architecture_review"]
 
 - 密钥撤权与轮换已由 G4 候选提供，详见 [key-revocation.md](key-revocation.md)。
 - 面向业务内容的确定性语义门（`ResultPolicy` 生产实现）。
-- 运行中任务撤权（mid-run revocation）。
+- 运行中任务撤权（mid-run revocation）已由 G5 候选提供，详见 [midrun-revocation.md](midrun-revocation.md)。
 - Builder 主体签名认证与策略规则局部摘要。
 
 ## 6. 确定性语义门扩展（G2 候选）

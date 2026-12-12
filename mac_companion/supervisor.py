@@ -257,6 +257,16 @@ def _connect(path: Path | OwnedLedger, *, retry_initialization: bool = False) ->
             revoked_at REAL NOT NULL,
             PRIMARY KEY(project_id, key_id)
         );
+        CREATE TABLE IF NOT EXISTS attempt_revocations (
+            task_id TEXT NOT NULL REFERENCES tasks(task_id),
+            attempt INTEGER NOT NULL,
+            builder_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            reason_code TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            revoked_at REAL NOT NULL,
+            PRIMARY KEY(task_id, attempt)
+        );
         CREATE INDEX IF NOT EXISTS idx_tasks_schedule
             ON tasks(status, priority DESC, created_at);
         CREATE INDEX IF NOT EXISTS idx_events_task
@@ -346,6 +356,16 @@ def _has_upstream_invalidation(db: sqlite3.Connection, task_id: str) -> bool:
         if db.execute("SELECT 1 FROM evidence_invalidations WHERE task_id=? LIMIT 1", (upstream,)).fetchone():
             return True
     return False
+
+
+def _is_attempt_revoked(db: sqlite3.Connection, task_id: str, attempt: int) -> bool:
+    return (
+        db.execute(
+            "SELECT 1 FROM attempt_revocations WHERE task_id=? AND attempt=? LIMIT 1",
+            (task_id, attempt),
+        ).fetchone()
+        is not None
+    )
 
 
 def _refresh_readiness(db: sqlite3.Connection, stamp: float) -> None:
@@ -750,14 +770,22 @@ def submit_for_evaluation(path: Path | OwnedLedger, *, task_id: str, builder_id:
     encoded, digest = _canonical(evidence, limit=65_536, field="evidence")
     stamp = _stamp(now)
     with _write(path) as db:
+        ev_attempt = evidence.get("attempt") if isinstance(evidence, dict) else None
+        if type(ev_attempt) is int and ev_attempt >= 1 and _is_attempt_revoked(db, task_id, ev_attempt):
+            raise SupervisorError("attempt lease revoked; late submission rejected")
         row = db.execute(
             """SELECT lease_until, attempt_count FROM tasks
                WHERE task_id=? AND status='running' AND builder_id=?""",
             (task_id, builder_id),
         ).fetchone()
         if row is None or row[0] is None or row[0] <= stamp:
+            cur = db.execute("SELECT attempt_count FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+            if cur is not None and _is_attempt_revoked(db, task_id, cur[0]):
+                raise SupervisorError("attempt lease revoked; late submission rejected")
             raise SupervisorError("task lease is not owned or has expired")
         attempt = row[1]
+        if _is_attempt_revoked(db, task_id, attempt):
+            raise SupervisorError("attempt lease revoked; late submission rejected")
         reports = _iteration_reports(evidence, attempt)
         _store_test_runs(db, task_id, attempt, "builder", reports)
         db.execute(
@@ -881,6 +909,8 @@ def configure_semantic_checkers(path: Path | OwnedLedger, *, project_id: str,
 
 
 def _verification_context(db, task_id, attempt, role):
+    if _is_attempt_revoked(db, task_id, attempt):
+        raise SupervisorError("revoked attempt cannot enter evaluation")
     row = db.execute(
         """SELECT project_id, status, attempt_count, payload_json, payload_sha256
            FROM tasks WHERE task_id=?""", (task_id,),
@@ -1049,6 +1079,8 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
         if row is None:
             raise SupervisorError("unknown task_id")
         status, builder_id, builder_workspace, attempts, max_attempts, project, payload_json, payload_digest = row
+        if _is_attempt_revoked(db, task_id, attempts):
+            raise SupervisorError("revoked attempt cannot enter evaluation")
         if status != "awaiting_evaluation":
             raise SupervisorError("task is not awaiting evaluation")
         if evaluator_id == builder_id or evaluator_workspace_id == builder_workspace:
@@ -1518,6 +1550,114 @@ def rotate_evaluator_key(path: Path | OwnedLedger, *, project_id: str, new_key_i
         "actor_id": actor_id,
         "rotated_at": stamp,
     }
+
+
+def revoke_attempt(path: Path | OwnedLedger, *, task_id: str, expected_attempt: int,
+                   reason_code: str, actor_id: str, now: float | None = None) -> dict:
+    """Trusted local control only. Revoke an active running/awaiting_evaluation attempt mid-run."""
+    if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+        raise SupervisorError("invalid task_id")
+    if type(expected_attempt) is not int or expected_attempt < 1:
+        raise SupervisorError("invalid expected_attempt")
+    if not isinstance(reason_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{2,63}", reason_code):
+        raise SupervisorError("invalid revocation reason_code")
+    if (not isinstance(actor_id, str) or not _ACTOR_ID.fullmatch(actor_id)
+            or actor_id in {"supervisor", "builder", "evaluator"}):
+        raise SupervisorError("invalid actor_id")
+    stamp = _stamp(now)
+    with _write(path) as db:
+        row = db.execute(
+            "SELECT status, attempt_count, builder_id, workspace_id FROM tasks WHERE task_id=?",
+            (task_id,),
+        ).fetchone()
+        if row is None:
+            raise SupervisorError("unknown task_id")
+        existing = db.execute(
+            """SELECT builder_id, workspace_id, reason_code, actor_id, revoked_at
+               FROM attempt_revocations WHERE task_id=? AND attempt=?""",
+            (task_id, expected_attempt),
+        ).fetchone()
+        if existing is not None:
+            if existing[2] != reason_code:
+                raise SupervisorError("attempt already revoked")
+            return {
+                "task_id": task_id,
+                "attempt": expected_attempt,
+                "builder_id": existing[0],
+                "workspace_id": existing[1],
+                "reason_code": existing[2],
+                "actor_id": existing[3],
+                "revoked_at": existing[4],
+            }
+        status, attempt_count, builder_id, workspace_id = row
+        if (attempt_count != expected_attempt or status not in {"running", "awaiting_evaluation"}
+                or not isinstance(builder_id, str) or not builder_id
+                or not isinstance(workspace_id, str) or not workspace_id):
+            raise SupervisorError("task attempt is not active")
+        db.execute(
+            """INSERT INTO attempt_revocations
+               (task_id, attempt, builder_id, workspace_id, reason_code, actor_id, revoked_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (task_id, expected_attempt, builder_id, workspace_id, reason_code, actor_id, stamp),
+        )
+        db.execute(
+            """UPDATE tasks SET status='interrupted', builder_id=NULL, workspace_id=NULL,
+               lease_until=NULL, last_error_code='ATTEMPT_REVOKED', updated_at=?
+               WHERE task_id=?""",
+            (stamp, task_id),
+        )
+        _event(db, task_id, actor_id, "attempt_revoked", {
+            "attempt": expected_attempt,
+            "builder_id": builder_id,
+            "workspace_id": workspace_id,
+            "reason_code": reason_code,
+            "previous_status": status,
+        }, stamp)
+        _refresh_readiness(db, stamp)
+    return {
+        "task_id": task_id,
+        "attempt": expected_attempt,
+        "builder_id": builder_id,
+        "workspace_id": workspace_id,
+        "reason_code": reason_code,
+        "actor_id": actor_id,
+        "revoked_at": stamp,
+    }
+
+
+def check_attempt_active(path: Path | OwnedLedger, *, task_id: str, attempt: int,
+                         builder_id: str, workspace_id: str, now: float | None = None) -> dict:
+    """Verify an active running attempt lease at stage boundaries (fail closed if revoked)."""
+    if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+        raise SupervisorError("invalid task_id")
+    if type(attempt) is not int or attempt < 1:
+        raise SupervisorError("invalid attempt")
+    if not isinstance(builder_id, str) or not _ACTOR_ID.fullmatch(builder_id):
+        raise SupervisorError("invalid builder_id")
+    if not isinstance(workspace_id, str) or not _ACTOR_ID.fullmatch(workspace_id):
+        raise SupervisorError("invalid workspace_id")
+    stamp = _stamp(now)
+    with closing(_connect(path)) as db:
+        if db.execute("SELECT 1 FROM tasks WHERE task_id=?", (task_id,)).fetchone() is None:
+            raise SupervisorError("unknown task_id")
+        if _is_attempt_revoked(db, task_id, attempt):
+            raise SupervisorError("attempt lease revoked")
+        row = db.execute(
+            """SELECT status, attempt_count, builder_id, workspace_id, lease_until
+               FROM tasks WHERE task_id=?""",
+            (task_id,),
+        ).fetchone()
+        if (row is None or row[0] != "running" or row[1] != attempt
+                or row[2] != builder_id or row[3] != workspace_id
+                or row[4] is None or row[4] <= stamp):
+            raise SupervisorError("attempt lease is inactive or expired")
+        return {
+            "task_id": task_id,
+            "attempt": attempt,
+            "builder_id": builder_id,
+            "workspace_id": workspace_id,
+            "lease_until": row[4],
+        }
 
 
 def get_task(path: Path | OwnedLedger, task_id: str, *, include_payload: bool = False,
