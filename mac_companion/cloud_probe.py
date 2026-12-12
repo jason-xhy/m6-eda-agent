@@ -177,7 +177,9 @@ def _load_executed_result(state: Path, claim: dict, task_id: str,
         raise ProbeError("missing local executed result path")
     path = Path(claim["result_path"])
     expected = root / f"{task_id}.json"
-    if path != expected or path.is_symlink() or path.resolve() != expected or not path.is_file():
+    if (not path.is_absolute() or path.name != f"{task_id}.json"
+            or path.parent.resolve() != root or path.is_symlink()
+            or path.resolve() != expected or not path.is_file()):
         raise ProbeError("local executed result path is not the expected regular file")
     with path.open("rb") as stream:
         raw = stream.read(131_073)
