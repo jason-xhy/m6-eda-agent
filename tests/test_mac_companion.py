@@ -208,6 +208,9 @@ class RunnerTests(unittest.TestCase):
             claim = _claim_task(ledger, "H001-API-003", "b" * 64)
             self.assertEqual(claim["status"], "executed")
             self.assertEqual(Path(claim["result_path"]), result_path)
+            self.assertEqual(claim["result_sha256"], _sha(result_path.read_bytes()))
+            with self.assertRaises(TaskError):
+                _mark_task_published(ledger, "H001-API-003")
             self.assertTrue(_reserve_publication(ledger, "H001-API-003"))
             self.assertFalse(_reserve_publication(ledger, "H001-API-003"))
             _mark_task_published(ledger, "H001-API-003")
