@@ -119,6 +119,22 @@ def enqueue(path: Path, *, message_id: str, transport: str,
         return True
 
 
+def record_pending_reason(path: Path, *, message_id: str, transport: str,
+                          expected_payload_sha256: str, reason: str, now: float) -> bool:
+    """Record an availability observation on an exact, unclaimed delivery."""
+    if not isinstance(reason, str) or not _ERROR_CODE.fullmatch(reason):
+        raise DeliveryError("invalid pending reason")
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        updated = db.execute(
+            """UPDATE deliveries SET last_error_code=?, updated_at=?
+               WHERE message_id=? AND transport=? AND payload_sha256=?
+               AND status='pending' AND attempts=0""",
+            (reason, _now(now), message_id, transport, expected_payload_sha256),
+        )
+        return updated.rowcount == 1
+
+
 def claim_next(path: Path, *, transport: str, now: float | None = None,
                lease_seconds: int = 60, target_message_id: str | None = None,
                expected_payload_sha256: str | None = None) -> dict | None:

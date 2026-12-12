@@ -4,6 +4,8 @@ All ChatGPT observations are explicit local fixtures; no GUI or model is used.
 """
 import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -80,6 +82,56 @@ class BootstrapSchedulingContractTests(unittest.TestCase):
         self.assertEqual(get_session(self.sessions, "SELECTED-001")["session_state"], "bound")
         self.assertEqual(self.run_selected(adapter)["status"], "skipped")
         adapter.assert_called_once()
+        self.assert_other_unchanged()
+
+    def test_unavailable_first_send_stays_queued_until_observed_available(self):
+        fallback = {name: Mock() for name in ("API", "Work", "Codex")}
+        for index, reason in enumerate(("AUTH_UNAVAILABLE", "QUOTA_EXHAUSTED")):
+            with self.subTest(reason=reason):
+                task_id = f"AVAILABILITY-{index}"
+                manifest, message_id = self.add(task_id, 999)
+
+                def verified(**request):
+                    self.assertEqual((request["task_id"], request["message_id"]), (task_id, message_id))
+                    return {"schema_version": "1", "outcome": "verified", "session_ref": "local-fixture",
+                            "message_id": message_id,
+                            "prompt_sha256": hashlib.sha256(request["prompt"].encode()).hexdigest()}
+
+                submit = Mock(side_effect=verified)
+                availability = Mock(return_value=reason)
+                for _ in range(2):
+                    result = self.run_selected(submit, manifest=manifest, availability=availability)
+                    self.assertEqual((result["status"], result["code"]), ("queued", reason))
+                cold = subprocess.check_output([
+                    sys.executable, "-B", "-c",
+                    "import json, sys; from pathlib import Path; from mac_companion import delivery, supervisor; "
+                    "from mac_orchestrator.registry import get_session; "
+                    "print(json.dumps([supervisor.get_task(Path(sys.argv[1]),sys.argv[4],read_only=True), "
+                    "delivery.get_delivery(Path(sys.argv[2]),sys.argv[5]), "
+                    "get_session(Path(sys.argv[3]),sys.argv[4])]))",
+                    str(self.tasks), str(self.messages), str(self.sessions), task_id, message_id,
+                ], text=True)
+                task, message, session = json.loads(cold)
+                self.assertEqual((task["task_id"], task["status"], task["attempt_count"]),
+                                 (task_id, "ready", 0))
+                self.assertEqual((message["message_id"], message["status"], message["attempts"],
+                                  message["last_error_code"]), (message_id, "pending", 0, reason))
+                self.assertIsNone(session)
+                submit.assert_not_called()
+                availability.return_value = "available"
+                self.assertEqual(self.run_selected(submit, manifest=manifest, availability=availability)
+                                 ["code"], "VERIFIED_BOOTSTRAP_RECEIPT")
+                self.assertEqual(self.run_selected(submit, manifest=manifest, availability=availability)
+                                 ["code"], "TASK_NOT_FIRST_READY")
+                submit.assert_called_once()
+                delivered = delivery.get_delivery(self.messages, message_id)
+                self.assertEqual((delivered["status"], delivered["attempts"], delivered["last_error_code"]),
+                                 ("delivered", 1, None))
+                self.assertEqual(get_session(self.sessions, task_id)["session_state"], "bound")
+        for counter in fallback.values():
+            counter.assert_not_called()
+            counter("counter-positive-control")
+            counter.assert_called_once_with("counter-positive-control")
         self.assert_other_unchanged()
 
     def test_unavailable_message_does_not_claim_task_or_unrelated_message(self):

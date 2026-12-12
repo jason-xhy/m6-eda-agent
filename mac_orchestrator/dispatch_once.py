@@ -38,6 +38,7 @@ def _stamp(clock: Callable[[], float]) -> float:
 def dispatch_bootstrap_once(tasks: Path, messages: Path, sessions: Path, *,
                             manifest: PendingTask, builder_id: str, workspace_id: str,
                             submit: Callable[..., dict], clock: Callable[[], float] = time.time,
+                            availability: Callable[[], str] | None = None,
                             task_lease_seconds: int = 300,
                             delivery_lease_seconds: int = 120) -> dict:
     """Match one authenticated manifest to its exact ready task and queued message.
@@ -48,6 +49,7 @@ def dispatch_bootstrap_once(tasks: Path, messages: Path, sessions: Path, *,
     does not renew execution leases, reconcile unknown sends, or complete tasks.
     The operator must provide the trusted local adapter and valid authorization;
     manifest data cannot choose an executable or a backend.
+    An optional adapter availability probe may defer a first send without claiming it.
     """
     if len({p.resolve() for p in (tasks, messages, sessions)}) != 3 or not callable(submit):
         raise ValueError("distinct stores and explicit local adapter required")
@@ -73,8 +75,17 @@ def dispatch_bootstrap_once(tasks: Path, messages: Path, sessions: Path, *,
         message_id, payload = bootstrap_message(task)
         digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True,
                                             separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
-        if expiry <= _stamp(clock):
+        observation = "available" if availability is None else availability()
+        now = _stamp(clock)
+        if expiry <= now:
             return _out("blocked", "MANIFEST_EXPIRED")
+        if observation in ("AUTH_UNAVAILABLE", "QUOTA_EXHAUSTED"):
+            if delivery.record_pending_reason(messages, message_id=message_id, transport="chatgpt.ui",
+                                              expected_payload_sha256=digest, reason=observation, now=now):
+                return _out("queued", observation)
+            return _out("skipped", "EXACT_MESSAGE_NOT_AVAILABLE")
+        if observation != "available":
+            return _out("blocked", "INVALID_AVAILABILITY_OBSERVATION")
     except _EXPECTED:
         return _out("blocked", "BOOTSTRAP_PREFLIGHT_FAILED")
 

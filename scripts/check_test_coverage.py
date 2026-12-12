@@ -19,6 +19,7 @@ TARGETS = (
     "mac_companion/ssh_runtime.py",
     "mac_companion/d004_workspace.py",
     "mac_orchestrator/visual_observer.py",
+    "mac_orchestrator/dispatch_once.py",
     "m6eda/named_connectivity.py",
 )
 MIN_STATEMENTS = 80
