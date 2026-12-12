@@ -202,12 +202,14 @@ class RunnerTests(unittest.TestCase):
             ledger = root / "ledger.sqlite"
             result_path = root / "result.json"
             result_path.write_text('{"task_id":"H001-API-003"}')
-            from mac_companion.runner import _sha
+            from mac_companion.runner import _reserve_publication, _sha
             _claim_task(ledger, "H001-API-003", "b" * 64)
             _mark_task_executed(ledger, "H001-API-003", result_path, _sha(result_path.read_bytes()))
             claim = _claim_task(ledger, "H001-API-003", "b" * 64)
             self.assertEqual(claim["status"], "executed")
             self.assertEqual(Path(claim["result_path"]), result_path)
+            self.assertTrue(_reserve_publication(ledger, "H001-API-003"))
+            self.assertFalse(_reserve_publication(ledger, "H001-API-003"))
             _mark_task_published(ledger, "H001-API-003")
             with self.assertRaises(TaskError):
                 _claim_task(ledger, "H001-API-003", "b" * 64)
