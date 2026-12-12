@@ -58,8 +58,9 @@ Builder（提交在 `submit_for_evaluation` 的 `evidence["architecture_review"]
 ## 5. 尚未覆盖项（后续细节）
 
 - 密钥撤权与轮换已由 G4 候选提供，详见 [key-revocation.md](key-revocation.md)。
-- 面向业务内容的确定性语义门（`ResultPolicy` 生产实现）。
+- 面向业务内容的确定性语义门（`ResultPolicy` 生产实现）已扩展至 EDA 领域，详见 [semantic-gate.md](semantic-gate.md)。
 - 运行中任务撤权（mid-run revocation）已由 G5 候选提供，详见 [midrun-revocation.md](midrun-revocation.md)。
+- Fail-closed 类型化任务计划与执行前门禁已由 G7 候选提供，详见 [typed-plans.md](typed-plans.md)。
 - Builder 主体签名认证与策略规则局部摘要。
 
 ## 6. 确定性语义门扩展（G2 候选）

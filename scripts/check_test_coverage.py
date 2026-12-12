@@ -33,6 +33,8 @@ TARGETS = (
     "factory_core/semantic.py",
     "mac_companion/semantic_checkers.py",
     "m6eda/semantic_checker.py",
+    "factory_core/typed_plan.py",
+    "mac_companion/typed_plan_runner.py",
 )
 # Keep the approved floor independent of the editable collection list above.
 # Additional collection targets must also meet the existing coverage thresholds.
