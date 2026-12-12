@@ -51,13 +51,14 @@ def validate_capability_specs(specs: object) -> dict[str, dict]:
         if not isinstance(params, dict) or len(params) > 30:
             raise ValueError(f"invalid capability params for {cap_id}")
         for pname, ptype in params.items():
-            if not isinstance(pname, str) or not _PARAM_NAME.fullmatch(pname) or ptype not in PRIMITIVE_TYPES:
+            if (not isinstance(pname, str) or not _PARAM_NAME.fullmatch(pname)
+                    or not isinstance(ptype, str) or ptype not in PRIMITIVE_TYPES):
                 raise ValueError(f"invalid param spec {pname!r} for {cap_id}")
-        if spec["output_type"] not in PRIMITIVE_TYPES:
+        if not isinstance(spec["output_type"], str) or spec["output_type"] not in PRIMITIVE_TYPES:
             raise ValueError(f"invalid output_type for {cap_id}")
-        if spec["side_effect"] not in SIDE_EFFECTS:
+        if not isinstance(spec["side_effect"], str) or spec["side_effect"] not in SIDE_EFFECTS:
             raise ValueError(f"invalid side_effect for {cap_id}")
-        if spec["risk_tier"] not in RISK_ORDER:
+        if not isinstance(spec["risk_tier"], str) or spec["risk_tier"] not in RISK_ORDER:
             raise ValueError(f"invalid risk_tier for {cap_id}")
         validated[cap_id] = spec
     return validated
@@ -79,7 +80,7 @@ def validate_typed_plan(
         raise ValueError("invalid attempt")
     if type(max_budget) is not int or not 1 <= max_budget <= 100:
         raise ValueError("invalid max_budget")
-    if not isinstance(allowed_capabilities, (list, set, frozenset)):
+    if not isinstance(allowed_capabilities, (list, set, frozenset)) or any(not isinstance(c, str) for c in allowed_capabilities):
         raise ValueError("invalid allowed_capabilities")
     allowed = frozenset(allowed_capabilities)
     specs = validate_capability_specs(capability_specs)
@@ -93,10 +94,10 @@ def validate_typed_plan(
     if type(plan["attempt"]) is not int or plan["attempt"] != attempt:
         raise ValueError("typed plan attempt mismatch")
     mode = plan["mode"]
-    if mode not in MODES:
+    if not isinstance(mode, str) or mode not in MODES:
         raise ValueError("unsupported typed plan mode")
     max_risk_tier = plan["max_risk_tier"]
-    if max_risk_tier not in RISK_ORDER:
+    if not isinstance(max_risk_tier, str) or max_risk_tier not in RISK_ORDER:
         raise ValueError("invalid typed plan max_risk_tier")
     if plan["fail_closed"] is not True:
         raise ValueError("typed plan must declare fail_closed=True")
@@ -126,10 +127,10 @@ def validate_typed_plan(
         if step["output_type"] != spec["output_type"]:
             raise ValueError(f"step {step_id} output_type mismatch")
         after = step["after"]
-        if not isinstance(after, list) or len(set(after)) != len(after):
-            raise ValueError(f"invalid after dependencies on step {step_id}")
-        if any(not isinstance(dep, str) or dep == step_id for dep in after):
+        if not isinstance(after, list) or any(not isinstance(dep, str) or dep == step_id for dep in after):
             raise ValueError(f"invalid dependency reference on step {step_id}")
+        if len(set(after)) != len(after):
+            raise ValueError(f"invalid after dependencies on step {step_id}")
         step_map[step_id] = step
         declared_order.append(step_id)
 
