@@ -8,17 +8,18 @@ import time
 from d004_contract.receipt_scope import attempt_scope, digest
 from d004_contract.task import OPERATIONS, SHA, execution_limits, task_timestamp
 from factory_core.result import ResultBinding, verify_result_body
+from mac_companion import d004_workspace
 from mac_companion.d004_execution import ExecutionGuard
 from mac_companion.d004_owner import D004AttemptOwner, LOCAL_BACKEND
 from mac_companion.d004_receipts import checked_path
 from mac_companion.d004_result_store import body_path, save_body
 from mac_companion.protocol import validate_operation
-from mac_companion.supervisor import claim_next, create_task, evaluate_task, get_task
+from mac_companion.supervisor import cancel_task, claim_next, create_task, evaluate_task, get_task
 from mac_companion.tools import companion_health, run_readonly_operation
 
 
 def register_local_task(tasks, approval, *, project_id, source_commit_sha, now=None,
-                        require_actual_tool_result=False):
+                        require_actual_tool_result=False, workspace=None):
     """Persist an approved v1 single-tool task and return the Supervisor pin."""
     if type(approval) is not dict or set(approval) != {
         "schema_version", "task_id", "tool", "parameters", "expires_at",
@@ -47,6 +48,8 @@ def register_local_task(tasks, approval, *, project_id, source_commit_sha, now=N
     }
     if require_actual_tool_result:
         payload["require_actual_tool_result"] = True
+    if workspace is not None:
+        payload["workspace"] = d004_workspace.validate(workspace)
     execution_limits(payload)
     return create_task(
         checked_path(tasks), task_id=approval["task_id"], project_id=project_id,
@@ -100,6 +103,34 @@ def invoke_local(owner, scope, tool, parameters, *, result_store=None):
         path = body_path(result_store, scope, receipt["call"]["call_id_sha256"])
         save_body(path, {key: value for key, value in response.items() if key != "d004_receipt"})
     return response
+
+
+def read_workspace_input(owner, scope, *, branch, filename):
+    """Read a declared file from the active task's bound synthetic repository."""
+    if owner.backend != LOCAL_BACKEND:
+        raise ValueError("workspace operation requires a local D004 owner")
+    task, *_ = owner._bound_attempt(scope)
+    if owner.clock() >= task["lease_until"]:
+        raise ValueError("workspace read requires a live task lease")
+    payload = task["payload"]
+    return d004_workspace.read(owner.tasks, task["task_id"],
+                               d004_workspace.validate(payload.get("workspace")),
+                               payload["source_commit_sha"], branch, filename)
+
+
+def cancel_local_task(owner, scope, *, actor_id):
+    """Use normal attempt-fenced cancellation, then apply the persisted exit list."""
+    if owner.backend != LOCAL_BACKEND:
+        raise ValueError("workspace operation requires a local D004 owner")
+    task = owner._scoped_task(scope)
+    if task["attempt_count"] != owner.attempt:
+        raise ValueError("task attempt differs from the local workspace binding")
+    workspace = d004_workspace.validate(task["payload"].get("workspace"))
+    if task["status"] != "cancelled":
+        cancel_task(owner.tasks, task_id=owner.task_id, actor_id=actor_id,
+                    now=owner.clock(), expected_running_attempt=owner.attempt)
+    return {"task_id": owner.task_id, "status": "cancelled",
+            **d004_workspace.cleanup(owner.tasks, owner.task_id, workspace)}
 
 
 def read_local_result(tasks, result_store, *, binding: ResultBinding):
