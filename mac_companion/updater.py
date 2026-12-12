@@ -104,6 +104,30 @@ def stage_signed_update(
     updater_version: str = "0.1.0",
 ) -> dict:
     """Verify signer and artifact, then atomically stage into a versioned directory."""
+    staged = _verified_material(
+        raw_manifest, signature, artifact, public_key,
+        platform=platform, current_version=current_version, updater_version=updater_version,
+    )
+    if not isinstance(versions_root, Path) or not versions_root.is_absolute():
+        raise TaskError("versions root must be an absolute local path")
+    if versions_root.is_symlink():
+        raise TaskError("versions root cannot be a symlink")
+    versions_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = versions_root / staged["release_id"]
+    if target.exists():
+        raise TaskError("release already staged")
+    temporary = Path(tempfile.mkdtemp(prefix=f".{staged['release_id']}.", dir=versions_root))
+    try:
+        _extract_safe(artifact, temporary)
+        os.replace(temporary, target)
+    except Exception:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise
+    return {**staged, "staged_path": str(target)}
+
+
+def _verified_material(raw_manifest, signature, artifact, public_key, *,
+                       platform, current_version, updater_version="0.1.0"):
     data, manifest_digest = verify_signed_manifest(
         raw_manifest, signature, public_key,
         platform=platform, current_version=current_version,
@@ -114,28 +138,12 @@ def stage_signed_update(
     artifact_digest = _sha(artifact)
     if artifact_digest != data["artifact_sha256"]:
         raise TaskError("update artifact digest mismatch")
-    if not isinstance(versions_root, Path) or not versions_root.is_absolute():
-        raise TaskError("versions root must be an absolute local path")
-    if versions_root.is_symlink():
-        raise TaskError("versions root cannot be a symlink")
-    versions_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    target = versions_root / data["release_id"]
-    if target.exists():
-        raise TaskError("release already staged")
-    temporary = Path(tempfile.mkdtemp(prefix=f".{data['release_id']}.", dir=versions_root))
-    try:
-        _extract_safe(artifact, temporary)
-        os.replace(temporary, target)
-    except Exception:
-        shutil.rmtree(temporary, ignore_errors=True)
-        raise
     return {
         "status": "staged",
         "release_id": data["release_id"],
         "manifest_sha256": manifest_digest,
         "artifact_sha256": artifact_digest,
         "signer_key_id": hashlib.sha256(public_key).hexdigest()[:16],
-        "staged_path": str(target),
         "activated": False,
     }
 
@@ -209,7 +217,6 @@ def stage_and_activate_local(
 
 def _activate_locked(raw_manifest, signature, artifact, public_key, install_root,
                      previous, platform, restart, healthy):
-    pointer = install_root / "active"
     versions = install_root / "versions"
     previous_version = release_version(previous)
     if healthy(previous_version) is not True:
@@ -219,6 +226,12 @@ def _activate_locked(raw_manifest, signature, artifact, public_key, install_root
         raw_manifest, signature, artifact, public_key, versions,
         platform=platform, current_version=previous_version,
     )
+    return _switch_release(staged, install_root, previous, restart, healthy)
+
+
+def _switch_release(staged, install_root, previous, restart, healthy):
+    pointer = install_root / "active"
+    previous_version = release_version(previous)
     release = staged["release_id"]
     _write_active(pointer, release)
     failure = "restart_failed"

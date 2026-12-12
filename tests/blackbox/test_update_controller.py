@@ -3,12 +3,14 @@ import hashlib
 import json
 import os
 import selectors
+import shutil
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -16,7 +18,8 @@ from uuid import uuid4
 
 from mac_companion.protocol import TaskError
 from mac_companion.update_controller import (
-    ServiceObservation, read_audit, recover_update, run_update,
+    ServiceObservation, approve_staged_update, read_audit, recover_update,
+    resume_staged_update, run_update, stage_update,
 )
 from mac_companion.update_manifest import canonical_manifest
 from tests import test_mac_companion_updater as signed_fixture
@@ -88,6 +91,10 @@ def external(mode, root, argument):
                mode, str(root), str(argument)]
     process = subprocess.run(command, capture_output=True, text=True, timeout=12)
     return command, process
+
+
+def approval_expiry():
+    return (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
 
 
 class ControllerContract(unittest.TestCase):
@@ -303,6 +310,162 @@ class ControllerContract(unittest.TestCase):
     def test_terminal_directory_sync_failure_leaves_cold_pending(self):
         self.assert_terminal_sync_failure(True)
 
+    def stage_in_child(self, identity, material):
+        for name, value in zip(("manifest", "signature", "artifact", "key"), material):
+            (self.root / name).write_bytes(value)
+        _, process = external("stage-local", self.root, identity)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        receipt = json.loads(process.stdout)
+        self.assertNotEqual(receipt["pid"], os.getpid())
+        self.assertEqual(receipt["stage"]["target_release"], "companion-0.2.0")
+        self.assert_current(self.cold(self.port), "0.1.0")
+        self.assertEqual(read_audit(self.root)["records"], [])
+        self.assertEqual(self.restarts, [])
+        approve_staged_update(identity, self.root, expires_at=approval_expiry())
+        return receipt
+
+    def resume(self, identity, material, root=None):
+        return resume_staged_update(identity, *material, root or self.root,
+                                    platform="macos-arm64", restart=self.restart,
+                                    healthy=self.healthy)
+
+    def test_approved_staging_resumes_in_separate_process_once(self):
+        identity = str(uuid4())
+        material = bundle("0.1.0", "0.2.0")
+        origin = self.stage_in_child(identity, material)
+        finished = self.resume(identity, material)
+        self.assertEqual(finished["status"], "activated")
+        self.assertEqual(finished["writer_pid"], os.getpid())
+        self.assertNotEqual(finished["writer_pid"], origin["pid"])
+        self.assertEqual(self.resume(identity, material), finished)
+        with self.assertRaisesRegex(TaskError, "entry point"):
+            self.run_signed(identity, material)
+        with self.assertRaisesRegex(TaskError, "consumed"):
+            approve_staged_update(identity, self.root, expires_at=approval_expiry())
+        self.assertEqual(self.restarts, ["companion-0.2.0"])
+        cold = self.cold(self.port)
+        self.assert_current(cold, "0.2.0")
+        self.assertEqual([row["event"] for row in cold["audit"]["records"]], ["started", "finished"])
+        print(json.dumps({"scenario": "approved_stage_resume", "stage_pid": origin["pid"],
+                          "terminal": finished, "cold_pid": cold["reader_pid"],
+                          "health": cold["health"], "restarts": self.restarts}))
+
+    def test_rejected_stages_never_switch_or_consume_approval(self):
+        identity = str(uuid4())
+        material = bundle("0.1.0", "0.2.0")
+        self.stage_in_child(identity, material)
+        path = self.root / f".update-approval-{identity}.json"
+        raw_approval = path.read_bytes()
+        approval = json.loads(raw_approval)
+        payload = self.root / "versions/companion-0.2.0/worker/companion.py"
+        raw_payload = payload.read_bytes()
+        signature = (*material[:1], b"\x00" + material[1], *material[2:])
+        artifact = (*material[:2], material[2] + b"changed", material[3])
+        cases = []
+
+        def check(label, verdict, input_material=material, root=None):
+            with self.assertRaisesRegex(TaskError, verdict) as rejected:
+                self.resume(identity, input_material, root)
+            self.assertEqual(self.restarts, [])
+            self.assert_current(self.cold(self.port), "0.1.0")
+            self.assertEqual(read_audit(self.root)["records"], [])
+            cases.append({"case": label, "verdict": str(rejected.exception),
+                          "active": self.pointer.read_text().strip(),
+                          "restart_count": len(self.restarts)})
+
+        path.unlink()
+        check("missing_approval", "approval is missing")
+        path.write_text(json.dumps({**approval, "stage_sha256": "0" * 64}))
+        check("wrong_approval", "approval does not match")
+        path.write_text(json.dumps({**approval, "expires_at": "2000-01-01T00:00:00+00:00"}))
+        check("expired_approval", "approval expired")
+        path.write_bytes(raw_approval)
+        check("changed_signature", "signed material changed", signature)
+        check("changed_archive", "signed material changed", artifact)
+        payload.write_bytes(b"changed")
+        check("changed_payload", "contents changed")
+        payload.write_bytes(raw_payload)
+        extra = payload.with_name("extra.py")
+        extra.symlink_to(payload)
+        check("extra_symlink", "invalid staged update content")
+        extra.unlink()
+        copied = self.root / "different-installation"
+        shutil.copytree(self.root, copied, ignore=shutil.ignore_patterns(copied.name))
+        check("wrong_installation", "does not belong to this installation", root=copied)
+        other_release = self.root / "versions/companion-0.0.9"
+        other_release.mkdir()
+        self.pointer.write_text("companion-0.0.9\n")
+        with self.assertRaisesRegex(TaskError, "prior release changed"):
+            self.resume(identity, material)
+        self.assertEqual(self.pointer.read_text(), "companion-0.0.9\n")
+        self.assertEqual(read_audit(self.root)["records"], [])
+        self.assertEqual(self.restarts, [])
+        cases.append({"case": "changed_prior_release", "verdict": "staged update prior release changed",
+                      "active": self.pointer.read_text().strip(),
+                      "restart_count": len(self.restarts)})
+        self.pointer.write_text("companion-0.1.0\n")
+        self.assertEqual(self.resume(identity, material)["status"], "activated")
+        self.assertEqual(self.restarts, ["companion-0.2.0"])
+        self.assertTrue(all(case["restart_count"] == 0 for case in cases))
+        print(json.dumps({"scenario": "staged_rejections", "cases": cases}))
+
+    def test_staged_update_rolls_back_to_healthy_previous_version(self):
+        identity = str(uuid4())
+        material = bundle("0.1.0", "0.2.0", good=False)
+        self.stage_in_child(identity, material)
+        terminal = self.resume(identity, material)
+        self.assertEqual(terminal["status"], "rolled_back")
+        self.assertEqual(self.resume(identity, material), terminal)
+        self.assertEqual(self.restarts, ["companion-0.2.0", "companion-0.1.0"])
+        self.assert_current(self.cold(self.port), "0.1.0")
+        print(json.dumps({"scenario": "staged_rollback", "terminal": terminal,
+                          "restarts": self.restarts}))
+
+    def test_staged_update_recovers_after_process_termination_without_replay(self):
+        identity = str(uuid4())
+        material = bundle("0.1.0", "0.2.0")
+        self.stage_in_child(identity, material)
+        _, process = external("crash-staged", self.root, f"{identity},{self.port}")
+        self.assertEqual(process.returncode, -signal.SIGKILL, process.stderr)
+        observed = json.loads(process.stdout)
+        self.addCleanup(os.kill, observed["service_pid"], signal.SIGTERM)
+        self.assert_current(self.cold(observed["port"]), "0.2.0")
+        with self.assertRaisesRegex(TaskError, "recover the pending update"):
+            self.resume(identity, material)
+        _, recovered = external("recover", self.root, f"{identity},{observed['port']}")
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        record = json.loads(recovered.stdout)
+        self.assertEqual(record["historical_outcome"], "unknown")
+        self.assertTrue(record["pointer_matches_service"])
+        self.assertEqual(self.resume(identity, material), record)
+        self.assertEqual(self.restarts, [])
+        self.assertEqual(observed["restarts"], 1)
+        print(json.dumps({"scenario": "staged_crash", "child": observed, "recovery": record}))
+
+    def test_ordinary_task_runner_cannot_update(self):
+        receipts = []
+        for operation in ("update.stage", "update.approve", "update.activate", "update.rollback"):
+            inbox = self.root / f"{operation}.json"
+            outbox = self.root / f"{operation}-receipt.json"
+            inbox.write_text(json.dumps({
+                "schema_version": "1", "task_id": "staged-update-boundary",
+                "operation": operation, "parameters": {}, "requested_by_commit": "a" * 40,
+                "mode": "read_only", "expires_at": approval_expiry(),
+            }))
+            process = subprocess.run(
+                [sys.executable, "-B", "-m", "mac_companion",
+                 "--inbox", str(inbox), "--outbox", str(outbox)],
+                capture_output=True, text=True, timeout=12,
+            )
+            self.assertEqual(process.returncode, 2, process.stderr)
+            receipt = json.loads(outbox.read_text())
+            self.assertIn("operation not allowlisted", json.dumps(receipt))
+            receipts.append({"operation": operation, "exit": process.returncode, "receipt": receipt})
+        self.assert_current(self.cold(self.port), "0.1.0")
+        self.assertEqual(read_audit(self.root)["records"], [])
+        self.assertEqual(self.restarts, [])
+        print(json.dumps({"scenario": "ordinary_task_rejected", "receipts": receipts}))
+
 
 def process_entry(mode, root, argument):
     if mode == "audit":
@@ -312,6 +475,13 @@ def process_entry(mode, root, argument):
         print(json.dumps({"reader_pid": os.getpid(), "pointer": (root / "active").read_text().strip(),
                           "health": health(int(argument)), "audit": read_audit(root)}))
         return
+    if mode in ("stage-local", "crash-staged"):
+        material = tuple((root / name).read_bytes()
+                         for name in ("manifest", "signature", "artifact", "key"))
+        if mode == "stage-local":
+            stage = stage_update(argument, *material, root, platform="macos-arm64")
+            print(json.dumps({"pid": os.getpid(), "stage": stage}))
+            return
     identity, port_text, *apply_args = argument.split(",")
     port = int(port_text)
     if mode == "recover":
@@ -331,7 +501,7 @@ def process_entry(mode, root, argument):
 
     def check(version):
         result = health(port)
-        if mode == "crash" and service is not None:
+        if mode in ("crash", "crash-staged") and service is not None:
             assert result == {"version": version, "healthy": True}
             print(json.dumps({"writer_pid": os.getpid(), "service_pid": service.pid,
                               "port": port, "restarts": 1}), flush=True)
@@ -346,6 +516,9 @@ def process_entry(mode, root, argument):
     elif mode == "crash":
         run_update(identity, *bundle("0.2.0", "0.3.0"), root, platform="macos-arm64",
                    restart=restart, healthy=check)
+    elif mode == "crash-staged":
+        resume_staged_update(identity, *material, root, platform="macos-arm64",
+                             restart=restart, healthy=check)
 
 
 if __name__ == "__main__":

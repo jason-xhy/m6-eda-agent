@@ -83,6 +83,29 @@ The default policy is **stage then request local approval**. Automatic installat
 - On crash, failed healthcheck, or timeout, supervisor restores the previous pointer and restarts the previous version.
 - Keep at least two known-good versions and a bounded rollback history.
 
+### Controller-owned local test installation
+
+For a cold two-phase update, the trusted local controller calls
+`stage_update` with an operation UUID and the signed bundle. This records
+the installation identity, prior and target releases, signed material
+digests, and the expanded tree. The local approval boundary calls
+`approve_staged_update` for that UUID with a timezone-aware expiration.
+The approval binds the exact persisted stage record. The installation root
+and its records must be writable only by the trusted local controller.
+
+A later process calls `resume_staged_update` with the same UUID and bundle,
+the locally pinned key, and fixed restart and health callbacks. It checks the
+approval and the current installation, reverifies the signed bundle, and
+compares the expanded tree before recording a start and switching the
+active pointer. A durable start consumes approval for activation. A retry
+of a recorded terminal operation returns its audit record. After an
+interruption with a pending start, `recover_update` records the observed
+pointer and service state without replaying the restart.
+
+The trusted single-call `run_update` is still available for its existing
+callers. These controller functions are for a local test installation. The
+ordinary worker task interface has no approval or activation operation.
+
 ## 6. Update task schema and permissions
 
 The normal task runner's operations remain limited to read-only EDA/metadata actions. Update offers are a separate message type handled only by the updater.
