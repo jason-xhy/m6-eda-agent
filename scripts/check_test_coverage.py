@@ -21,6 +21,7 @@ TARGETS = (
     "mac_orchestrator/visual_observer.py",
     "mac_orchestrator/dispatch_once.py",
     "m6eda/named_connectivity.py",
+    "mac_orchestrator/b_runtime.py",
 )
 MIN_STATEMENTS = 80
 MIN_BRANCHES = 65

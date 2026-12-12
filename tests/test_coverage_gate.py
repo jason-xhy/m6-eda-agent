@@ -38,6 +38,23 @@ class CoverageGateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, path):
                 check(value)
 
+    def test_b_runtime_requires_module_and_branch_counts(self):
+        path = "mac_orchestrator/b_runtime.py"
+        self.assertIn(path, TARGETS)
+        with contextlib.redirect_stdout(io.StringIO()):
+            value = report()
+            del value["files"][path]
+            with self.assertRaisesRegex(ValueError, path):
+                check(value)
+            value = report()
+            del value["files"][path]["summary"]["num_branches"]
+            with self.assertRaisesRegex(KeyError, "num_branches"):
+                check(value)
+            value = report()
+            value["files"][path]["summary"].update(covered_branches=0, num_branches=0)
+            with self.assertRaisesRegex(ValueError, path):
+                check(value)
+
     def test_separate_branch_and_statement_floors(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(check(report()))
