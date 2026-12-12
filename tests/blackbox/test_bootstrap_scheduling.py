@@ -17,6 +17,7 @@ from mac_orchestrator.chat_dispatch import enqueue_ready_task
 from mac_orchestrator.dispatch_once import dispatch_bootstrap_once
 from mac_orchestrator.github_inbox import PendingTask
 from mac_orchestrator.registry import get_session
+from mac_orchestrator.session_delivery import reconcile_local_bootstrap
 from mac_orchestrator.supervisor_intake import import_cloud_task
 from mac_orchestrator.task import parse_cloud_task
 
@@ -132,6 +133,90 @@ class BootstrapSchedulingContractTests(unittest.TestCase):
             counter.assert_not_called()
             counter("counter-positive-control")
             counter.assert_called_once_with("counter-positive-control")
+        self.assert_other_unchanged()
+
+    def test_local_cold_read_binds_exact_target_attempt_and_bytes(self):
+        target = "local:fixture-chat"
+        saved = {}
+
+        def submit(**request):
+            self.assertEqual(get_session(self.sessions, "SELECTED-001")["session_ref"], target)
+            saved.update(session_ref=request["session_ref"], message_id=request["message_id"],
+                         attempt=1, prompt_bytes=request["prompt"].encode("utf-8"))
+            raise OSError("acknowledgement lost")
+
+        adapter = Mock(side_effect=submit)
+        self.assertEqual(self.run_selected(adapter, local_target=target)["status"], "unknown")
+
+        def reconcile(read):
+            return reconcile_local_bootstrap(self.tasks, self.messages, self.sessions,
+                                             task_id="SELECTED-001", attempt=1, read=read)
+
+        for changed in ({"session_ref": "local:other"}, {"attempt": 2}, {"prompt_bytes": b"other"}):
+            self.assertEqual(reconcile(lambda **key: {**saved, **changed})["status"], "unknown")
+        self.assertEqual(reconcile(Mock(side_effect=OSError))["status"], "unknown")
+        self.assertEqual(delivery.get_delivery(self.messages, self.target_message)["status"], "unknown")
+        self.assertEqual(get_session(self.sessions, "SELECTED-001")["session_state"], "unknown")
+        with patch.object(delivery, "resolve_unknown", side_effect=delivery.DeliveryError("interrupted")):
+            self.assertEqual(reconcile(lambda **key: saved)["status"], "unknown")
+        self.assertEqual(get_session(self.sessions, "SELECTED-001")["session_state"], "bound")
+        self.assertEqual(reconcile(lambda **key: saved)["status"], "delivered")
+        unused = Mock()
+        self.assertEqual(reconcile(unused)["status"], "delivered")
+        unused.assert_not_called()
+        adapter.assert_called_once()
+        self.assert_other_unchanged()
+
+    def test_unavailable_then_local_target_delivery_and_unknown_reconciliation(self):
+        target = "local:combined-chat"
+        saved = {}
+
+        def submit(**request):
+            self.assertEqual(request["session_ref"], target)
+            self.assertEqual(get_session(self.sessions, "SELECTED-001")["session_ref"], target)
+            saved.update(session_ref=request["session_ref"], message_id=request["message_id"],
+                         attempt=1, prompt_bytes=request["prompt"].encode("utf-8"))
+            raise OSError("acknowledgement lost")
+
+        adapter = Mock(side_effect=submit)
+        availability = Mock(return_value="QUOTA_EXHAUSTED")
+        queued = self.run_selected(adapter, availability=availability, local_target=target)
+        self.assertEqual((queued["status"], queued["code"]), ("queued", "QUOTA_EXHAUSTED"))
+        self.assertEqual(supervisor.get_task(self.tasks, "SELECTED-001")["status"], "ready")
+        self.assertEqual(delivery.get_delivery(self.messages, self.target_message)["status"], "pending")
+        self.assertIsNone(get_session(self.sessions, "SELECTED-001"))
+        adapter.assert_not_called()
+
+        availability.return_value = "available"
+        unknown = self.run_selected(adapter, availability=availability, local_target=target)
+        self.assertEqual(unknown["status"], "unknown")
+        self.assertEqual(get_session(self.sessions, "SELECTED-001")["session_state"], "unknown")
+        adapter.assert_called_once()
+
+        reconciled_json = subprocess.check_output([
+            sys.executable, "-B", "-c",
+            "import base64, json, sys; from pathlib import Path; "
+            "from mac_orchestrator.session_delivery import reconcile_local_bootstrap; "
+            "saved = json.loads(sys.argv[4]); saved['prompt_bytes'] = base64.b64decode(saved['prompt_b64']); "
+            "del saved['prompt_b64']; "
+            "print(json.dumps(reconcile_local_bootstrap(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), "
+            "task_id='SELECTED-001', attempt=1, read=lambda **k: saved)))",
+            str(self.tasks), str(self.messages), str(self.sessions),
+            json.dumps({
+                "session_ref": saved["session_ref"],
+                "message_id": saved["message_id"],
+                "attempt": saved["attempt"],
+                "prompt_b64": __import__("base64").b64encode(saved["prompt_bytes"]).decode("ascii"),
+            }),
+        ], text=True)
+        reconciled = json.loads(reconciled_json)
+        self.assertEqual(reconciled["status"], "delivered")
+        self.assertEqual(get_session(self.sessions, "SELECTED-001")["session_state"], "bound")
+        self.assertEqual(delivery.get_delivery(self.messages, self.target_message)["status"], "delivered")
+        unused = Mock()
+        self.assertEqual(reconcile_local_bootstrap(self.tasks, self.messages, self.sessions,
+                                                   task_id="SELECTED-001", attempt=1, read=unused)["status"], "delivered")
+        unused.assert_not_called()
         self.assert_other_unchanged()
 
     def test_unavailable_message_does_not_claim_task_or_unrelated_message(self):

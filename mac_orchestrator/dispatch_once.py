@@ -17,7 +17,9 @@ from mac_companion import delivery, supervisor
 from mac_orchestrator.chat_dispatch import bootstrap_message
 from mac_orchestrator.github_inbox import PendingTask
 from mac_orchestrator.registry import get_session
-from mac_orchestrator.session_delivery import deliver_claimed_bootstrap, validate_manifest_task
+from mac_orchestrator.session_delivery import (
+    deliver_claimed_bootstrap, validate_local_target, validate_manifest_task,
+)
 from mac_orchestrator.task import OrchestratorTaskError
 
 _EXPECTED = (delivery.DeliveryError, supervisor.SupervisorError,
@@ -39,6 +41,7 @@ def dispatch_bootstrap_once(tasks: Path, messages: Path, sessions: Path, *,
                             manifest: PendingTask, builder_id: str, workspace_id: str,
                             submit: Callable[..., dict], clock: Callable[[], float] = time.time,
                             availability: Callable[[], str] | None = None,
+                            local_target: str | None = None,
                             task_lease_seconds: int = 300,
                             delivery_lease_seconds: int = 120) -> dict:
     """Match one authenticated manifest to its exact ready task and queued message.
@@ -53,6 +56,8 @@ def dispatch_bootstrap_once(tasks: Path, messages: Path, sessions: Path, *,
     """
     if len({p.resolve() for p in (tasks, messages, sessions)}) != 3 or not callable(submit):
         raise ValueError("distinct stores and explicit local adapter required")
+    if local_target is not None:
+        validate_local_target(local_target)
     if type(task_lease_seconds) is not int or not 30 <= task_lease_seconds <= 86400:
         raise ValueError("invalid task lease duration")
     if type(delivery_lease_seconds) is not int or not 5 <= delivery_lease_seconds <= 3600:
@@ -127,4 +132,5 @@ def dispatch_bootstrap_once(tasks: Path, messages: Path, sessions: Path, *,
     if claimed is None:
         return no_send("EXACT_TASK_NOT_AVAILABLE")
     return deliver_claimed_bootstrap(tasks, messages, sessions, task_claim=claimed,
-                                     message=message, manifest=manifest, submit=submit, clock=clock)
+                                     message=message, manifest=manifest, submit=submit,
+                                     clock=clock, local_target=local_target)
