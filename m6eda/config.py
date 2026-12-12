@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from m6eda.policy import load_policy
 
-def load_config(path):
+def load_config(path, *, registered=()):
     p=Path(path)
     c=json.loads(p.read_text(encoding="utf-8"))
     if not isinstance(c,dict) or set(c)!={"schema","provider","model","adapter","policy"} or c["schema"]!="m6-config-v1":
@@ -15,4 +15,4 @@ def load_config(path):
     name=c["policy"]
     if not isinstance(name,str) or name not in ("review-only","revision-rehearsal"):
         raise ValueError("unknown policy profile")
-    return c,load_policy(p.parent/(name+".json"))
+    return c,load_policy(p.parent/(name+".json"), registered=registered)
