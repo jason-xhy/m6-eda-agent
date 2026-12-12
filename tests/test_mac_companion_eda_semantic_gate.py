@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from factory_core.result import ResultBinding
+from factory_core.semantic import validate_semantic_verdict
 from m6eda.named_connectivity import compare_observations
 from m6eda.semantic_checker import (
     EDA_NAMED_CONNECTIVITY,
@@ -96,6 +97,23 @@ class EdaSemanticCheckerTests(unittest.TestCase):
         res_bad = checker(self.binding, body_bad, self._contract(_sha(sch), _sha(pcb_bad)))
         self.assertEqual(res_bad["verdict"], "mismatch")
         self.assertIn("U1.1", res_bad["details"][0])
+
+        # Oversized ref/num must be truncated to keep details[0] <= 500 chars
+        long_ref = "U" * 600
+        sch_long = _netlist("schematic", "board", [{"name": "VCC", "pins": [{"ref": long_ref, "num": "1"}]}])
+        pcb_long = _netlist("pcb", "board", [{"name": "GND", "pins": [{"ref": long_ref, "num": "1"}]}])
+        body_long = _compare_bytes(sch_long, pcb_long)
+        store[_sha(sch_long)] = sch_long
+        store[_sha(pcb_long)] = pcb_long
+        c_long = self._contract(_sha(sch_long), _sha(pcb_long))
+        res_long = checker(self.binding, body_long, c_long)
+        self.assertEqual(res_long["verdict"], "mismatch")
+        self.assertLessEqual(len(res_long["details"][0]), 500)
+        validate_semantic_verdict(
+            res_long, contract=c_long, project_id=self.binding.project_id,
+            task_id=self.binding.task_id, attempt=self.binding.attempt,
+            candidate_commit=self.binding.candidate, result_sha256=_sha(body_long),
+        )
 
         # Unobserved endpoint -> mismatch when allow_unobserved=false, match when true
         sch_un = _netlist("schematic", "board", [], unconnected=[{"ref": "U1", "num": "2"}])

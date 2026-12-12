@@ -93,9 +93,10 @@ def named_connectivity_checker(
         mismatches = [ep for ep in endpoints if ep["verdict"] == "mismatch"]
         if mismatches:
             first = mismatches[0]
+            loc = f"{first['ref']}.{first['physical_number']}"[:200]
             return _verdict(
                 binding, body, contract, "mismatch",
-                [f"{len(mismatches)} net mismatch(es), first at {first['ref']}.{first['physical_number']}"],
+                [f"{len(mismatches)} net mismatch(es), first at {loc}"],
             )
         unobserved = [ep for ep in endpoints if ep["verdict"] == "unobserved"]
         if allow_unobserved == "false" and unobserved:
