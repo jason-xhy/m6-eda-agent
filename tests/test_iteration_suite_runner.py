@@ -20,7 +20,7 @@ class SuiteRunnerTests(unittest.TestCase):
                 code = runner.run("blackbox", path)
             return code, json.loads(path.read_text())
 
-    def test_whitebox_discovers_orchestrator_adapter_tests(self):
+    def test_whitebox_discovers_orchestrator_and_capability_registry_tests(self):
         def flatten(suite):
             for item in suite:
                 if isinstance(item, unittest.TestSuite):
@@ -29,6 +29,13 @@ class SuiteRunnerTests(unittest.TestCase):
                     yield item
         identifiers = [test.id() for test in flatten(runner._load("whitebox"))]
         self.assertTrue(any("test_mac_orchestrator_visual_observer" in item for item in identifiers))
+        registry_tests = [name.rsplit(".", 1)[1] for name in identifiers
+                          if ".GeneratedCapabilityTrustTests." in name]
+        self.assertCountEqual(registry_tests, [
+            "test_builtin_name_and_invalid_schema_are_rejected",
+            "test_published_snapshot_cannot_change_admitted_bytes_or_grant_permission",
+            "test_stale_test_and_wrong_evaluator_cannot_authorize_revised_bytes",
+        ])
 
     def test_counts_actual_success(self):
         code, report = self.execute(lambda: None)

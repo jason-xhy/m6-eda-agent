@@ -36,7 +36,8 @@ def _load(suite):
     return unittest.TestSuite([
         unittest.TestLoader().discover(str(ROOT / "tests"), pattern=pattern)
         for pattern in ("test_mac_companion*.py", "test_mac_orchestrator*.py", "test_ci_evidence.py",
-                        "test_coverage_gate.py", "test_iteration_suite_runner.py")
+                        "test_coverage_gate.py", "test_iteration_suite_runner.py",
+                        "test_generated_capability.py")
     ])
 
 
