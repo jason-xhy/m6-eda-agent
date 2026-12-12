@@ -24,6 +24,12 @@ _EXPECTED_ERRORS = (delivery.DeliveryError, supervisor.SupervisorError,
                     OrchestratorTaskError, OSError, sqlite3.Error, ValueError, TypeError)
 
 
+def validate_local_target(value: str) -> None:
+    if (not isinstance(value, str) or not SESSION_REF.fullmatch(value)
+            or not value.startswith("local:") or value == "local:"):
+        raise ValueError("invalid local bootstrap target")
+
+
 def _digest(value: dict) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
                                      ensure_ascii=False, allow_nan=False).encode("utf-8")).hexdigest()
@@ -108,7 +114,8 @@ def validate_manifest_task(task: dict, manifest: PendingTask, now: float) -> flo
 def deliver_claimed_bootstrap(tasks: Path, messages: Path, sessions: Path, *,
                               task_claim: dict, message: dict, manifest: PendingTask,
                               submit: Callable[..., dict],
-                              clock: Callable[[], float] = time.time) -> dict:
+                              clock: Callable[[], float] = time.time,
+                              local_target: str | None = None) -> dict:
     """Send at most once through a trusted, explicitly supplied adapter.
 
     The adapter MUST check authorization, Chat mode, account/quota, UI target
@@ -120,6 +127,8 @@ def deliver_claimed_bootstrap(tasks: Path, messages: Path, sessions: Path, *,
     """
     if not callable(submit) or len({p.resolve() for p in (tasks, messages, sessions)}) != 3:
         raise ValueError("distinct stores and explicit local adapter required")
+    if local_target is not None:
+        validate_local_target(local_target)
     now = clock()
     if type(now) not in (float, int) or not math.isfinite(now) or now < 0:
         raise ValueError("invalid clock")
@@ -168,7 +177,8 @@ def deliver_claimed_bootstrap(tasks: Path, messages: Path, sessions: Path, *,
             return _result("recovery_required", "SESSION_RECONCILIATION_REQUIRED")
         # A concurrent caller that loses this transition must not mutate
         # another caller's in-flight session or delivery lease.
-        transition_session(sessions, task_id=task_id, session_state="creating")
+        transition_session(sessions, task_id=task_id, session_state="creating",
+                           session_ref=local_target)
     except _EXPECTED_ERRORS:
         return _result("recovery_required", "SESSION_RESERVATION_FAILED")
 
@@ -179,8 +189,9 @@ def deliver_claimed_bootstrap(tasks: Path, messages: Path, sessions: Path, *,
     prompt = message["payload"]["prompt"]
     prompt_hash = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
     try:
+        target = {} if local_target is None else {"session_ref": local_target}
         observed = submit(task_id=task_id, message_id=key["message_id"],
-                          prompt=prompt, deadline=deadline)
+                          prompt=prompt, deadline=deadline, **target)
     except Exception:
         return quarantine("SUBMIT_OUTCOME_UNKNOWN")
     if not isinstance(observed, dict) or observed.get("schema_version") != "1":
@@ -196,7 +207,9 @@ def deliver_claimed_bootstrap(tasks: Path, messages: Path, sessions: Path, *,
     if (set(observed) != {"schema_version", "outcome", "session_ref", "message_id", "prompt_sha256"}
             or observed.get("outcome") != "verified" or not isinstance(ref, str)
             or not SESSION_REF.fullmatch(ref) or observed.get("message_id") != key["message_id"]
-            or observed.get("prompt_sha256") != prompt_hash):
+            or observed.get("prompt_sha256") != prompt_hash
+            or (local_target is None and ref.startswith("local:"))
+            or (local_target is not None and ref != local_target)):
         return quarantine("SEND_RECEIPT_UNVERIFIED")
     try:
         transition_session(sessions, task_id=task_id, session_state="created", session_ref=ref)
@@ -205,4 +218,50 @@ def deliver_claimed_bootstrap(tasks: Path, messages: Path, sessions: Path, *,
         delivery.acknowledge(messages, **key, receipt=receipt, now=clock())
     except _EXPECTED_ERRORS:
         return quarantine("SEND_RECEIPT_PERSISTENCE_FAILED")
+    return _result("delivered", "VERIFIED_BOOTSTRAP_RECEIPT")
+
+
+def reconcile_local_bootstrap(tasks: Path, messages: Path, sessions: Path, *,
+                              task_id: str, attempt: int, read: Callable[..., dict]) -> dict:
+    """Resolve a stored local target using a trusted, read-only observation."""
+    if not callable(read) or len({p.resolve() for p in (tasks, messages, sessions)}) != 3:
+        raise ValueError("distinct stores and explicit read adapter required")
+    try:
+        task = supervisor.get_task(tasks, task_id, include_payload=True)
+        session = get_session(sessions, task_id)
+        if (task is None or session is None or type(attempt) is not int or attempt < 1
+                or session["session_state"] not in ("creating", "created", "unknown", "bound")
+                or not session["session_ref"]
+                or session["manifest_sha256"] != task["payload"].get("manifest_sha256")):
+            return _result("blocked", "LOCAL_BOOTSTRAP_BINDING_UNAVAILABLE")
+        message_id, payload = bootstrap_message(task)
+        row = delivery.get_delivery(messages, message_id)
+        if (row is None or row["transport"] != "chatgpt.ui" or row["attempts"] != attempt
+                or row["payload_sha256"] != _digest(payload)):
+            return _result("blocked", "LOCAL_BOOTSTRAP_BINDING_UNAVAILABLE")
+        ref = session["session_ref"]
+        validate_local_target(ref)
+        wire = payload["prompt"].encode("utf-8")
+        receipt = bootstrap_receipt(ref, message_id, hashlib.sha256(wire).hexdigest())
+        if (row["status"] == "delivered" and row["receipt"] == receipt
+                and session["session_state"] == "bound"):
+            return _result("delivered", "VERIFIED_BOOTSTRAP_RECEIPT")
+        if row["status"] != "unknown":
+            return _result("blocked", "LOCAL_BOOTSTRAP_NOT_UNKNOWN")
+        key = {"session_ref": ref, "message_id": message_id, "attempt": attempt}
+        observed = read(**key)
+        if (not isinstance(observed, dict) or type(observed.get("attempt")) is not int
+                or type(observed.get("prompt_bytes")) is not bytes
+                or observed != {**key, "prompt_bytes": wire}):
+            return _result("unknown", "LOCAL_BOOTSTRAP_OBSERVATION_MISMATCH")
+        state = session["session_state"]
+        if state == "creating":
+            transition_session(sessions, task_id=task_id, session_state="created", session_ref=ref)
+        if state != "bound":
+            transition_session(sessions, task_id=task_id, session_state="bound",
+                               session_ref=ref, reconciliation_confirmed=True)
+        delivery.resolve_unknown(messages, message_id=message_id, attempt=attempt,
+                                 delivered=True, receipt=receipt)
+    except _EXPECTED_ERRORS:
+        return _result("unknown", "LOCAL_BOOTSTRAP_RECONCILIATION_PENDING")
     return _result("delivered", "VERIFIED_BOOTSTRAP_RECEIPT")

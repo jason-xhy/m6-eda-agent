@@ -15,6 +15,7 @@ from mac_orchestrator.chat_dispatch import enqueue_ready_task
 from mac_orchestrator.dispatch_once import dispatch_bootstrap_once
 from mac_orchestrator.github_inbox import PendingTask
 from mac_orchestrator.registry import get_session
+from mac_orchestrator.session_delivery import reconcile_local_bootstrap
 from mac_orchestrator.supervisor_intake import import_cloud_task
 from mac_orchestrator.task import parse_cloud_task
 
@@ -79,6 +80,38 @@ class BootstrapSchedulingContractTests(unittest.TestCase):
         self.assertEqual(delivery.get_delivery(self.messages, self.target_message)["status"], "delivered")
         self.assertEqual(get_session(self.sessions, "SELECTED-001")["session_state"], "bound")
         self.assertEqual(self.run_selected(adapter)["status"], "skipped")
+        adapter.assert_called_once()
+        self.assert_other_unchanged()
+
+    def test_local_cold_read_binds_exact_target_attempt_and_bytes(self):
+        target = "local:fixture-chat"
+        saved = {}
+
+        def submit(**request):
+            self.assertEqual(get_session(self.sessions, "SELECTED-001")["session_ref"], target)
+            saved.update(session_ref=request["session_ref"], message_id=request["message_id"],
+                         attempt=1, prompt_bytes=request["prompt"].encode("utf-8"))
+            raise OSError("acknowledgement lost")
+
+        adapter = Mock(side_effect=submit)
+        self.assertEqual(self.run_selected(adapter, local_target=target)["status"], "unknown")
+
+        def reconcile(read):
+            return reconcile_local_bootstrap(self.tasks, self.messages, self.sessions,
+                                             task_id="SELECTED-001", attempt=1, read=read)
+
+        for changed in ({"session_ref": "local:other"}, {"attempt": 2}, {"prompt_bytes": b"other"}):
+            self.assertEqual(reconcile(lambda **key: {**saved, **changed})["status"], "unknown")
+        self.assertEqual(reconcile(Mock(side_effect=OSError))["status"], "unknown")
+        self.assertEqual(delivery.get_delivery(self.messages, self.target_message)["status"], "unknown")
+        self.assertEqual(get_session(self.sessions, "SELECTED-001")["session_state"], "unknown")
+        with patch.object(delivery, "resolve_unknown", side_effect=delivery.DeliveryError("interrupted")):
+            self.assertEqual(reconcile(lambda **key: saved)["status"], "unknown")
+        self.assertEqual(get_session(self.sessions, "SELECTED-001")["session_state"], "bound")
+        self.assertEqual(reconcile(lambda **key: saved)["status"], "delivered")
+        unused = Mock()
+        self.assertEqual(reconcile(unused)["status"], "delivered")
+        unused.assert_not_called()
         adapter.assert_called_once()
         self.assert_other_unchanged()
 
