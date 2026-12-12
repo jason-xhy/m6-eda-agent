@@ -249,6 +249,14 @@ def _connect(path: Path | OwnedLedger, *, retry_initialization: bool = False) ->
             created_at REAL NOT NULL,
             UNIQUE(task_id, attempt, reason_code, evidence_ref)
         );
+        CREATE TABLE IF NOT EXISTS evaluator_key_revocations (
+            project_id TEXT NOT NULL,
+            key_id TEXT NOT NULL,
+            reason_code TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            revoked_at REAL NOT NULL,
+            PRIMARY KEY(project_id, key_id)
+        );
         CREATE INDEX IF NOT EXISTS idx_tasks_schedule
             ON tasks(status, priority DESC, created_at);
         CREATE INDEX IF NOT EXISTS idx_events_task
@@ -1088,6 +1096,11 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
             ).fetchone()
             if key_row is None or key_row[0] != evaluator_id:
                 raise SupervisorError("attestation key is not pinned for this evaluator")
+            if db.execute(
+                "SELECT 1 FROM evaluator_key_revocations WHERE project_id=? AND key_id=?",
+                (project, key_id),
+            ).fetchone():
+                raise SupervisorError("attestation key revoked")
             try:
                 stmt = evaluation_statement(
                     project_id=project,
@@ -1310,6 +1323,64 @@ def cancel_task(path: Path | OwnedLedger, *, task_id: str, actor_id: str,
     return get_task(path, task_id)
 
 
+def _invalidate_completed(db: sqlite3.Connection, task_id: str, attempt: int,
+                          reason_code: str, evidence_ref: str, actor_id: str,
+                          stamp: float) -> dict:
+    existing = db.execute(
+        """SELECT invalidation_id, task_id, attempt, reason_code, evidence_ref, actor_id, created_at
+           FROM evidence_invalidations
+           WHERE task_id=? AND attempt=? AND reason_code=? AND evidence_ref=?""",
+        (task_id, attempt, reason_code, evidence_ref),
+    ).fetchone()
+    if existing is not None:
+        keys = ("invalidation_id", "task_id", "attempt", "reason_code", "evidence_ref", "actor_id", "created_at")
+        return dict(zip(keys, existing))
+    cur = db.execute(
+        """INSERT INTO evidence_invalidations(task_id, attempt, reason_code, evidence_ref, actor_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (task_id, attempt, reason_code, evidence_ref, actor_id, stamp),
+    )
+    invalidation_id = cur.lastrowid
+    _event(db, task_id, actor_id, "evidence_invalidated", {
+        "invalidation_id": invalidation_id,
+        "attempt": attempt,
+        "reason_code": reason_code,
+        "evidence_ref": evidence_ref,
+    }, stamp)
+    for downstream_id in _downstream_tasks(db, task_id):
+        d_row = db.execute("SELECT status FROM tasks WHERE task_id=?", (downstream_id,)).fetchone()
+        if d_row is None:
+            continue
+        d_status = d_row[0]
+        if d_status in {"queued", "ready", "waiting_approval"}:
+            db.execute(
+                "UPDATE tasks SET status='blocked', last_error_code='UPSTREAM_EVIDENCE_INVALIDATED', updated_at=? WHERE task_id=?",
+                (stamp, downstream_id),
+            )
+            _event(db, downstream_id, actor_id, "upstream_evidence_invalidated", {
+                "upstream_task_id": task_id,
+                "invalidation_id": invalidation_id,
+                "reason_code": reason_code,
+                "new_status": "blocked",
+            }, stamp)
+        elif d_status in {"running", "awaiting_evaluation", "completed"}:
+            _event(db, downstream_id, actor_id, "upstream_evidence_invalidated", {
+                "upstream_task_id": task_id,
+                "invalidation_id": invalidation_id,
+                "reason_code": reason_code,
+                "new_status": d_status,
+            }, stamp)
+    return {
+        "invalidation_id": invalidation_id,
+        "task_id": task_id,
+        "attempt": attempt,
+        "reason_code": reason_code,
+        "evidence_ref": evidence_ref,
+        "actor_id": actor_id,
+        "created_at": stamp,
+    }
+
+
 def invalidate_evidence(path: Path | OwnedLedger, *, task_id: str, reason_code: str,
                         evidence_ref: str, actor_id: str, now: float | None = None) -> dict:
     """Trusted local provisioning only. Records append-only invalidation; actor is not authenticated."""
@@ -1330,58 +1401,129 @@ def invalidate_evidence(path: Path | OwnedLedger, *, task_id: str, reason_code: 
         status, attempt = row
         if status != "completed":
             raise SupervisorError("only completed tasks can have evidence invalidated")
+        return _invalidate_completed(db, task_id, attempt, reason_code, evidence_ref, actor_id, stamp)
+
+
+def revoke_evaluator_key(path: Path | OwnedLedger, *, project_id: str, key_id: str,
+                         reason_code: str, actor_id: str,
+                         invalidate_signed_completions: bool,
+                         now: float | None = None) -> dict:
+    """Trusted local provisioning only. Revoke a pinned Evaluator key and optionally invalidate its completions."""
+    if not isinstance(project_id, str) or not _PROJECT_ID.fullmatch(project_id):
+        raise SupervisorError("invalid project_id")
+    if not isinstance(key_id, str) or not _ACTOR_ID.fullmatch(key_id):
+        raise SupervisorError("invalid evaluator key_id")
+    if not isinstance(reason_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{2,63}", reason_code):
+        raise SupervisorError("invalid revocation reason_code")
+    if (not isinstance(actor_id, str) or not _ACTOR_ID.fullmatch(actor_id)
+            or actor_id in {"supervisor", "builder", "evaluator"}):
+        raise SupervisorError("invalid actor_id")
+    if type(invalidate_signed_completions) is not bool:
+        raise SupervisorError("invalidate_signed_completions must be boolean")
+    stamp = _stamp(now)
+    invalidated_task_ids: list[str] = []
+    with _write(path) as db:
+        if not db.execute(
+            "SELECT 1 FROM evaluator_keys WHERE project_id=? AND key_id=?",
+            (project_id, key_id),
+        ).fetchone():
+            raise SupervisorError("unknown evaluator key_id")
         existing = db.execute(
-            """SELECT invalidation_id, task_id, attempt, reason_code, evidence_ref, actor_id, created_at
-               FROM evidence_invalidations
-               WHERE task_id=? AND attempt=? AND reason_code=? AND evidence_ref=?""",
-            (task_id, attempt, reason_code, evidence_ref),
+            "SELECT reason_code, actor_id, revoked_at FROM evaluator_key_revocations WHERE project_id=? AND key_id=?",
+            (project_id, key_id),
         ).fetchone()
         if existing is not None:
-            keys = ("invalidation_id", "task_id", "attempt", "reason_code", "evidence_ref", "actor_id", "created_at")
-            return dict(zip(keys, existing))
-        cur = db.execute(
-            """INSERT INTO evidence_invalidations(task_id, attempt, reason_code, evidence_ref, actor_id, created_at)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (task_id, attempt, reason_code, evidence_ref, actor_id, stamp),
+            if existing[0] != reason_code:
+                raise SupervisorError("evaluator key already revoked")
+            revoked_at = existing[2]
+            existing_actor = existing[1]
+            return {
+                "project_id": project_id,
+                "key_id": key_id,
+                "reason_code": reason_code,
+                "actor_id": existing_actor,
+                "revoked_at": revoked_at,
+                "invalidated_task_ids": [],
+            }
+        db.execute(
+            """INSERT INTO evaluator_key_revocations(project_id, key_id, reason_code, actor_id, revoked_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (project_id, key_id, reason_code, actor_id, stamp),
         )
-        invalidation_id = cur.lastrowid
-        _event(db, task_id, actor_id, "evidence_invalidated", {
-            "invalidation_id": invalidation_id,
-            "attempt": attempt,
-            "reason_code": reason_code,
-            "evidence_ref": evidence_ref,
-        }, stamp)
-        for downstream_id in _downstream_tasks(db, task_id):
-            d_row = db.execute("SELECT status FROM tasks WHERE task_id=?", (downstream_id,)).fetchone()
-            if d_row is None:
-                continue
-            d_status = d_row[0]
-            if d_status in {"queued", "ready", "waiting_approval"}:
-                db.execute(
-                    "UPDATE tasks SET status='blocked', last_error_code='UPSTREAM_EVIDENCE_INVALIDATED', updated_at=? WHERE task_id=?",
-                    (stamp, downstream_id),
+        if invalidate_signed_completions:
+            rows = db.execute(
+                """SELECT DISTINCT t.task_id, t.attempt_count
+                   FROM evaluation_attestations ea
+                   JOIN tasks t ON t.task_id = ea.task_id
+                   WHERE t.project_id=? AND ea.key_id=? AND t.status='completed'
+                   ORDER BY t.task_id""",
+                (project_id, key_id),
+            ).fetchall()
+            evidence_ref = f"key:{project_id}/{key_id}"
+            for task_id, attempt in rows:
+                _invalidate_completed(
+                    db, task_id, attempt, "EVALUATOR_KEY_REVOKED", evidence_ref, actor_id, stamp,
                 )
-                _event(db, downstream_id, actor_id, "upstream_evidence_invalidated", {
-                    "upstream_task_id": task_id,
-                    "invalidation_id": invalidation_id,
-                    "reason_code": reason_code,
-                    "new_status": "blocked",
-                }, stamp)
-            elif d_status in {"running", "awaiting_evaluation", "completed"}:
-                _event(db, downstream_id, actor_id, "upstream_evidence_invalidated", {
-                    "upstream_task_id": task_id,
-                    "invalidation_id": invalidation_id,
-                    "reason_code": reason_code,
-                    "new_status": d_status,
-                }, stamp)
+                invalidated_task_ids.append(task_id)
     return {
-        "invalidation_id": invalidation_id,
-        "task_id": task_id,
-        "attempt": attempt,
+        "project_id": project_id,
+        "key_id": key_id,
         "reason_code": reason_code,
-        "evidence_ref": evidence_ref,
         "actor_id": actor_id,
-        "created_at": stamp,
+        "revoked_at": stamp,
+        "invalidated_task_ids": invalidated_task_ids,
+    }
+
+
+def rotate_evaluator_key(path: Path | OwnedLedger, *, project_id: str, new_key_id: str,
+                         evaluator_id: str, public_key: str, actor_id: str,
+                         now: float | None = None) -> dict:
+    """Trusted local provisioning only. Add a new Evaluator key for an already-pinned project."""
+    if not isinstance(project_id, str) or not _PROJECT_ID.fullmatch(project_id):
+        raise SupervisorError("invalid project_id")
+    if not isinstance(new_key_id, str) or not _ACTOR_ID.fullmatch(new_key_id):
+        raise SupervisorError("invalid evaluator key_id")
+    if (not isinstance(evaluator_id, str) or not _ACTOR_ID.fullmatch(evaluator_id)
+            or not isinstance(public_key, str) or not _SHA256.fullmatch(public_key)):
+        raise SupervisorError("invalid evaluator identity or public key")
+    if (not isinstance(actor_id, str) or not _ACTOR_ID.fullmatch(actor_id)
+            or actor_id in {"supervisor", "builder", "evaluator"}):
+        raise SupervisorError("invalid actor_id")
+    stamp = _stamp(now)
+    with _write(path) as db:
+        if not db.execute(
+            "SELECT 1 FROM governance_policies WHERE project_id=?",
+            (project_id,),
+        ).fetchone():
+            raise SupervisorError("governance policy not configured")
+        if db.execute(
+            "SELECT 1 FROM evaluator_keys WHERE project_id=? AND key_id=?",
+            (project_id, new_key_id),
+        ).fetchone():
+            raise SupervisorError("evaluator key_id already exists")
+        active_count = db.execute(
+            """SELECT COUNT(*) FROM evaluator_keys ek
+               WHERE ek.project_id=?
+                 AND NOT EXISTS (
+                     SELECT 1 FROM evaluator_key_revocations r
+                     WHERE r.project_id=ek.project_id AND r.key_id=ek.key_id
+                 )""",
+            (project_id,),
+        ).fetchone()[0]
+        if active_count >= 10:
+            raise SupervisorError("maximum active evaluator keys reached")
+        db.execute(
+            """INSERT INTO evaluator_keys(project_id, key_id, evaluator_id, public_key)
+               VALUES (?, ?, ?, ?)""",
+            (project_id, new_key_id, evaluator_id, public_key),
+        )
+    return {
+        "project_id": project_id,
+        "key_id": new_key_id,
+        "evaluator_id": evaluator_id,
+        "public_key": public_key,
+        "actor_id": actor_id,
+        "rotated_at": stamp,
     }
 
 
