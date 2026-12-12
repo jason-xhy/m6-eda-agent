@@ -29,6 +29,10 @@ class SuiteRunnerTests(unittest.TestCase):
                     yield item
         identifiers = [test.id() for test in flatten(runner._load("whitebox"))]
         self.assertTrue(any("test_mac_orchestrator_visual_observer" in item for item in identifiers))
+        self.assertIn(
+            "test_mac_companion_d004_workspace.D004WorkspaceWhiteboxTests.test_real_git_branch_commit_and_input",
+            identifiers,
+        )
 
     def test_counts_actual_success(self):
         code, report = self.execute(lambda: None)

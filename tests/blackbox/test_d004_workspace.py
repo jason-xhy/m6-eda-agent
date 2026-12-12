@@ -86,11 +86,13 @@ class LocalWorkspaceTests(unittest.TestCase):
             self.assertEqual(get_task(db, "task-b", read_only=True)["status"], "running")
             cold = subprocess.check_output([
                 sys.executable, "-B", "-c",
-                "from pathlib import Path; import sys; from mac_companion.supervisor import get_task; "
-                "print(get_task(Path(sys.argv[1]), 'task-a', read_only=True)['status'])",
+                "from pathlib import Path; import json, sys; "
+                "from mac_companion.supervisor import get_task; "
+                "print(json.dumps({task_id: get_task(Path(sys.argv[1]), task_id, "
+                "read_only=True)['status'] for task_id in ('task-a', 'task-b')}))",
                 str(db),
             ], text=True)
-            self.assertEqual(cold.strip(), "cancelled")
+            self.assertEqual(json.loads(cold), {"task-a": "cancelled", "task-b": "running"})
             saved = read_local_result(db, a / "evidence",
                                       binding=ResultBinding("workspace-fixture", "task-a", 1, a_commit))
             self.assertEqual(json.loads(saved)["status"], "healthy")

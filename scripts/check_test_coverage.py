@@ -17,6 +17,7 @@ TARGETS = (
     "mac_companion/ci_evidence.py",
     "mac_companion/local_runtime.py",
     "mac_companion/ssh_runtime.py",
+    "mac_companion/d004_workspace.py",
     "mac_orchestrator/visual_observer.py",
 )
 MIN_STATEMENTS = 80
