@@ -4,6 +4,7 @@ import json
 import os
 import selectors
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -242,6 +243,66 @@ class ControllerContract(unittest.TestCase):
                           "returncode": crashed.returncode, "writer": evidence,
                           "recovery_command": recovery_command, "before": cold, "after": after}), flush=True)
 
+    def assert_terminal_sync_failure(self, sync_directory):
+        journal = self.root / "update-audit.jsonl"
+        first_id, failed_id = str(uuid4()), str(uuid4())
+        first = self.run_signed(first_id, bundle("0.1.0", "0.2.0"))
+        prefix = journal.read_bytes()
+        material = bundle("0.2.0", "0.3.0")
+        real_sync = os.fsync
+        reached_terminal = []
+        failure = "directory sync failed" if sync_directory else "file sync failed"
+
+        def fault(fd):
+            is_directory = stat.S_ISDIR(os.fstat(fd).st_mode)
+            if (not reached_terminal and is_directory == sync_directory
+                    and self.restarts == ["companion-0.2.0", "companion-0.3.0"]):
+                terminal = json.loads(journal.read_bytes().splitlines()[-1])
+                self.assertEqual((terminal["event"], terminal["operation_id"]), ("finished", failed_id))
+                reached_terminal.append(terminal["status"])
+                raise OSError(failure)
+            real_sync(fd)
+
+        with patch("mac_companion.update_controller.os.fsync", side_effect=fault):
+            with self.assertRaisesRegex(OSError, failure):
+                self.run_signed(failed_id, material)
+        self.assertEqual(reached_terminal, ["activated"])
+        service_pid = self.process.pid
+        pending_bytes = journal.read_bytes()
+        self.assertTrue(pending_bytes.startswith(prefix))
+        before = self.cold(self.port)
+        self.assert_current(before, "0.3.0")
+        self.assertEqual(before["audit"]["terminal"], {first_id: first})
+        self.assertEqual(list(before["audit"]["pending"]), [failed_id])
+        self.assertFalse(before["audit"]["truncated_tail"])
+        with self.assertRaisesRegex(TaskError, "recover the pending"):
+            self.run_signed(failed_id, material)
+        command, reply = external("recover", self.root, f"{failed_id},{self.port}")
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        recovered = json.loads(reply.stdout)
+        self.assertEqual(recovered["historical_outcome"], "unknown")
+        self.assertEqual(recovered["active_release"], "companion-0.3.0")
+        self.assertEqual(recovered["service_version"], "0.3.0")
+        self.assertTrue(recovered["service_healthy"])
+        self.assertEqual(self.run_signed(failed_id, material), recovered)
+        self.assertEqual(self.restarts, ["companion-0.2.0", "companion-0.3.0"])
+        self.assertEqual(self.process.pid, service_pid)
+        self.assertTrue(journal.read_bytes().startswith(pending_bytes))
+        after = self.cold(self.port)
+        self.assertEqual(after["audit"]["terminal"], {first_id: first, failed_id: recovered})
+        self.assertEqual(after["audit"]["pending"], {})
+        self.assertEqual(len(after["audit"]["records"]), 4)
+        print(json.dumps({"scenario": failure, "writer_pid": os.getpid(), "service_pid": service_pid,
+                          "recovery_command": command, "prior_prefix_sha256": hashlib.sha256(prefix).hexdigest(),
+                          "prefix_bytes_preserved": len(prefix), "restarts": self.restarts,
+                          "before": before, "after": after}), flush=True)
+
+    def test_terminal_file_sync_failure_leaves_cold_pending(self):
+        self.assert_terminal_sync_failure(False)
+
+    def test_terminal_directory_sync_failure_leaves_cold_pending(self):
+        self.assert_terminal_sync_failure(True)
+
 
 def process_entry(mode, root, argument):
     if mode == "audit":
@@ -290,3 +351,4 @@ def process_entry(mode, root, argument):
 if __name__ == "__main__":
     mode, path, argument = sys.argv[1:]
     process_entry(mode, Path(path), argument)
+from unittest.mock import patch

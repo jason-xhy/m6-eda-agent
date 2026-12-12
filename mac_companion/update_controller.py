@@ -74,18 +74,30 @@ def _append(root: Path, record: dict, *, seal_tail: bool = False) -> dict:
     record = {**record, "schema_version": 1, "writer_pid": os.getpid(),
               "timestamp": datetime.now(timezone.utc).isoformat()}
     line = json.dumps(record, sort_keys=True, separators=(",", ":")).encode() + b"\n"
-    with (root / _JOURNAL).open("ab") as stream:
-        # A JSON-shaped tail without its newline still lacks a record boundary.
-        if seal_tail:
-            stream.write(_TORN + b"\n")
-        stream.write(line)
-        stream.flush()
-        os.fsync(stream.fileno())
-    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
+    # A JSON-shaped tail without its newline still lacks a record boundary.
+    payload = _TORN + b"\n" + line if seal_tail else line
+    with (root / _JOURNAL).open("ab", buffering=0) as stream:
+        fd = stream.fileno()
+        prefix_end = os.fstat(fd).st_size
+        try:
+            if stream.write(payload) != len(payload):
+                raise OSError("short update audit append")
+            os.fsync(fd)
+            directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        except OSError as append_error:
+            if record["event"] != "started":
+                # The caller holds the installation lock. A failed terminal
+                # append must leave the previous start recoverable.
+                try:
+                    os.ftruncate(fd, prefix_end)
+                    os.fsync(fd)
+                except OSError as rollback_error:
+                    append_error.add_note(f"update audit rollback failed: {rollback_error}")
+            raise
     return record
 
 

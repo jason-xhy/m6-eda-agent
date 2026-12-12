@@ -141,6 +141,36 @@ class ControllerFaults(unittest.TestCase):
         self.assertEqual(self.pointer.read_text(), "companion-0.1.0\n")
         self.assertEqual(list(controller.read_audit(self.root)["pending"]), [identity])
 
+    def test_recovery_sync_failure_preserves_torn_tail_for_retry(self):
+        identity = str(uuid4())
+        material = bundle("0.1.0", "0.2.0")
+        original_append = controller._append
+        tail = b'{"event":"finished"'
+
+        def interrupt(root, record, **options):
+            if record["event"] == "finished":
+                with self.journal.open("ab") as stream:
+                    stream.write(tail)
+                raise OSError("terminal interrupted")
+            return original_append(root, record, **options)
+
+        with patch.object(controller, "_append", side_effect=interrupt):
+            with self.assertRaisesRegex(OSError, "terminal interrupted"):
+                self.run_signed(identity, material)
+        prefix = self.journal.read_bytes()
+        observer = lambda: controller.ServiceObservation("0.2.0", True)
+        with patch.object(controller.os, "fsync", side_effect=[OSError("recovery fsync failed"), None]):
+            with self.assertRaisesRegex(OSError, "recovery fsync failed"):
+                controller.recover_update(identity, self.root, observe=observer)
+        self.assertEqual(self.journal.read_bytes(), prefix)
+        pending = controller.read_audit(self.root)
+        self.assertTrue(pending["truncated_tail"])
+        self.assertEqual(list(pending["pending"]), [identity])
+        recovered = controller.recover_update(identity, self.root, observe=observer)
+        self.assertEqual(recovered["historical_outcome"], "unknown")
+        self.assertEqual(controller.read_audit(self.root)["terminal"], {identity: recovered})
+        self.assertEqual(self.restarts, ["companion-0.2.0"])
+
     def test_invalid_signature_records_failure_without_restart(self):
         raw, signature, artifact, public = bundle("0.1.0", "0.2.0")
         changed_signature = bytes([signature[0] ^ 1]) + signature[1:]
