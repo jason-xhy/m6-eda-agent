@@ -16,7 +16,7 @@ def report(lines=90, branches=80):
 
 class CoverageGateTests(unittest.TestCase):
     def test_configuration_cannot_drop_any_approved_target(self):
-        self.assertEqual(len(REQUIRED_TARGETS), 16)
+        self.assertEqual(len(REQUIRED_TARGETS), 17)
         full_report = report()
         for missing in sorted(REQUIRED_TARGETS):
             reduced = tuple(path for path in TARGETS if path != missing)
@@ -51,7 +51,7 @@ class CoverageGateTests(unittest.TestCase):
 
     def test_core_contract_targets_are_required(self):
         for path in ("factory_core/evaluation.py", "factory_core/task.py", "m6eda/named_connectivity.py",
-                     "mac_orchestrator/dispatch_once.py"):
+                     "mac_orchestrator/dispatch_once.py", "m6eda/generated.py"):
             with self.subTest(path=path):
                 self.assertIn(path, TARGETS)
                 value = report()

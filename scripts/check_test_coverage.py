@@ -24,6 +24,7 @@ TARGETS = (
     "mac_orchestrator/dispatch_once.py",
     "m6eda/named_connectivity.py",
     "mac_orchestrator/b_runtime.py",
+    "m6eda/generated.py",
 )
 # Keep the approved floor independent of the editable collection list above.
 # Additional collection targets must also meet the existing coverage thresholds.
@@ -44,6 +45,7 @@ REQUIRED_TARGETS = frozenset({
     "mac_orchestrator/dispatch_once.py",
     "m6eda/named_connectivity.py",
     "mac_orchestrator/b_runtime.py",
+    "m6eda/generated.py",
 })
 MIN_STATEMENTS = 80
 MIN_BRANCHES = 65
