@@ -1,4 +1,5 @@
 """Validate F005 architecture review reports. Metadata only; semantics need an independent reviewer."""
+from __future__ import annotations
 
 import re
 

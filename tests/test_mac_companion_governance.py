@@ -355,7 +355,8 @@ class GovernedSupervisorTests(unittest.TestCase):
     def test_f005_identity_base_failed_residual_rules_and_replay(self):
         cases = [
             ("missing-eval-arch", {}, {}, True, "architecture report"),
-            ("builder-reviewer-mismatch", {"reviewer_id": "other-builder"}, {}, False, "reviewer_id mismatch"),
+            ("builder-reviewer-mismatch", {"reviewer_id": "other-builder"}, {}, False, "identity mismatch"),
+            ("builder-workspace-mismatch", {"workspace_id": "other-wt"}, {}, False, "identity mismatch"),
             ("eval-workspace-mismatch", {}, {"workspace_id": "other-wt"}, False, "identity mismatch"),
             ("base-mismatch", {}, {"base_commit": "e" * 40}, False, "base_commit mismatch"),
             ("item-failed", {}, {"items": {**arch_report("evaluator", "evaluator-a", "wt-e", "GOV-1", 1, "a" * 40)["items"],

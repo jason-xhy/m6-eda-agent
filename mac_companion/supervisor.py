@@ -1011,8 +1011,9 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                     candidate_commit=candidate_commit,
                     rules_sha256=rules_sha256,
                 )
-                if builder_arch["reviewer_id"] != builder_id:
-                    raise SupervisorError("builder architecture review reviewer_id mismatch")
+                if (builder_arch["reviewer_id"] != builder_id
+                        or builder_arch["workspace_id"] != builder_workspace):
+                    raise SupervisorError("builder architecture review identity mismatch")
                 evaluator_arch = validate_architecture_report(
                     evidence.get("architecture_review"),
                     role="evaluator",

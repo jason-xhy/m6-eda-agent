@@ -1,4 +1,5 @@
 """Canonical evaluation attestation statement and signature envelope."""
+from __future__ import annotations
 
 import json
 import re
