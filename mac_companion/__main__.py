@@ -1,10 +1,33 @@
 """Run one locally supplied manifest; paths are explicit local operator choices."""
 import argparse
+import json
+import sys
 from pathlib import Path
 from mac_companion.runner import execute_manifest
+from mac_companion import synthetic_lines
+
+
+def synthetic_lines_main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=("plan", "run", "check"))
+    parser.add_argument("--task-root", type=Path, required=True)
+    parser.add_argument("--task-id", required=True)
+    parser.add_argument("--objective")
+    parser.add_argument("--artifact", default="result.json")
+    args = parser.parse_args(sys.argv[2:])
+    try:
+        result = synthetic_lines.operate(args.action, args.task_root, args.task_id,
+                                         objective=args.objective, artifact=args.artifact)
+    except (OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print(json.dumps(result, sort_keys=True))
+    return 0 if result.get("accepted", True) else 1
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--synthetic-lines"]:
+        return synthetic_lines_main()
     parser = argparse.ArgumentParser()
     parser.add_argument("--inbox", required=True)
     parser.add_argument("--outbox", required=True)
