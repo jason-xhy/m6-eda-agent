@@ -16,7 +16,7 @@ def report(lines=90, branches=80):
 
 class CoverageGateTests(unittest.TestCase):
     def test_configuration_cannot_drop_any_approved_target(self):
-        self.assertEqual(len(REQUIRED_TARGETS), 17)
+        self.assertEqual(len(REQUIRED_TARGETS), 19)
         full_report = report()
         for missing in sorted(REQUIRED_TARGETS):
             reduced = tuple(path for path in TARGETS if path != missing)
@@ -112,6 +112,15 @@ class CoverageGateTests(unittest.TestCase):
             value["files"][path]["summary"].update(covered_branches=0, num_branches=0)
             with self.assertRaisesRegex(ValueError, path):
                 check(value)
+
+    def test_staged_update_modules_must_both_be_collected(self):
+        for path in ("mac_companion/update_controller.py", "mac_companion/updater.py"):
+            with self.subTest(path=path):
+                self.assertIn(path, TARGETS)
+                value = report()
+                del value["files"][path]
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, path):
+                    check(value)
 
     def test_separate_branch_and_statement_floors(self):
         with contextlib.redirect_stdout(io.StringIO()):
