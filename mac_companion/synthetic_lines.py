@@ -80,6 +80,13 @@ def _expected(raw: bytes, action: str) -> bytes:
     return (json.dumps({"count": count}, separators=(",", ":")) + "\n").encode("utf-8")
 
 
+def expected_result(raw: bytes, action: str) -> bytes:
+    """Compute the deterministic expected JSON result bytes for a synthetic line-count action."""
+    if action not in (NONEMPTY, LF_TERMINATED):
+        raise ValueError("unsupported synthetic line-count action")
+    return _expected(raw, action)
+
+
 def _artifact_name(name: str) -> str:
     if name in ("", ".", "..") or Path(name).name != name or not name.endswith(".json"):
         raise ValueError("artifact must be a JSON basename in the task output directory")

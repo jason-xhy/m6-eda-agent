@@ -14,7 +14,7 @@ import re
 import sqlite3
 import stat
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +26,11 @@ from factory_core.evaluation import TEST_SUITES as _TEST_SUITES
 from factory_core.evaluation import both_passed as _both_passed
 from factory_core.evaluation import iteration_reports
 from factory_core.result import ResultBinding
+from factory_core.semantic import (
+    semantic_passed,
+    validate_semantic_contract,
+    validate_semantic_verdict,
+)
 from factory_core.task import ACTOR_ID as _ACTOR_ID
 from factory_core.task import PROJECT_ID as _PROJECT_ID
 from factory_core.task import TASK_ID as _TASK_ID
@@ -227,6 +232,12 @@ def _connect(path: Path | OwnedLedger, *, retry_initialization: bool = False) ->
             key_id TEXT NOT NULL,
             signature TEXT NOT NULL,
             created_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS semantic_checkers (
+            project_id TEXT NOT NULL,
+            checker_id TEXT NOT NULL,
+            checker_version TEXT NOT NULL,
+            PRIMARY KEY(project_id, checker_id)
         );
         CREATE INDEX IF NOT EXISTS idx_tasks_schedule
             ON tasks(status, priority DESC, created_at);
@@ -763,6 +774,39 @@ def configure_governance_policy(path: Path | OwnedLedger, *, project_id: str,
             )
 
 
+def configure_semantic_checkers(path: Path | OwnedLedger, *, project_id: str,
+                                checkers: dict[str, str]) -> None:
+    """Trusted local provisioning only. Never call from a cloud task, Builder or Evaluator."""
+    if not isinstance(project_id, str) or not _PROJECT_ID.fullmatch(project_id):
+        raise SupervisorError("invalid project_id")
+    if not isinstance(checkers, dict) or not 1 <= len(checkers) <= 20:
+        raise SupervisorError("invalid semantic checkers mapping")
+    normalized: dict[str, str] = {}
+    for checker_id, version in checkers.items():
+        try:
+            validate_semantic_contract({"checker_id": checker_id, "checker_version": version, "inputs": {}})
+        except ValueError as exc:
+            raise SupervisorError(str(exc)) from exc
+        normalized[checker_id] = version
+    with _write(path) as db:
+        old = {
+            row[0]: row[1]
+            for row in db.execute(
+                "SELECT checker_id, checker_version FROM semantic_checkers WHERE project_id=?",
+                (project_id,),
+            ).fetchall()
+        }
+        if old:
+            if old != normalized:
+                raise SupervisorError("semantic checkers already pinned; separate reviewed migration required")
+            return
+        for checker_id, version in normalized.items():
+            db.execute(
+                "INSERT INTO semantic_checkers(project_id, checker_id, checker_version) VALUES (?, ?, ?)",
+                (project_id, checker_id, version),
+            )
+
+
 def _verification_context(db, task_id, attempt, role):
     row = db.execute(
         """SELECT project_id, status, attempt_count, payload_json, payload_sha256
@@ -906,13 +950,15 @@ def _require_bound_result(binding, builder, evaluator, read_result):
         raise SupervisorError("Builder result digest differs from authoritative body")
     if references[1] != digest:
         raise SupervisorError("Evaluator result digest differs from authoritative body")
+    return body
 
 
 def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                   evaluator_workspace_id: str, verdict: str,
                   evidence: dict[str, Any], now: float | None = None,
                   trusted_result_reader: Callable[[ResultBinding], bytes] | None = None,
-                  attestation: dict[str, Any] | None = None) -> dict:
+                  attestation: dict[str, Any] | None = None,
+                  semantic_checkers: Mapping[str, Callable[[ResultBinding, bytes, dict], dict]] | None = None) -> dict:
     """Evaluate with an operator-supplied reader when the task binds a body."""
     if (not isinstance(evaluator_id, str) or not _ACTOR_ID.fullmatch(evaluator_id)
             or not isinstance(evaluator_workspace_id, str) or not _ACTOR_ID.fullmatch(evaluator_workspace_id)):
@@ -1038,6 +1084,7 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                 evaluator_arch, limit=65_536, field="evaluator architecture review",
             )
 
+        semantic_verdict_sha256: str | None = None
         if submission is not None:
             builder_reports = _iteration_reports(builder_evidence, attempts,
                                                  candidate=candidate_commit)
@@ -1051,10 +1098,51 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                 if hashlib.sha256(payload_json.encode("utf-8")).hexdigest() != payload_digest:
                     raise SupervisorError("task payload digest mismatch")
                 payload = json.loads(payload_json)
+                has_semantic = isinstance(payload, dict) and "semantic_contract" in payload
+                body: bytes | None = None
                 if ("actual_tool_result" in builder_evidence
-                        or isinstance(payload, dict) and payload.get("require_actual_tool_result") is True):
+                        or (isinstance(payload, dict) and payload.get("require_actual_tool_result") is True)
+                        or has_semantic):
                     binding = ResultBinding(project, task_id, attempts, candidate_commit)
-                    _require_bound_result(binding, builder_evidence, evidence, trusted_result_reader)
+                    body = _require_bound_result(binding, builder_evidence, evidence, trusted_result_reader)
+                if has_semantic:
+                    try:
+                        contract = validate_semantic_contract(payload["semantic_contract"])
+                    except ValueError as exc:
+                        raise SupervisorError(str(exc)) from exc
+                    pinned_checker = db.execute(
+                        "SELECT checker_version FROM semantic_checkers WHERE project_id=? AND checker_id=?",
+                        (project, contract["checker_id"]),
+                    ).fetchone()
+                    if pinned_checker is None or pinned_checker[0] != contract["checker_version"]:
+                        raise SupervisorError("semantic checker not pinned")
+                    checker = semantic_checkers.get(contract["checker_id"]) if semantic_checkers is not None else None
+                    if checker is None:
+                        raise SupervisorError("semantic checker unavailable; acceptance blocked")
+                    assert body is not None
+                    try:
+                        raw_semantic = checker(binding, body, contract)
+                    except Exception as exc:
+                        raise SupervisorError("semantic checker unavailable; acceptance blocked") from exc
+                    try:
+                        semantic_verdict = validate_semantic_verdict(
+                            raw_semantic,
+                            contract=contract,
+                            project_id=project,
+                            task_id=task_id,
+                            attempt=attempts,
+                            candidate_commit=candidate_commit,
+                            result_sha256=hashlib.sha256(body).hexdigest(),
+                        )
+                    except ValueError as exc:
+                        raise SupervisorError(str(exc)) from exc
+                    if semantic_verdict["verdict"] == "mismatch":
+                        raise SupervisorError("semantic mismatch; no acceptance")
+                    if not semantic_passed(semantic_verdict):
+                        raise SupervisorError("semantic checker unavailable; acceptance blocked")
+                    _, semantic_verdict_sha256 = _canonical(
+                        semantic_verdict, limit=65_536, field="semantic verdict",
+                    )
         if attestation_info is not None:
             stmt_sha256, key_id, sig_hex = attestation_info
             db.execute(
@@ -1088,6 +1176,8 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
         }
         if attestation_info is not None:
             event_details["attestation_statement_sha256"] = attestation_info[0]
+        if semantic_verdict_sha256 is not None:
+            event_details["semantic_verdict_sha256"] = semantic_verdict_sha256
         event_details.update(arch_digests)
         _event(db, task_id, evaluator_id, "evaluated", event_details, stamp)
         _refresh_readiness(db, stamp)
