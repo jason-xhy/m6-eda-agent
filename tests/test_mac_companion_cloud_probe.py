@@ -53,6 +53,10 @@ class CloudProbeTests(unittest.TestCase):
         if method == "PUT":
             self.uploads.append((endpoint, body))
             return {"commit": {"sha": "c" * 40}}
+        if endpoint == f"repos/{REPO}/contents/outbox/a/{self.task_id}.json?ref=main":
+            if not self.uploads:
+                raise ProbeError("outbox result unavailable")
+            return {"content": self.uploads[-1][1]["content"]}
         raise AssertionError(endpoint)
 
     def test_round_trip_only_publishes_allowlisted_fields(self):
@@ -166,14 +170,14 @@ class CloudProbeTests(unittest.TestCase):
                     raise ProbeError("temporary upload failure")
             return self.github(method, endpoint, body)
 
-        with self.assertRaisesRegex(ProbeError, "temporary upload"):
+        with self.assertRaisesRegex(ProbeError, "outbox result unavailable"):
             run_once(self.task_id, self.commit, self.digest, self.state,
                      github_call=flaky_github, run=run)
-        result = run_once(self.task_id, self.commit, self.digest, self.state,
-                          github_call=flaky_github, run=run)
-        self.assertEqual(result["execution_status"], "success")
+        with self.assertRaisesRegex(ProbeError, "outbox result unavailable"):
+            run_once(self.task_id, self.commit, self.digest, self.state,
+                     github_call=flaky_github, run=run)
         run.assert_called_once()
-        self.assertEqual(attempts["put"], 2)
+        self.assertEqual(attempts["put"], 1)
 
     def test_github_cli_environment_excludes_model_api_tokens(self):
         from mac_companion import cloud_probe
@@ -232,6 +236,9 @@ class CloudProbeTests(unittest.TestCase):
         run = Mock(return_value={"status": "success", "exit_code": 0})
         def outage(method, endpoint, body=None):
             if method == "PUT":
+                self.github(method, endpoint, body)
+                raise ProbeError("acknowledgement lost")
+            if "/outbox/" in endpoint:
                 raise ProbeError("temporary outage")
             return self.github(method, endpoint, body)
         with self.assertRaisesRegex(ProbeError, "temporary outage"):
