@@ -137,36 +137,36 @@ class EvidenceInvalidationTests(unittest.TestCase):
             db2 = Path(td2) / "s2.db"
             priv2 = pin_policy(db2, "demo", evaluator_id="evaluator-a")
             s.configure_ci_policy(db2, project_id="demo", policy=Policy("example/factory", 41, "b" * 40))
-            s.create_task(db2, task_id="A2", project_id="demo", kind="engineering",
+            s.create_task(db2, task_id="TASK-A2", project_id="demo", kind="engineering",
                           title="A2", objective="o", acceptance_criteria=["c"], now=100)
             s.claim_next(db2, builder_id="builder-a", workspace_id="wt-b", now=101)
             b2 = reports()
-            b2["architecture_review"] = arch_report("builder", "builder-a", "wt-b", "A2", 1, "a" * 40)
-            s.submit_for_evaluation(db2, task_id="A2", builder_id="builder-a", evidence=b2, now=102)
+            b2["architecture_review"] = arch_report("builder", "builder-a", "wt-b", "TASK-A2", 1, "a" * 40)
+            s.submit_for_evaluation(db2, task_id="TASK-A2", builder_id="builder-a", evidence=b2, now=102)
             for off, role in ((0, "builder"), (1, "evaluator")):
                 with patch.object(s, "verify_run", return_value=reports(role="builder" if role == "builder" else "eval")):
-                    s.verify_iteration_ci(db2, task_id="A2", attempt=1, role=role, run_id=70 + off, now=103)
+                    s.verify_iteration_ci(db2, task_id="TASK-A2", attempt=1, role=role, run_id=70 + off, now=103)
             e2 = reports(role="eval")
-            e2["architecture_review"] = arch_report("evaluator", "evaluator-a", "wt-e", "A2", 1, "a" * 40)
-            att2 = attest(priv2, "eval-key-1", project_id="demo", task_id="A2", attempt=1,
+            e2["architecture_review"] = arch_report("evaluator", "evaluator-a", "wt-e", "TASK-A2", 1, "a" * 40)
+            att2 = attest(priv2, "eval-key-1", project_id="demo", task_id="TASK-A2", attempt=1,
                           candidate_commit="a" * 40, evaluator_id="evaluator-a",
                           evaluator_workspace_id="wt-e", verdict="passed", evidence=e2)
-            s.evaluate_task(db2, task_id="A2", evaluator_id="evaluator-a",
+            s.evaluate_task(db2, task_id="TASK-A2", evaluator_id="evaluator-a",
                             evaluator_workspace_id="wt-e", verdict="passed", evidence=e2, now=104, attestation=att2)
-            s.create_task(db2, task_id="B2", project_id="demo", kind="engineering",
-                          title="B2", objective="o", acceptance_criteria=["c"], depends_on=["A2"],
+            s.create_task(db2, task_id="TASK-B2", project_id="demo", kind="engineering",
+                          title="B2", objective="o", acceptance_criteria=["c"], depends_on=["TASK-A2"],
                           max_attempts=2, now=105)
             s.claim_next(db2, builder_id="builder-a", workspace_id="wt-b", now=106)
             bb2 = reports()
-            bb2["architecture_review"] = arch_report("builder", "builder-a", "wt-b", "B2", 1, "a" * 40)
-            s.submit_for_evaluation(db2, task_id="B2", builder_id="builder-a", evidence=bb2, now=107)
-            s.invalidate_evidence(db2, task_id="A2", reason_code="REVOKED_SOURCE",
+            bb2["architecture_review"] = arch_report("builder", "builder-a", "wt-b", "TASK-B2", 1, "a" * 40)
+            s.submit_for_evaluation(db2, task_id="TASK-B2", builder_id="builder-a", evidence=bb2, now=107)
+            s.invalidate_evidence(db2, task_id="TASK-A2", reason_code="REVOKED_SOURCE",
                                   evidence_ref="audit://case-b2", actor_id="owner-1", now=108)
             eb2 = reports(role="eval", status="failed")
-            att_cr = attest(priv2, "eval-key-1", project_id="demo", task_id="B2", attempt=1,
+            att_cr = attest(priv2, "eval-key-1", project_id="demo", task_id="TASK-B2", attempt=1,
                             candidate_commit="a" * 40, evaluator_id="evaluator-a",
                             evaluator_workspace_id="wt-e", verdict="changes_requested", evidence=eb2)
-            cr = s.evaluate_task(db2, task_id="B2", evaluator_id="evaluator-a",
+            cr = s.evaluate_task(db2, task_id="TASK-B2", evaluator_id="evaluator-a",
                                  evaluator_workspace_id="wt-e", verdict="changes_requested",
                                  evidence=eb2, now=109, attestation=att_cr)
             self.assertEqual(cr["status"], "blocked")
