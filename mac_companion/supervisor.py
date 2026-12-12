@@ -13,6 +13,7 @@ import math
 import re
 import sqlite3
 import stat
+import time
 from collections.abc import Callable
 from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
@@ -67,7 +68,23 @@ def _storage_path(path: Path | OwnedLedger) -> Path:
     return path.path if isinstance(path, OwnedLedger) else path
 
 
-def _connect(path: Path | OwnedLedger) -> sqlite3.Connection:
+def _enable_wal(db: sqlite3.Connection, *, retry_initialization: bool) -> None:
+    deadline = time.monotonic() + 1.0
+    while True:
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            remaining = deadline - time.monotonic()
+            if (not retry_initialization or exc.sqlite_errorcode != sqlite3.SQLITE_BUSY
+                    or remaining <= 0):
+                raise
+            # The mode change can return BUSY immediately despite the
+            # connection's busy timeout. No task transaction has started.
+            time.sleep(min(0.02, remaining))
+
+
+def _connect(path: Path | OwnedLedger, *, retry_initialization: bool = False) -> sqlite3.Connection:
     path = _storage_path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if stat.S_IMODE(path.parent.stat().st_mode) & 0o077:
@@ -75,7 +92,7 @@ def _connect(path: Path | OwnedLedger) -> sqlite3.Connection:
     db = sqlite3.connect(path, timeout=10, isolation_level=None)
     try:
         path.chmod(0o600)
-        db.execute("PRAGMA journal_mode=WAL")
+        _enable_wal(db, retry_initialization=retry_initialization)
         db.execute("PRAGMA synchronous=FULL")
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript("""
@@ -197,10 +214,10 @@ def _connect(path: Path | OwnedLedger) -> sqlite3.Connection:
 
 
 @contextmanager
-def _write(path: Path | OwnedLedger):
+def _write(path: Path | OwnedLedger, *, retry_initialization: bool = False):
     owned = isinstance(path, OwnedLedger)
     guard = path.authority.serialize() if owned else nullcontext()
-    with guard, closing(_connect(path)) as db, db:
+    with guard, closing(_connect(path, retry_initialization=retry_initialization)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         enrolled = commit_identity(db) is not None
         if owned != enrolled:
@@ -286,7 +303,7 @@ def create_task(path: Path | OwnedLedger, *, task_id: str, project_id: str, kind
     stamp = _stamp(now)
     status = "waiting_approval" if requires_approval else "queued"
 
-    with _write(path) as db:
+    with _write(path, retry_initialization=exclusive_project_task) as db:
         if exclusive_project_task:
             _check_exclusive_project_task(db, project_id, task_id)
         if db.execute("SELECT 1 FROM tasks WHERE task_id=?", (task_id,)).fetchone():

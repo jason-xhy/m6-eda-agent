@@ -1,6 +1,7 @@
 """Run one locally supplied manifest; paths are explicit local operator choices."""
 import argparse
 import json
+import sqlite3
 import sys
 from pathlib import Path
 from mac_companion.runner import execute_manifest
@@ -26,6 +27,9 @@ def synthetic_lines_main() -> int:
         result = synthetic_lines.operate(args.action, args.task_root, args.task_id,
                                          objective=args.objective, artifact=args.artifact,
                                          commission=commission)
+    except sqlite3.DatabaseError as exc:
+        print(f"synthetic task ledger {exc.sqlite_errorname}: {exc}", file=sys.stderr)
+        return 2
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2

@@ -3,10 +3,13 @@
 import hashlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from mac_companion import supervisor
@@ -19,6 +22,76 @@ OBJECTIVE = (
 
 
 class SyntheticLinesTests(unittest.TestCase):
+    def test_wal_initialization_contention_preserves_ownership_verdict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "input.txt").write_bytes(b"red\n\nblue\n")
+            ledger = root / "tasks.sqlite3"
+            with closing(sqlite3.connect(ledger)) as blocker:
+                blocker.execute("CREATE TABLE fixture (value INTEGER)")
+                blocker.execute("BEGIN")
+                blocker.execute("SELECT * FROM fixture").fetchall()
+                args = [sys.executable, "-B", "-m", "tests.blackbox.test_synthetic_lines"]
+                with subprocess.Popen([*args, str(root), "first"], stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, text=True) as first, \
+                        subprocess.Popen([*args, str(root), "second"], stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, text=True) as second:
+                    try:
+                        deadline = time.monotonic() + 5
+                        while time.monotonic() < deadline:
+                            if all((root / f"{name}.busy").exists() for name in ("first", "second")):
+                                break
+                            time.sleep(0.005)
+                        self.assertTrue(all((root / f"{name}.busy").exists()
+                                            for name in ("first", "second")))
+                    finally:
+                        blocker.rollback()
+                    receipts = []
+                    for name, process in (("first", first), ("second", second)):
+                        out, err = process.communicate(timeout=15)
+                        receipts.append({"task_id": name, "exit": process.returncode,
+                                         "out": out, "err": err})
+            print(json.dumps({"wal_initialization": receipts}))
+            self.assertEqual(sorted(row["exit"] for row in receipts), [0, 2], receipts)
+            loser = next(row for row in receipts if row["exit"] == 2)
+            winner = next(row for row in receipts if row["exit"] == 0)
+            self.assertIn("task root ownership conflict", loser["err"])
+            self.assertEqual([row["task_id"] for row in supervisor.list_tasks(ledger)],
+                             [winner["task_id"]])
+
+    def test_lock_and_invalid_storage_are_not_ownership_conflicts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "input.txt").write_bytes(b"one\n")
+            ledger = root / "tasks.sqlite3"
+            with closing(sqlite3.connect(ledger)) as blocker:
+                blocker.execute("CREATE TABLE fixture (value INTEGER)")
+                blocker.execute("BEGIN")
+                blocker.execute("SELECT * FROM fixture").fetchall()
+                locked = subprocess.run(
+                    [sys.executable, "-B", "-m", "tests.blackbox.test_synthetic_lines",
+                     str(root), "locked"], capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(locked.returncode, 2, locked.stderr)
+                self.assertIn("SQLITE_BUSY: database is locked", locked.stderr)
+                self.assertNotIn("ownership conflict", locked.stderr)
+                self.assertTrue((root / "locked.busy").exists())
+                blocker.rollback()
+            marker = b"not a SQLite database" * 200
+            ledger.write_bytes(marker)
+            invalid = subprocess.run(
+                [sys.executable, "-B", "-m", "mac_companion", "--synthetic-lines", "plan",
+                 "--task-root", str(root), "--task-id", "invalid", "--objective", OBJECTIVE],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(invalid.returncode, 2, invalid.stderr)
+            self.assertIn("SQLITE_NOTADB: file is not a database", invalid.stderr)
+            self.assertNotIn("ownership conflict", invalid.stderr)
+            self.assertEqual(ledger.read_bytes(), marker)
+            self.assertFalse((root / "output").exists())
+            print(json.dumps({"independent_lock": {"exit": locked.returncode, "err": locked.stderr},
+                              "invalid_storage": {"exit": invalid.returncode, "err": invalid.stderr}}))
+
     def test_concurrent_plans_assign_the_root_to_one_task(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -154,3 +227,34 @@ class SyntheticLinesTests(unittest.TestCase):
 
 def stat_mode(path):
     return os.stat(path).st_mode & 0o777
+
+
+if __name__ == "__main__":
+    from mac_companion.__main__ import synthetic_lines_main
+
+    root_path, identity = sys.argv[1:]
+    connect = sqlite3.connect
+
+    class ObserveWal(sqlite3.Connection):
+        def execute(self, sql, *args, **kwargs):
+            if sql != "PRAGMA journal_mode=WAL":
+                return super().execute(sql, *args, **kwargs)
+            # Expose the real lock result before SQLite's normal busy wait.
+            timeout = super().execute("PRAGMA busy_timeout").fetchone()[0]
+            super().execute("PRAGMA busy_timeout=0")
+            try:
+                return super().execute(sql, *args, **kwargs)
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode == sqlite3.SQLITE_BUSY:
+                    (Path(root_path) / f"{identity}.busy").touch()
+                raise
+            finally:
+                super().execute(f"PRAGMA busy_timeout={timeout}")
+
+    def observed_connect(*args, **kwargs):
+        return connect(*args, **kwargs, factory=ObserveWal)
+
+    sqlite3.connect = observed_connect
+    sys.argv = [sys.argv[0], "--synthetic-lines", "plan", "--task-root", root_path,
+                "--task-id", identity, "--objective", OBJECTIVE]
+    raise SystemExit(synthetic_lines_main())
