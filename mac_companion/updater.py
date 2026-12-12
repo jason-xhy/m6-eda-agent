@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable
 
 from mac_companion.protocol import TaskError
-from mac_companion.update_manifest import _RELEASE, verify_signed_manifest
+from mac_companion.update_manifest import release_version, verify_signed_manifest
 
 MAX_ARTIFACT_BYTES = 20 * 1024 * 1024
 MAX_ARCHIVE_FILES = 512
@@ -178,15 +178,18 @@ def stage_and_activate_local(
         if pointer.is_symlink() or not pointer.is_file() or versions.is_symlink():
             raise TaskError("active update installation is invalid")
         previous = pointer.read_text().strip()
-        match = _RELEASE.fullmatch(previous)
-        if match is None or (versions / previous).is_symlink() or not (versions / previous).is_dir():
+        try:
+            previous_version = release_version(previous)
+        except TaskError as exc:
+            raise TaskError("previous release is unavailable") from exc
+        if (versions / previous).is_symlink() or not (versions / previous).is_dir():
             raise TaskError("previous release is unavailable")
-        if healthy(match[1]) is not True:
+        if healthy(previous_version) is not True:
             raise TaskError("previous release is not healthy")
 
         staged = stage_signed_update(
             raw_manifest, signature, artifact, public_key, versions,
-            platform=platform, current_version=match[1],
+            platform=platform, current_version=previous_version,
         )
         release = staged["release_id"]
         _write_active(pointer, release)
@@ -194,13 +197,13 @@ def stage_and_activate_local(
         try:
             restart()
             failure = "unhealthy"
-            if healthy(release.removeprefix("companion-")) is not True:
+            if healthy(release_version(release)) is not True:
                 raise TaskError("candidate failed health check")
         except Exception as activation_error:
             try:
                 _write_active(pointer, previous)
                 restart()
-                if healthy(match[1]) is not True:
+                if healthy(previous_version) is not True:
                     raise TaskError("previous release failed health check after restart")
             except Exception as rollback_error:
                 raise TaskError(f"update {failure}, then rollback failed") from rollback_error

@@ -29,6 +29,14 @@ def _version_tuple(value: str) -> tuple[int, int, int]:
     return tuple(int(part) for part in value.split("."))
 
 
+def release_version(release_id: str) -> str:
+    """Return the version in a Companion release identifier."""
+    match = _RELEASE.fullmatch(release_id) if isinstance(release_id, str) else None
+    if match is None:
+        raise TaskError("invalid release_id")
+    return match.group(1)
+
+
 def canonical_manifest(data: dict) -> bytes:
     try:
         return json.dumps(data, ensure_ascii=False, sort_keys=True,
@@ -55,14 +63,9 @@ def validate_update_manifest(raw: bytes, *, platform: str,
         raise TaskError("update manifest fields mismatch")
     if data["schema_version"] != "1":
         raise TaskError("unsupported update manifest schema")
-    if not isinstance(data["release_id"], str):
-        raise TaskError("invalid release_id")
-    match = _RELEASE.fullmatch(data["release_id"])
-    if not match:
-        raise TaskError("invalid release_id")
-    release_version = _version_tuple(match.group(1))
+    target_version = _version_tuple(release_version(data["release_id"]))
     current = _version_tuple(current_version)
-    if release_version <= current:
+    if target_version <= current:
         raise TaskError("release is not newer than installed version")
     if not isinstance(data["target"], str) or data["target"] != platform:
         raise TaskError("update target platform mismatch")
