@@ -19,6 +19,7 @@ from mac_companion.supervisor import (
     SupervisorError, create_task, claim_next, submit_for_evaluation,
     evaluate_task, get_task, configure_ci_policy, verify_iteration_ci,
 )
+from tests.governance_fixture import arch_report, attest, pin_policy
 
 
 def evidence(attempt, role, *, white="passed"):
@@ -122,17 +123,33 @@ class IterationContractTests(unittest.TestCase):
                 submit(evidence(1, "builder"), 106)
             policy, env = gateway(Path(directory))
             configure_ci_policy(db, project_id="demo", policy=policy)
+            priv = pin_policy(db, "demo", evaluator_id="reviewer-a")
             with patch.dict(os.environ, env):
                 builder = verify_run(policy, commit="c" * 40, run_id=51, task_attempt=2)
+                builder["architecture_review"] = arch_report(
+                    "builder", "builder-a", "wt-a", "ROUND-001", 2, "c" * 40,
+                )
                 submit(builder, 107)
                 reviewer = verify_run(policy, commit="c" * 40, run_id=52, task_attempt=2)
+                reviewer["architecture_review"] = arch_report(
+                    "evaluator", "reviewer-a", "wt-review", "ROUND-001", 2, "c" * 40,
+                )
+                def governed_review(report, verdict, now):
+                    att = attest(
+                        priv, "eval-key-1", project_id="demo", task_id="ROUND-001",
+                        attempt=2, candidate_commit="c" * 40, evaluator_id="reviewer-a",
+                        evaluator_workspace_id="wt-review", verdict=verdict, evidence=report,
+                    )
+                    return evaluate_task(db, task_id="ROUND-001", evaluator_id="reviewer-a",
+                                         evaluator_workspace_id="wt-review", evidence=report,
+                                         verdict=verdict, now=now, attestation=att)
                 with self.assertRaises(SupervisorError):
-                    review(reviewer, "passed", 110)
+                    governed_review(reviewer, "passed", 110)
                 verify_iteration_ci(db, task_id="ROUND-001", attempt=2,
                                     role="builder", run_id=51, now=110)
                 with self.assertRaises(SupervisorError):
-                    review(reviewer, "passed", 111)
+                    governed_review(reviewer, "passed", 111)
                 verify_iteration_ci(db, task_id="ROUND-001", attempt=2,
                                     role="evaluator", run_id=52, now=112)
-                self.assertEqual(review(reviewer, "passed", 113)["status"], "completed")
+                self.assertEqual(governed_review(reviewer, "passed", 113)["status"], "completed")
             self.assertEqual(claim(114)["task_id"], "ROUND-002")

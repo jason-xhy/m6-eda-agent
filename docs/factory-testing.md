@@ -49,3 +49,8 @@ A separate CI run for the Evaluator must be arranged on the same candidate. Unde
 
 
 The foreground launcher is a sixth white-box coverage target and has dedicated external-process black-box tests for explicit consent and unsupported/SSH environments. CI checks its local locking, worker shutdown, preflight and fixed worker scope. These do not substitute for the real Mac foreground smoke and subsequent independent acceptance.
+
+
+## F003 governed acceptance candidate (F005 + pinned attestation)
+
+F003 `passed` now also requires both Builder and Evaluator F005 architecture review reports (`factory_core.architecture`) and an Ed25519 attestation signed by an owner-pinned Evaluator key (`mac_companion.evaluator_attestation`, `configure_governance_policy`). This is an implementation candidate pending independent acceptance; see [governed-acceptance.md](governed-acceptance.md).

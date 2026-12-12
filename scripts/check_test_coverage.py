@@ -27,6 +27,9 @@ TARGETS = (
     "m6eda/generated.py",
     "mac_companion/update_controller.py",
     "mac_companion/updater.py",
+    "factory_core/architecture.py",
+    "factory_core/attestation.py",
+    "mac_companion/evaluator_attestation.py",
 )
 # Keep the approved floor independent of the editable collection list above.
 # Additional collection targets must also meet the existing coverage thresholds.

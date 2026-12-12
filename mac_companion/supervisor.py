@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from factory_core.architecture import architecture_passed, validate_architecture_report
+from factory_core.attestation import evaluation_statement, parse_attestation
 from factory_core.evaluation import TEST_SUITES as _TEST_SUITES
 from factory_core.evaluation import both_passed as _both_passed
 from factory_core.evaluation import iteration_reports
@@ -30,8 +32,12 @@ from factory_core.task import TASK_ID as _TASK_ID
 from factory_core.task import validate_claim, validate_task
 
 from mac_companion.ci_evidence import EvidenceError, Policy, verify_run
+from mac_companion.evaluator_attestation import AttestationError
+from mac_companion.evaluator_attestation import verify as verify_attestation
 from mac_companion.f006_supervisor_checkpoint import OwnedLedger
 from mac_companion.f006_supervisor_projection import commit_identity
+
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 _TERMINAL = {"completed", "failed", "cancelled", "blocked"}
 _STATES = {
@@ -201,6 +207,26 @@ def _connect(path: Path | OwnedLedger, *, retry_initialization: bool = False) ->
             worker TEXT PRIMARY KEY,
             phase TEXT NOT NULL,
             observed_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS governance_policies (
+            project_id TEXT PRIMARY KEY,
+            rules_sha256 TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS evaluator_keys (
+            project_id TEXT NOT NULL,
+            key_id TEXT NOT NULL,
+            evaluator_id TEXT NOT NULL,
+            public_key TEXT NOT NULL,
+            PRIMARY KEY(project_id, key_id)
+        );
+        CREATE TABLE IF NOT EXISTS evaluation_attestations (
+            statement_sha256 TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL REFERENCES tasks(task_id),
+            attempt INTEGER NOT NULL,
+            evaluator_id TEXT NOT NULL,
+            key_id TEXT NOT NULL,
+            signature TEXT NOT NULL,
+            created_at REAL NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_tasks_schedule
             ON tasks(status, priority DESC, created_at);
@@ -688,6 +714,55 @@ def configure_ci_policy(path: Path | OwnedLedger, *, project_id: str, policy: Po
         )
 
 
+def configure_governance_policy(path: Path | OwnedLedger, *, project_id: str,
+                                rules_sha256: str,
+                                evaluators: dict[str, tuple[str, str]]) -> None:
+    """Trusted local provisioning only. Never call from a cloud task, Builder or Evaluator."""
+    if not isinstance(project_id, str) or not _PROJECT_ID.fullmatch(project_id):
+        raise SupervisorError("invalid project_id")
+    if not isinstance(rules_sha256, str) or not _SHA256.fullmatch(rules_sha256):
+        raise SupervisorError("invalid rules_sha256")
+    if not isinstance(evaluators, dict) or not 1 <= len(evaluators) <= 10:
+        raise SupervisorError("invalid evaluators mapping")
+    normalized: dict[str, tuple[str, str]] = {}
+    for key_id, entry in evaluators.items():
+        if not isinstance(key_id, str) or not _ACTOR_ID.fullmatch(key_id):
+            raise SupervisorError("invalid evaluator key_id")
+        if not isinstance(entry, tuple) or len(entry) != 2:
+            raise SupervisorError("invalid evaluator key entry")
+        evaluator_id, public_key = entry
+        if (not isinstance(evaluator_id, str) or not _ACTOR_ID.fullmatch(evaluator_id)
+                or not isinstance(public_key, str) or not _SHA256.fullmatch(public_key)):
+            raise SupervisorError("invalid evaluator identity or public key")
+        normalized[key_id] = (evaluator_id, public_key)
+    with _write(path) as db:
+        old_policy = db.execute(
+            "SELECT rules_sha256 FROM governance_policies WHERE project_id=?",
+            (project_id,),
+        ).fetchone()
+        if old_policy is not None:
+            old_keys = {
+                row[0]: (row[1], row[2])
+                for row in db.execute(
+                    "SELECT key_id, evaluator_id, public_key FROM evaluator_keys WHERE project_id=?",
+                    (project_id,),
+                ).fetchall()
+            }
+            if old_policy[0] != rules_sha256 or old_keys != normalized:
+                raise SupervisorError("governance policy already pinned; separate reviewed migration required")
+            return
+        db.execute(
+            "INSERT INTO governance_policies(project_id, rules_sha256) VALUES (?, ?)",
+            (project_id, rules_sha256),
+        )
+        for key_id, (evaluator_id, public_key) in normalized.items():
+            db.execute(
+                """INSERT INTO evaluator_keys(project_id, key_id, evaluator_id, public_key)
+                   VALUES (?, ?, ?, ?)""",
+                (project_id, key_id, evaluator_id, public_key),
+            )
+
+
 def _verification_context(db, task_id, attempt, role):
     row = db.execute(
         """SELECT project_id, status, attempt_count, payload_json, payload_sha256
@@ -836,7 +911,8 @@ def _require_bound_result(binding, builder, evaluator, read_result):
 def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                   evaluator_workspace_id: str, verdict: str,
                   evidence: dict[str, Any], now: float | None = None,
-                  trusted_result_reader: Callable[[ResultBinding], bytes] | None = None) -> dict:
+                  trusted_result_reader: Callable[[ResultBinding], bytes] | None = None,
+                  attestation: dict[str, Any] | None = None) -> dict:
     """Evaluate with an operator-supplied reader when the task binds a body."""
     if (not isinstance(evaluator_id, str) or not _ACTOR_ID.fullmatch(evaluator_id)
             or not isinstance(evaluator_workspace_id, str) or not _ACTOR_ID.fullmatch(evaluator_workspace_id)):
@@ -870,11 +946,98 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                     or evidence.get("reason") != "LEGACY_MISSING_ITERATION_TESTS"):
                 raise SupervisorError("missing iteration submission; no acceptance")
             candidate_commit = None
+            builder_evidence = None
+            builder_digest = None
         else:
             candidate_commit, builder_json, builder_digest = submission
             if hashlib.sha256(builder_json.encode("utf-8")).hexdigest() != builder_digest:
                 raise SupervisorError("iteration submission digest mismatch")
             builder_evidence = json.loads(builder_json)
+
+        gov_row = db.execute(
+            "SELECT rules_sha256 FROM governance_policies WHERE project_id=?",
+            (project,),
+        ).fetchone()
+        rules_sha256 = gov_row[0] if gov_row is not None else None
+        if verdict == "passed" and rules_sha256 is None:
+            raise SupervisorError("governance policy not configured; no acceptance")
+
+        attestation_info = None
+        if verdict == "passed" or rules_sha256 is not None:
+            if attestation is None:
+                raise SupervisorError("evaluator attestation required")
+            try:
+                key_id, sig_bytes = parse_attestation(attestation)
+            except ValueError as exc:
+                raise SupervisorError(str(exc)) from exc
+            key_row = db.execute(
+                """SELECT evaluator_id, public_key FROM evaluator_keys
+                   WHERE project_id=? AND key_id=?""",
+                (project, key_id),
+            ).fetchone()
+            if key_row is None or key_row[0] != evaluator_id:
+                raise SupervisorError("attestation key is not pinned for this evaluator")
+            try:
+                stmt = evaluation_statement(
+                    project_id=project,
+                    task_id=task_id,
+                    attempt=attempts,
+                    candidate_commit=candidate_commit,
+                    evaluator_id=evaluator_id,
+                    evaluator_workspace_id=evaluator_workspace_id,
+                    verdict=verdict,
+                    evidence_sha256=digest,
+                    rules_sha256=rules_sha256,
+                )
+                verify_attestation(bytes.fromhex(key_row[1]), stmt, sig_bytes)
+            except (AttestationError, ValueError) as exc:
+                raise SupervisorError(str(exc)) from exc
+            stmt_sha256 = hashlib.sha256(stmt).hexdigest()
+            if db.execute(
+                "SELECT 1 FROM evaluation_attestations WHERE statement_sha256=?",
+                (stmt_sha256,),
+            ).fetchone():
+                raise SupervisorError("attestation replay")
+            attestation_info = (stmt_sha256, key_id, sig_bytes.hex())
+
+        arch_digests: dict[str, str] = {}
+        if verdict == "passed" and submission is not None:
+            try:
+                builder_arch = validate_architecture_report(
+                    builder_evidence.get("architecture_review"),
+                    role="builder",
+                    task_id=task_id,
+                    attempt=attempts,
+                    candidate_commit=candidate_commit,
+                    rules_sha256=rules_sha256,
+                )
+                if builder_arch["reviewer_id"] != builder_id:
+                    raise SupervisorError("builder architecture review reviewer_id mismatch")
+                evaluator_arch = validate_architecture_report(
+                    evidence.get("architecture_review"),
+                    role="evaluator",
+                    task_id=task_id,
+                    attempt=attempts,
+                    candidate_commit=candidate_commit,
+                    rules_sha256=rules_sha256,
+                )
+                if (evaluator_arch["reviewer_id"] != evaluator_id
+                        or evaluator_arch["workspace_id"] != evaluator_workspace_id):
+                    raise SupervisorError("evaluator architecture review identity mismatch")
+                if builder_arch["base_commit"] != evaluator_arch["base_commit"]:
+                    raise SupervisorError("architecture review base_commit mismatch")
+                if not (architecture_passed(builder_arch) and architecture_passed(evaluator_arch)):
+                    raise SupervisorError("F005 architecture review did not pass")
+            except ValueError as exc:
+                raise SupervisorError(str(exc)) from exc
+            _, arch_digests["builder_architecture_sha256"] = _canonical(
+                builder_arch, limit=65_536, field="builder architecture review",
+            )
+            _, arch_digests["evaluator_architecture_sha256"] = _canonical(
+                evaluator_arch, limit=65_536, field="evaluator architecture review",
+            )
+
+        if submission is not None:
             builder_reports = _iteration_reports(builder_evidence, attempts,
                                                  candidate=candidate_commit)
             evaluator_reports = _iteration_reports(evidence, attempts, candidate=candidate_commit)
@@ -891,6 +1054,13 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                         or isinstance(payload, dict) and payload.get("require_actual_tool_result") is True):
                     binding = ResultBinding(project, task_id, attempts, candidate_commit)
                     _require_bound_result(binding, builder_evidence, evidence, trusted_result_reader)
+        if attestation_info is not None:
+            stmt_sha256, key_id, sig_hex = attestation_info
+            db.execute(
+                """INSERT INTO evaluation_attestations(statement_sha256, task_id, attempt,
+                   evaluator_id, key_id, signature, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (stmt_sha256, task_id, attempts, evaluator_id, key_id, sig_hex, stamp),
+            )
         db.execute(
             """INSERT INTO evaluations(task_id, evaluator_id, evaluator_workspace_id,
                verdict, evidence_json, evidence_sha256, created_at)
@@ -911,10 +1081,14 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                lease_until=NULL, last_error_code=?, updated_at=? WHERE task_id=?""",
             (new_status, error_code, stamp, task_id),
         )
-        _event(db, task_id, evaluator_id, "evaluated", {
+        event_details: dict[str, Any] = {
             "verdict": verdict, "evidence_sha256": digest, "new_status": new_status,
             "attempt": attempts, "candidate_commit": candidate_commit,
-        }, stamp)
+        }
+        if attestation_info is not None:
+            event_details["attestation_statement_sha256"] = attestation_info[0]
+        event_details.update(arch_digests)
+        _event(db, task_id, evaluator_id, "evaluated", event_details, stamp)
         _refresh_readiness(db, stamp)
     return get_task(path, task_id)
 

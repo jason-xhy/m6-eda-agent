@@ -13,6 +13,7 @@ from mac_companion import supervisor as s
 from mac_companion.ci_evidence import Policy
 from mac_companion.supervisor import cancel_task, get_task
 from tests.d004_execution_fixture import DOC, active_task
+from tests.governance_fixture import arch_report, attest, pin_policy
 from tests.test_mac_companion_iteration_gate import reports
 
 
@@ -123,7 +124,13 @@ class LocalTaskTests(unittest.TestCase):
                 reference = {"project_id": "m6-eda-agent", "task_id": task, "attempt": 1,
                              "candidate": "a" * 40, "result_sha256": digest(DOC)}
                 builder = reports()
+                builder["architecture_review"] = arch_report(
+                    "builder", "d004-local", "local-workspace", task, 1, "a" * 40,
+                )
                 review = reports(role="eval")
+                review["architecture_review"] = arch_report(
+                    "evaluator", "reviewer", "review", task, 1, "a" * 40,
+                )
                 if case != "missing-builder":
                     builder["actual_tool_result"] = dict(reference)
                 if case not in {"missing-review", "negative"}:
@@ -134,6 +141,7 @@ class LocalTaskTests(unittest.TestCase):
                     review["actual_tool_result"]["result_sha256"] = "0" * 64
                 s.submit_for_evaluation(self.ledger, task_id=task, builder_id="d004-local",
                                         evidence=builder, now=1001)
+                priv = pin_policy(self.ledger, "m6-eda-agent", evaluator_id="reviewer")
                 if case not in {"no-ci", "negative"}:
                     s.configure_ci_policy(self.ledger, project_id="m6-eda-agent",
                                           policy=Policy("example/factory", 41, "b" * 40))
@@ -146,9 +154,14 @@ class LocalTaskTests(unittest.TestCase):
                     body.unlink()
                 elif case == "replaced-body":
                     body.write_bytes(body.read_bytes() + b" ")
+                verdict = "rejected" if case == "negative" else "passed"
+                att = attest(
+                    priv, "eval-key-1", project_id="m6-eda-agent", task_id=task,
+                    attempt=1, candidate_commit="a" * 40, evaluator_id="reviewer",
+                    evaluator_workspace_id="review", verdict=verdict, evidence=review,
+                )
                 kwargs = dict(task_id=task, evaluator_id="reviewer", evaluator_workspace_id="review",
-                              verdict="rejected" if case == "negative" else "passed",
-                              evidence=review, now=1003)
+                              verdict=verdict, evidence=review, now=1003, attestation=att)
                 if error:
                     with self.assertRaisesRegex(s.SupervisorError, error):
                         if case == "missing-reader":

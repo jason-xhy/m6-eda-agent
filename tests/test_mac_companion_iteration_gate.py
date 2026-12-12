@@ -9,6 +9,7 @@ from unittest.mock import patch
 from mac_companion.ci_evidence import Policy, EvidenceError
 
 from mac_companion import supervisor as s
+from tests.governance_fixture import arch_report, attest, pin_policy
 
 
 def reports(attempt=1, role="builder", commit="a" * 40, status="passed"):
@@ -29,6 +30,7 @@ class IterationGateTests(unittest.TestCase):
         s.create_task(self.db, task_id="ITER-001", project_id="demo", kind="engineering",
                       title="test", objective="verify", acceptance_criteria=["both suites"],
                       now=100)
+        self.eval_key = pin_policy(self.db, "demo", evaluator_id="evaluator-a")
         self.claim()
 
     def verify_fixture(self, attempt=1, role="builder", run_id=None, evidence=None):
@@ -47,13 +49,39 @@ class IterationGateTests(unittest.TestCase):
         return s.claim_next(self.db, builder_id="builder-a", workspace_id="builder-wt", now=now)
 
     def submit(self, evidence, now=101):
+        if (isinstance(evidence, dict) and isinstance(evidence.get("iteration_tests"), dict)
+                and "architecture_review" not in evidence):
+            it = evidence["iteration_tests"]
+            attempt = it.get("attempt")
+            commit = it.get("candidate_commit")
+            if type(attempt) is int and attempt >= 1 and isinstance(commit, str) and len(commit) == 40:
+                evidence = dict(evidence, architecture_review=arch_report(
+                    "builder", "builder-a", "builder-wt", "ITER-001", attempt, commit,
+                ))
         return s.submit_for_evaluation(self.db, task_id="ITER-001",
                                        builder_id="builder-a", evidence=evidence, now=now)
 
     def review(self, evidence, verdict="passed", now=102):
+        task = s.get_task(self.db, "ITER-001")
+        attempt = max(1, task["attempt_count"])
+        commit = None
+        if isinstance(evidence, dict) and isinstance(evidence.get("iteration_tests"), dict):
+            it = evidence["iteration_tests"]
+            cand = it.get("candidate_commit")
+            if isinstance(cand, str) and len(cand) == 40 and all(c in "0123456789abcdef" for c in cand):
+                commit = cand
+                if "architecture_review" not in evidence and verdict == "passed":
+                    evidence = dict(evidence, architecture_review=arch_report(
+                        "evaluator", "evaluator-a", "eval-wt", "ITER-001", attempt, commit,
+                    ))
+        att = attest(
+            self.eval_key, "eval-key-1", project_id="demo", task_id="ITER-001",
+            attempt=attempt, candidate_commit=commit, evaluator_id="evaluator-a",
+            evaluator_workspace_id="eval-wt", verdict=verdict, evidence=evidence,
+        )
         return s.evaluate_task(self.db, task_id="ITER-001", evaluator_id="evaluator-a",
                                evaluator_workspace_id="eval-wt", verdict=verdict,
-                               evidence=evidence, now=now)
+                               evidence=evidence, now=now, attestation=att)
 
     def state(self):
         return s.get_task(self.db, "ITER-001")["status"]
@@ -166,24 +194,42 @@ class IterationGateTests(unittest.TestCase):
         binding = dict(project_id="demo", task_id="ITER-001", attempt=1, candidate="a" * 40)
         reference = dict(binding, result_sha256=hashlib.sha256(body).hexdigest())
         builder = dict(reports(), actual_tool_result=reference)
-        review = dict(reports(role="eval"), actual_tool_result=reference)
+        review = dict(reports(role="eval"), actual_tool_result=reference,
+                      architecture_review=arch_report(
+                          "evaluator", "evaluator-a", "eval-wt", "ITER-001", 1, "a" * 40,
+                      ))
         self.submit(builder)
         self.verify_fixture(evidence=builder)
         self.verify_fixture(role="evaluator", evidence=review)
         kwargs = dict(task_id="ITER-001", evaluator_id="evaluator-a", evaluator_workspace_id="eval-wt",
                       evidence=review, verdict="passed", now=106)
         with self.assertRaisesRegex(s.SupervisorError, "must return bytes"):
-            s.evaluate_task(self.db, **kwargs, trusted_result_reader=lambda _: "not bytes")
+            att = attest(
+                self.eval_key, "eval-key-1", project_id="demo", task_id="ITER-001",
+                attempt=1, candidate_commit="a" * 40, evaluator_id="evaluator-a",
+                evaluator_workspace_id="eval-wt", verdict="passed", evidence=review,
+            )
+            s.evaluate_task(self.db, **kwargs, trusted_result_reader=lambda _: "not bytes", attestation=att)
         self.assertEqual(self.state(), "awaiting_evaluation")
         with self.assertRaisesRegex(s.SupervisorError, "Builder result digest differs"):
-            s.evaluate_task(self.db, **kwargs, trusted_result_reader=lambda _: b"different bytes")
+            att = attest(
+                self.eval_key, "eval-key-1", project_id="demo", task_id="ITER-001",
+                attempt=1, candidate_commit="a" * 40, evaluator_id="evaluator-a",
+                evaluator_workspace_id="eval-wt", verdict="passed", evidence=review,
+            )
+            s.evaluate_task(self.db, **kwargs, trusted_result_reader=lambda _: b"different bytes", attestation=att)
         self.assertEqual(self.state(), "awaiting_evaluation")
 
         def read(actual):
             self.assertEqual(actual._asdict(), binding)
             return body
 
-        self.assertEqual(s.evaluate_task(self.db, **kwargs, trusted_result_reader=read)["status"], "completed")
+        att = attest(
+            self.eval_key, "eval-key-1", project_id="demo", task_id="ITER-001",
+            attempt=1, candidate_commit="a" * 40, evaluator_id="evaluator-a",
+            evaluator_workspace_id="eval-wt", verdict="passed", evidence=review,
+        )
+        self.assertEqual(s.evaluate_task(self.db, **kwargs, trusted_result_reader=read, attestation=att)["status"], "completed")
 
     def test_unconfigured_policy_and_changed_pin_fail_closed(self):
         self.submit(reports())

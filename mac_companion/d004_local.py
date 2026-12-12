@@ -157,10 +157,12 @@ def read_local_result(tasks, result_store, *, binding: ResultBinding):
 
 
 def evaluate_local_task(tasks, result_store, *, task_id, evaluator_id,
-                        evaluator_workspace_id, verdict, evidence, now=None):
+                        evaluator_workspace_id, verdict, evidence, now=None,
+                        attestation=None):
     """Compose Supervisor evaluation with the operator's sealed local result store."""
     return evaluate_task(
         tasks, task_id=task_id, evaluator_id=evaluator_id,
         evaluator_workspace_id=evaluator_workspace_id, verdict=verdict, evidence=evidence,
         now=now, trusted_result_reader=lambda binding: read_local_result(tasks, result_store, binding=binding),
+        attestation=attestation,
     )

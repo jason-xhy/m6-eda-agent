@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from mac_companion.ci_evidence import Policy
 from mac_companion.supervisor import configure_ci_policy, verify_iteration_ci
+from tests.governance_fixture import arch_report, attest, pin_policy
 
 from mac_companion.supervisor import (
     SupervisorError, approve_task, cancel_task, claim_next, create_task,
@@ -78,12 +79,26 @@ class SupervisorTests(unittest.TestCase):
         checkpoint_time = base["lease_until"] - 1
         save_checkpoint(self.db, task_id="EDA-BASE", builder_id="builder",
                         checkpoint={"phase": "done"}, now=checkpoint_time)
+        builder_ev = fixture_reports()
+        builder_ev["architecture_review"] = arch_report(
+            "builder", "builder", "wt", "EDA-BASE", 1, "a" * 40,
+        )
         submit_for_evaluation(self.db, task_id="EDA-BASE", builder_id="builder",
-                              evidence=fixture_reports(), now=checkpoint_time)
+                              evidence=builder_ev, now=checkpoint_time)
         self.verify_fixture("EDA-BASE")
+        priv = pin_policy(self.db, "public-demo", evaluator_id="evaluator")
+        eval_ev = fixture_reports(role="evaluator")
+        eval_ev["architecture_review"] = arch_report(
+            "evaluator", "evaluator", "eval-wt", "EDA-BASE", 1, "a" * 40,
+        )
+        att = attest(
+            priv, "eval-key-1", project_id="public-demo", task_id="EDA-BASE",
+            attempt=1, candidate_commit="a" * 40, evaluator_id="evaluator",
+            evaluator_workspace_id="eval-wt", verdict="passed", evidence=eval_ev,
+        )
         evaluate_task(self.db, task_id="EDA-BASE", evaluator_id="evaluator",
                       evaluator_workspace_id="eval-wt", verdict="passed",
-                      evidence=fixture_reports(role="evaluator"), now=checkpoint_time)
+                      evidence=eval_ev, now=checkpoint_time, attestation=att)
         self.assertEqual(get_task(self.db, "EDA-NEXT")["status"], "ready")
 
     def test_approval_gate_and_non_self_approval(self):
@@ -126,8 +141,12 @@ class SupervisorTests(unittest.TestCase):
     def test_evaluator_must_be_independent_and_pass_is_required_for_completion(self):
         self.create()
         task = claim_next(self.db, builder_id="builder", workspace_id="wt-builder")
+        builder_ev = fixture_reports()
+        builder_ev["architecture_review"] = arch_report(
+            "builder", "builder", "wt-builder", task["task_id"], 1, "a" * 40,
+        )
         submit_for_evaluation(self.db, task_id=task["task_id"], builder_id="builder",
-                              evidence=fixture_reports())
+                              evidence=builder_ev)
         with self.assertRaisesRegex(SupervisorError, "independent"):
             evaluate_task(self.db, task_id=task["task_id"], evaluator_id="builder",
                           evaluator_workspace_id="wt-eval", verdict="passed", evidence={})
@@ -135,9 +154,19 @@ class SupervisorTests(unittest.TestCase):
             evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator",
                           evaluator_workspace_id="wt-builder", verdict="passed", evidence={})
         self.verify_fixture(task["task_id"])
+        priv = pin_policy(self.db, "public-demo", evaluator_id="evaluator")
+        eval_ev = fixture_reports(role="evaluator")
+        eval_ev["architecture_review"] = arch_report(
+            "evaluator", "evaluator", "wt-eval", task["task_id"], 1, "a" * 40,
+        )
+        att = attest(
+            priv, "eval-key-1", project_id="public-demo", task_id=task["task_id"],
+            attempt=1, candidate_commit="a" * 40, evaluator_id="evaluator",
+            evaluator_workspace_id="wt-eval", verdict="passed", evidence=eval_ev,
+        )
         done = evaluate_task(self.db, task_id=task["task_id"], evaluator_id="evaluator",
                              evaluator_workspace_id="wt-eval", verdict="passed",
-                             evidence=fixture_reports(role="evaluator"))
+                             evidence=eval_ev, attestation=att)
         self.assertEqual(done["status"], "completed")
 
     def test_changes_requested_requeues_until_attempt_limit(self):
