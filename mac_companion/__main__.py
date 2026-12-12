@@ -12,12 +12,20 @@ def synthetic_lines_main() -> int:
     parser.add_argument("action", choices=("plan", "run", "check"))
     parser.add_argument("--task-root", type=Path, required=True)
     parser.add_argument("--task-id", required=True)
-    parser.add_argument("--objective")
+    request = parser.add_mutually_exclusive_group()
+    request.add_argument("--objective")
+    request.add_argument("--commission", help="structured local counting commission as JSON")
     parser.add_argument("--artifact", default="result.json")
     args = parser.parse_args(sys.argv[2:])
     try:
+        commission = None
+        if args.commission is not None:
+            commission = json.loads(args.commission)
+            if args.action != "plan" or not isinstance(commission, dict):
+                raise ValueError("commission must be a JSON object supplied at planning")
         result = synthetic_lines.operate(args.action, args.task_root, args.task_id,
-                                         objective=args.objective, artifact=args.artifact)
+                                         objective=args.objective, artifact=args.artifact,
+                                         commission=commission)
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2

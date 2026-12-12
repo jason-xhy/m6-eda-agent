@@ -94,3 +94,25 @@ class SyntheticLinesWhiteboxTests(unittest.TestCase):
         self.root.chmod(0o755)
         with self.assertRaisesRegex(ValueError, "0700"):
             self.plan()
+
+    def test_structured_lf_count_and_persisted_metadata(self):
+        commission = {"objective": "Count LF-terminated records",
+                      "acceptance_criteria": ["lf_terminated"],
+                      "constraints": {"preserve_input": True},
+                      "resources": {"read": "input.txt", "write": "output/result.json"},
+                      "allowed_tools": ["read_bound_input", "publish_result"]}
+        for request, message in (({**commission, "objective": " "}, "objective"),
+                                 ({**commission, "acceptance_criteria": ["unknown"]}, "criterion"),
+                                 ({**commission, "constraints": {"preserve_input": 1}}, "scope")):
+            with self.subTest(request=request), self.assertRaisesRegex(ValueError, message):
+                self.operate("plan", commission=request)
+        self.source.write_bytes(b"red\r\n\nblue")
+        self.operate("plan", commission=commission)
+        self.operate("run")
+        self.assertEqual(self.result.read_bytes(), b'{"count":2}\n')
+        task = supervisor.get_task(self.root / "tasks.sqlite3", "synthetic-whitebox",
+                                   include_payload=True, read_only=True)
+        with patch.object(supervisor, "get_task", return_value={**task, "constraints": {}}):
+            with self.assertRaisesRegex(ValueError, "commission differs"):
+                self.operate("check")
+        self.assertTrue(self.operate("check")["accepted"])
