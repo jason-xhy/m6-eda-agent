@@ -18,6 +18,7 @@ TARGETS = (
     "mac_companion/local_runtime.py",
     "mac_companion/ssh_runtime.py",
     "mac_companion/synthetic_lines.py",
+    "mac_companion/__main__.py",
     "mac_orchestrator/visual_observer.py",
 )
 MIN_STATEMENTS = 80

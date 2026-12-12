@@ -130,11 +130,13 @@ def operate(action: str, root: Path, task_id: str, *, objective: str | None = No
             ledger, task_id=task_id, project_id=PROJECT, kind="validation",
             title=title, objective=objective,
             acceptance_criteria=criteria, constraints=constraints, payload=payload,
+            exclusive_project_task=True,
         )
         return {"task_id": task_id, "stage": action, "payload_sha256": task["payload_sha256"],
                 **payload}
 
-    task = supervisor.get_task(ledger, task_id, include_payload=True, read_only=True)
+    task = supervisor.get_task(ledger, task_id, include_payload=True, read_only=True,
+                               exclusive_project_task=True)
     if task is None or task["project_id"] != PROJECT:
         raise ValueError("unknown synthetic line count task")
     specification = task["payload"]

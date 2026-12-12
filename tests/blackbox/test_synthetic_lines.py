@@ -19,6 +19,37 @@ OBJECTIVE = (
 
 
 class SyntheticLinesTests(unittest.TestCase):
+    def test_concurrent_plans_assign_the_root_to_one_task(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "input.txt"
+            source.write_bytes(b"red\n\nblue\n")
+
+            def cli_args(task_id, stage, *options):
+                return [sys.executable, "-B", "-m", "mac_companion", "--synthetic-lines",
+                        stage, "--task-root", str(root), "--task-id", task_id, *options]
+
+            task_ids = ("contender-a", "contender-b")
+            def start_plan(task_id):
+                return subprocess.Popen(cli_args(task_id, "plan", "--objective", OBJECTIVE),
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+            with start_plan(task_ids[0]) as first, start_plan(task_ids[1]) as second:
+                plans = dict(zip(task_ids, (first, second)))
+                errors = {key: process.communicate(timeout=20)[1] for key, process in plans.items()}
+            self.assertEqual(sorted(process.returncode for process in plans.values()), [0, 2], errors)
+            winner = next(key for key, process in plans.items() if process.returncode == 0)
+            loser = next(key for key in task_ids if key != winner)
+            self.assertIn("task root ownership conflict", errors[loser])
+            ledger = root / "tasks.sqlite3"
+            self.assertIsNotNone(supervisor.get_task(ledger, winner, read_only=True))
+            self.assertIsNone(supervisor.get_task(ledger, loser, read_only=True))
+            first = subprocess.check_output(cli_args(winner, "run"))
+            self.assertEqual(subprocess.check_output(cli_args(winner, "run")), first)
+            check = subprocess.check_output(cli_args(winner, "check"))
+            self.assertTrue(json.loads(check)["accepted"])
+            self.assertEqual((root / "output" / "result.json").read_bytes(), b'{"count":2}\n')
+
     def test_two_commissions_bind_distinct_checks_to_the_same_input(self):
         raw = bytes.fromhex("7265640a0a626c75650a")
         with tempfile.TemporaryDirectory() as directory:

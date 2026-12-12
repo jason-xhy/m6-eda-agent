@@ -252,6 +252,12 @@ def _refresh_readiness(db: sqlite3.Connection, stamp: float) -> None:
             _event(db, task_id, "supervisor", "ready", {}, stamp)
 
 
+def _check_exclusive_project_task(db: sqlite3.Connection, project_id: str, task_id: str) -> None:
+    if db.execute("SELECT 1 FROM tasks WHERE project_id=? AND task_id<>? LIMIT 1",
+                  (project_id, task_id)).fetchone():
+        raise SupervisorError("task root ownership conflict: another project task is registered")
+
+
 def create_task(path: Path | OwnedLedger, *, task_id: str, project_id: str, kind: str,
                 title: str, objective: str, acceptance_criteria: list[str],
                 payload: dict[str, Any] | None = None,
@@ -259,7 +265,8 @@ def create_task(path: Path | OwnedLedger, *, task_id: str, project_id: str, kind
                 required_capabilities: list[str] | None = None,
                 depends_on: list[str] | None = None, priority: int = 50,
                 requires_approval: bool = False, max_attempts: int = 3,
-                actor_id: str = "supervisor", now: float | None = None) -> dict:
+                actor_id: str = "supervisor", now: float | None = None,
+                exclusive_project_task: bool = False) -> dict:
     """Create an immutable task specification; no executable code is accepted."""
     try:
         capabilities, dependencies = validate_task(
@@ -280,6 +287,8 @@ def create_task(path: Path | OwnedLedger, *, task_id: str, project_id: str, kind
     status = "waiting_approval" if requires_approval else "queued"
 
     with _write(path) as db:
+        if exclusive_project_task:
+            _check_exclusive_project_task(db, project_id, task_id)
         if db.execute("SELECT 1 FROM tasks WHERE task_id=?", (task_id,)).fetchone():
             raise SupervisorError("task_id already exists")
         for dependency in dependencies:
@@ -950,10 +959,12 @@ def cancel_task(path: Path | OwnedLedger, *, task_id: str, actor_id: str,
 
 
 def get_task(path: Path | OwnedLedger, task_id: str, *, include_payload: bool = False,
-             read_only: bool = False) -> dict | None:
+             read_only: bool = False, exclusive_project_task: bool = False) -> dict | None:
     connection = (sqlite3.connect(_storage_path(path).absolute().as_uri() + "?mode=ro", uri=True)
                   if read_only else _connect(path))
     with closing(connection) as db:
+        if exclusive_project_task:
+            db.execute("BEGIN")
         row = db.execute(
             """SELECT task_id, project_id, kind, title, objective, acceptance_json,
                constraints_json, payload_json, payload_sha256, required_capabilities_json,
@@ -962,6 +973,8 @@ def get_task(path: Path | OwnedLedger, task_id: str, *, include_payload: bool = 
                checkpoint_json, checkpoint_sha256, last_error_code, created_at, updated_at
                FROM tasks WHERE task_id=?""", (task_id,)
         ).fetchone()
+        if row is not None and exclusive_project_task:
+            _check_exclusive_project_task(db, row[1], task_id)
     if row is None:
         return None
     keys = ("task_id", "project_id", "kind", "title", "objective",

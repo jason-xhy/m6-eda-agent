@@ -1,11 +1,16 @@
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
+import io
+import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from mac_companion import supervisor, synthetic_lines
+from mac_companion.__main__ import main
 
 
 class SyntheticLinesWhiteboxTests(unittest.TestCase):
@@ -22,6 +27,67 @@ class SyntheticLinesWhiteboxTests(unittest.TestCase):
 
     def plan(self):
         return self.operate("plan", objective=synthetic_lines.OBJECTIVE)
+
+    def cli(self, stage, *options, task_id="synthetic-whitebox"):
+        args = ["mac_companion", "--synthetic-lines", stage,
+                "--task-root", str(self.root), "--task-id", task_id, *options]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(stdout), redirect_stderr(stderr):
+            code = main()
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_cli_validates_commission_and_reports_artifact_verdict(self):
+        request = {"objective": "Count LF-terminated records",
+                   "acceptance_criteria": ["lf_terminated"],
+                   "constraints": {"preserve_input": True},
+                   "resources": {"read": "input.txt", "write": "output/result.json"},
+                   "allowed_tools": ["read_bound_input", "publish_result"]}
+        encoded = json.dumps(request)
+        for stage, raw in (("plan", "{"), ("plan", "[]"), ("run", encoded)):
+            with self.subTest(stage=stage, raw=raw):
+                code, stdout, stderr = self.cli(stage, "--commission", raw)
+                self.assertEqual((code, stdout), (2, ""))
+                self.assertTrue(stderr)
+        self.assertFalse((self.root / "tasks.sqlite3").exists())
+        code, stdout, _ = self.cli("plan", "--commission", encoded)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout)["commission"], request)
+        self.assertEqual(self.cli("run")[0], 0)
+        self.assertEqual(self.result.read_bytes(), b'{"count":3}\n')
+        self.assertEqual(self.cli("check")[0], 0)
+        (self.output / "control.json").write_bytes(b'{"count":2}\n')
+        code, stdout, _ = self.cli("check", "--artifact", "control.json")
+        self.assertEqual(code, 1)
+        self.assertFalse(json.loads(stdout)["accepted"])
+
+    def test_cli_preserves_old_single_task_and_refuses_old_mixed_root(self):
+        ledger = self.root / "tasks.sqlite3"
+        payload = synthetic_lines._spec(self.source.read_bytes(), synthetic_lines.NONEMPTY, None)
+
+        def register_legacy(task_id):
+            supervisor.create_task(ledger, task_id=task_id, project_id=synthetic_lines.PROJECT,
+                                   kind="validation", title="Legacy task",
+                                   objective=synthetic_lines.OBJECTIVE, acceptance_criteria=["count"],
+                                   payload=payload)
+
+        register_legacy("synthetic-whitebox")
+        self.assertEqual(self.cli("run")[0], 0)
+        self.assertEqual(self.cli("check")[0], 0)
+        register_legacy("legacy-peer")
+        original_rows = supervisor.list_tasks(ledger)
+        original_artifact = self.result.read_bytes(), self.result.stat().st_ino
+        for task_id in ("synthetic-whitebox", "legacy-peer"):
+            for stage in ("run", "check"):
+                with self.subTest(task_id=task_id, stage=stage):
+                    code, stdout, stderr = self.cli(stage, task_id=task_id)
+                    self.assertEqual((code, stdout), (2, ""))
+                    self.assertIn("task root ownership conflict", stderr)
+        code, stdout, stderr = self.cli("plan", "--objective", synthetic_lines.OBJECTIVE,
+                                       task_id="new-peer")
+        self.assertEqual((code, stdout), (2, ""))
+        self.assertIn("task root ownership conflict", stderr)
+        self.assertEqual(supervisor.list_tasks(ledger), original_rows)
+        self.assertEqual((self.result.read_bytes(), self.result.stat().st_ino), original_artifact)
 
     def test_persisted_spec_binds_input_and_changed_input_preserves_result(self):
         plan = self.plan()

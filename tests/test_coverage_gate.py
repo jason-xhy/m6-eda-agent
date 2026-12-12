@@ -24,6 +24,14 @@ class CoverageGateTests(unittest.TestCase):
     def test_visual_observer_is_an_explicit_coverage_target(self):
         self.assertIn("mac_orchestrator/visual_observer.py", TARGETS)
 
+    def test_companion_cli_requires_coverage(self):
+        path = "mac_companion/__main__.py"
+        self.assertIn(path, TARGETS)
+        value = report()
+        del value["files"][path]
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, path):
+            check(value)
+
     def test_synthetic_lines_requires_module_and_branch_counts(self):
         path = "mac_companion/synthetic_lines.py"
         self.assertIn(path, TARGETS)
