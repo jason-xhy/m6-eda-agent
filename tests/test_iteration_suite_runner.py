@@ -33,6 +33,10 @@ class SuiteRunnerTests(unittest.TestCase):
             "test_mac_companion_d004_workspace.D004WorkspaceWhiteboxTests.test_real_git_branch_commit_and_input",
             identifiers,
         )
+        self.assertIn(
+            "test_mac_companion_synthetic_lines.SyntheticLinesWhiteboxTests.test_check_reads_both_artifacts",
+            identifiers,
+        )
 
     def test_counts_actual_success(self):
         code, report = self.execute(lambda: None)

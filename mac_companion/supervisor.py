@@ -13,6 +13,7 @@ import math
 import re
 import sqlite3
 import stat
+import time
 from collections.abc import Callable
 from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
@@ -67,7 +68,23 @@ def _storage_path(path: Path | OwnedLedger) -> Path:
     return path.path if isinstance(path, OwnedLedger) else path
 
 
-def _connect(path: Path | OwnedLedger) -> sqlite3.Connection:
+def _enable_wal(db: sqlite3.Connection, *, retry_initialization: bool) -> None:
+    deadline = time.monotonic() + 1.0
+    while True:
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            remaining = deadline - time.monotonic()
+            if (not retry_initialization or exc.sqlite_errorcode != sqlite3.SQLITE_BUSY
+                    or remaining <= 0):
+                raise
+            # The mode change can return BUSY immediately despite the
+            # connection's busy timeout. No task transaction has started.
+            time.sleep(min(0.02, remaining))
+
+
+def _connect(path: Path | OwnedLedger, *, retry_initialization: bool = False) -> sqlite3.Connection:
     path = _storage_path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if stat.S_IMODE(path.parent.stat().st_mode) & 0o077:
@@ -75,7 +92,7 @@ def _connect(path: Path | OwnedLedger) -> sqlite3.Connection:
     db = sqlite3.connect(path, timeout=10, isolation_level=None)
     try:
         path.chmod(0o600)
-        db.execute("PRAGMA journal_mode=WAL")
+        _enable_wal(db, retry_initialization=retry_initialization)
         db.execute("PRAGMA synchronous=FULL")
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript("""
@@ -197,10 +214,10 @@ def _connect(path: Path | OwnedLedger) -> sqlite3.Connection:
 
 
 @contextmanager
-def _write(path: Path | OwnedLedger):
+def _write(path: Path | OwnedLedger, *, retry_initialization: bool = False):
     owned = isinstance(path, OwnedLedger)
     guard = path.authority.serialize() if owned else nullcontext()
-    with guard, closing(_connect(path)) as db, db:
+    with guard, closing(_connect(path, retry_initialization=retry_initialization)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         enrolled = commit_identity(db) is not None
         if owned != enrolled:
@@ -252,6 +269,12 @@ def _refresh_readiness(db: sqlite3.Connection, stamp: float) -> None:
             _event(db, task_id, "supervisor", "ready", {}, stamp)
 
 
+def _check_exclusive_project_task(db: sqlite3.Connection, project_id: str, task_id: str) -> None:
+    if db.execute("SELECT 1 FROM tasks WHERE project_id=? AND task_id<>? LIMIT 1",
+                  (project_id, task_id)).fetchone():
+        raise SupervisorError("task root ownership conflict: another project task is registered")
+
+
 def create_task(path: Path | OwnedLedger, *, task_id: str, project_id: str, kind: str,
                 title: str, objective: str, acceptance_criteria: list[str],
                 payload: dict[str, Any] | None = None,
@@ -259,7 +282,8 @@ def create_task(path: Path | OwnedLedger, *, task_id: str, project_id: str, kind
                 required_capabilities: list[str] | None = None,
                 depends_on: list[str] | None = None, priority: int = 50,
                 requires_approval: bool = False, max_attempts: int = 3,
-                actor_id: str = "supervisor", now: float | None = None) -> dict:
+                actor_id: str = "supervisor", now: float | None = None,
+                exclusive_project_task: bool = False) -> dict:
     """Create an immutable task specification; no executable code is accepted."""
     try:
         capabilities, dependencies = validate_task(
@@ -279,7 +303,9 @@ def create_task(path: Path | OwnedLedger, *, task_id: str, project_id: str, kind
     stamp = _stamp(now)
     status = "waiting_approval" if requires_approval else "queued"
 
-    with _write(path) as db:
+    with _write(path, retry_initialization=exclusive_project_task) as db:
+        if exclusive_project_task:
+            _check_exclusive_project_task(db, project_id, task_id)
         if db.execute("SELECT 1 FROM tasks WHERE task_id=?", (task_id,)).fetchone():
             raise SupervisorError("task_id already exists")
         for dependency in dependencies:
@@ -950,10 +976,12 @@ def cancel_task(path: Path | OwnedLedger, *, task_id: str, actor_id: str,
 
 
 def get_task(path: Path | OwnedLedger, task_id: str, *, include_payload: bool = False,
-             read_only: bool = False) -> dict | None:
+             read_only: bool = False, exclusive_project_task: bool = False) -> dict | None:
     connection = (sqlite3.connect(_storage_path(path).absolute().as_uri() + "?mode=ro", uri=True)
                   if read_only else _connect(path))
     with closing(connection) as db:
+        if exclusive_project_task:
+            db.execute("BEGIN")
         row = db.execute(
             """SELECT task_id, project_id, kind, title, objective, acceptance_json,
                constraints_json, payload_json, payload_sha256, required_capabilities_json,
@@ -962,6 +990,8 @@ def get_task(path: Path | OwnedLedger, task_id: str, *, include_payload: bool = 
                checkpoint_json, checkpoint_sha256, last_error_code, created_at, updated_at
                FROM tasks WHERE task_id=?""", (task_id,)
         ).fetchone()
+        if row is not None and exclusive_project_task:
+            _check_exclusive_project_task(db, row[1], task_id)
     if row is None:
         return None
     keys = ("task_id", "project_id", "kind", "title", "objective",
