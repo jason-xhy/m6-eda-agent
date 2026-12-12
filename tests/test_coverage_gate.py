@@ -13,7 +13,7 @@ def report(lines=90, branches=80):
 
 class CoverageGateTests(unittest.TestCase):
     def test_core_contract_targets_are_required(self):
-        for path in ("factory_core/evaluation.py", "factory_core/task.py"):
+        for path in ("factory_core/evaluation.py", "factory_core/task.py", "m6eda/named_connectivity.py"):
             with self.subTest(path=path):
                 self.assertIn(path, TARGETS)
                 value = report()
