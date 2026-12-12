@@ -125,7 +125,8 @@ class LocalTaskTests(unittest.TestCase):
                              "candidate": "a" * 40, "result_sha256": digest(DOC)}
                 builder = reports()
                 builder["architecture_review"] = arch_report(
-                    "builder", "d004-local", "local-workspace", task, 1, "a" * 40,
+                    "builder", "d004-local", get_task(self.ledger, task)["workspace_id"],
+                    task, 1, "a" * 40,
                 )
                 review = reports(role="eval")
                 review["architecture_review"] = arch_report(
