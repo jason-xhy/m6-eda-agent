@@ -1,6 +1,8 @@
 """D004 entry-to-outbox contract with disposable stores and explicit fixtures."""
 import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -17,6 +19,7 @@ from tests.d004_adapter_fixture import APP, BRANCH, CHAT_ID, EXCHANGE, REPO, Git
 from tests.d004_policy_fixture import CALL, TOOL, fixture_request, proposal, verify_fixture
 
 from mac_companion.supervisor import get_task, recover_expired_tasks
+from mac_orchestrator.chat_dispatch import bootstrap_message
 from mac_orchestrator.b_runtime import dispatch_once
 from mac_orchestrator.github_inbox import PendingTask
 from mac_orchestrator.result_evidence import collect_once
@@ -111,6 +114,48 @@ class BRuntimeResultTests(unittest.TestCase):
         for adapter in (self.inbox, self.submit, self.chat, self.mac, self.read, self.create):
             adapter.assert_not_called()
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_local_observation_is_consumed_at_the_b_runtime_entry(self):
+        for reason in ("AUTH_UNAVAILABLE", "QUOTA_EXHAUSTED"):
+            with self.subTest(reason=reason):
+                self.setUp()
+                available = Mock(return_value=reason)
+                for _ in range(2):
+                    result = self.dispatch(enabled=True, availability=available)
+                    self.assertEqual((result["status"], result["code"]), ("queued", reason))
+                task = get_task(self.tasks, self.task_id, include_payload=True)
+                message_id, _ = bootstrap_message(task)
+                observed = json.loads(subprocess.check_output([
+                    sys.executable, "-B", "-c",
+                    "from pathlib import Path; import json,sys; from mac_companion import delivery,supervisor; "
+                    "from mac_orchestrator.registry import get_session; "
+                    "t,m,s=map(Path,sys.argv[1:4]); i,j=sys.argv[4:]; "
+                    "print(json.dumps([supervisor.get_task(t,i,read_only=True),"
+                    "delivery.get_delivery(m,j),get_session(s,i)]))",
+                    str(self.tasks), str(self.messages), str(self.sessions), self.task_id, message_id,
+                ]))
+                task, message, session = observed
+                self.assertEqual((task["task_id"], task["status"], task["attempt_count"]),
+                                 (self.task_id, "ready", 0))
+                self.assertEqual((message["message_id"], message["status"], message["attempts"],
+                                  message["last_error_code"]), (message_id, "pending", 0, reason))
+                self.assertIsNone(session)
+                self.assertEqual(available.call_count, 2)
+                self.submit.assert_not_called()
+                available.return_value = "available"
+                self.assertEqual(self.dispatch(enabled=True, availability=available)["status"], "delivered")
+                self.assertEqual(self.dispatch(enabled=True, availability=available)["status"], "skipped")
+                self.submit.assert_called_once()
+                self.assertEqual(self.submit.call_args.kwargs["message_id"], message_id)
+
+    def test_postclaim_unavailable_keeps_legacy_b_runtime_path(self):
+        self.submit.side_effect = None
+        self.submit.return_value = {"schema_version": "1", "outcome": "not_sent"}
+        result = self.dispatch(enabled=True, availability=lambda: "available")
+        self.assertEqual(result["code"], "NO_EFFECT_CONFIRMED")
+        self.submit.assert_called_once()
+        self.assertEqual(get_task(self.tasks, self.task_id)["attempt_count"], 1)
+        self.assertEqual(get_session(self.sessions, self.task_id)["session_state"], "blocked")
 
     def test_enabled_exact_dispatch_collect_publish_no_completion(self):
         self.assertEqual(self.dispatch(enabled=True)["status"], "delivered")

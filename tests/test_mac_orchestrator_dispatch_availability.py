@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from mac_companion import delivery, supervisor
+from mac_orchestrator.b_runtime import dispatch_once
 from tests.blackbox import test_bootstrap_scheduling
 
 
@@ -72,3 +73,23 @@ class DispatchAvailabilityWhiteboxTests(unittest.TestCase):
         with patch.object(supervisor, "claim_next", side_effect=OSError("fixture")):
             self.assertEqual(self.run_selected()["code"], "TASK_CLAIM_UNCERTAIN")
         self.submit.assert_not_called()
+
+    def test_b_runtime_passes_only_the_explicit_adapter_and_observation(self):
+        fixture = self.fixture
+        observe = Mock(return_value="AUTH_UNAVAILABLE")
+        adapter = Mock()
+        with patch("mac_orchestrator.b_runtime.dispatch_bootstrap_once", return_value={"status": "queued"}) as inner:
+            result = dispatch_once(fixture.tasks, fixture.messages, fixture.sessions, task_id="SELECTED-001",
+                                   builder_id="fixture-builder", workspace_id="fixture-workspace",
+                                   enabled=True, fetch_pending=lambda: [fixture.target], submit=adapter,
+                                   availability=observe, clock=lambda: fixture.now)
+        self.assertEqual(result["status"], "queued")
+        inner.assert_called_once()
+        call = inner.call_args.kwargs
+        self.assertIs(call["availability"], observe)
+        self.assertIs(call["manifest"], fixture.target)
+        adapter.assert_not_called()
+        call["submit"](task_id="SELECTED-001")
+        adapter.assert_called_once_with(task_id="SELECTED-001", attempt=1,
+                                        manifest_sha256=fixture.target.manifest_sha256,
+                                        source_commit_sha=fixture.target.source_commit_sha)

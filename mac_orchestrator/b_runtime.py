@@ -20,6 +20,7 @@ from mac_orchestrator.task import SHA, TASK_ID, parse_cloud_task
 def dispatch_once(tasks: Path, messages: Path, sessions: Path, *, task_id: str,
                   builder_id: str, workspace_id: str, enabled: bool = False,
                   fetch_pending: Callable | None = None, submit: Callable | None = None,
+                  availability: Callable[[], str] | None = None,
                   clock: Callable[[], float] = time.time) -> dict:
     """Import, prepare and dispatch only the explicitly selected task.
 
@@ -70,4 +71,4 @@ def dispatch_once(tasks: Path, messages: Path, sessions: Path, *, task_id: str,
 
     return dispatch_bootstrap_once(tasks, messages, sessions, manifest=manifest,
                                    builder_id=builder_id, workspace_id=workspace_id,
-                                   submit=submit_for_attempt, clock=clock)
+                                   submit=submit_for_attempt, availability=availability, clock=clock)
