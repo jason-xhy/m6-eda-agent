@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import builtins
+import contextlib
 import hashlib
+import io
 import json
 import sqlite3
 import stat
@@ -17,6 +19,7 @@ from unittest.mock import patch
 
 from factory_core.architecture import CHECK_ITEMS, architecture_passed, validate_architecture_report
 from factory_core.attestation import evaluation_statement, parse_attestation
+from mac_companion import evaluator_attestation
 from mac_companion import supervisor as s
 from mac_companion.ci_evidence import Policy
 from mac_companion.evaluator_attestation import AttestationError, generate_keypair, sign, verify
@@ -476,3 +479,68 @@ class AttestationCliTests(unittest.TestCase):
             sig_hex = sg.stdout.strip()
             self.assertEqual(len(sig_hex), 128)
             verify(bytes.fromhex(pub_hex), st.stdout, bytes.fromhex(sig_hex))
+
+    def test_inprocess_cli_and_error_branches(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            priv_path = root / "inproc.key"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = evaluator_attestation.main(["keygen", "--private-out", str(priv_path)])
+            self.assertEqual(rc, 0)
+            pub_hex = json.loads(buf.getvalue())["public_key"]
+
+            ev_path = root / "ev.json"
+            ev_path.write_text(json.dumps(reports(role="eval")), encoding="utf-8")
+            raw_out = io.BytesIO()
+
+            class _FakeStdout:
+                buffer = raw_out
+
+            with patch.object(sys, "stdout", _FakeStdout()):
+                rc = evaluator_attestation.main([
+                    "statement", "--project-id", "demo", "--task-id", "GOV-1", "--attempt", "1",
+                    "--candidate-commit", "a" * 40, "--evaluator-id", "evaluator-a",
+                    "--evaluator-workspace-id", "wt-e", "--verdict", "passed",
+                    "--evidence-file", str(ev_path), "--rules-sha256", RULES_SHA256,
+                ])
+            self.assertEqual(rc, 0)
+            stmt_path = root / "stmt.bin"
+            stmt_path.write_bytes(raw_out.getvalue())
+
+            sig_buf = io.StringIO()
+            with contextlib.redirect_stdout(sig_buf):
+                rc = evaluator_attestation.main([
+                    "sign", "--private", str(priv_path), "--statement-file", str(stmt_path),
+                ])
+            self.assertEqual(rc, 0)
+            verify(bytes.fromhex(pub_hex), raw_out.getvalue(), bytes.fromhex(sig_buf.getvalue().strip()))
+
+            bad_key = root / "bad.key"
+            bad_key.write_text("abcd", encoding="utf-8")
+            with self.assertRaisesRegex(AttestationError, "private key hex"):
+                evaluator_attestation.main(["sign", "--private", str(bad_key), "--statement-file", str(stmt_path)])
+
+        with self.assertRaisesRegex(AttestationError, "public key"):
+            verify(b"short", b"msg", b"x" * 64)
+        with self.assertRaisesRegex(AttestationError, "signature length"):
+            verify(b"x" * 32, b"msg", b"short")
+        with self.assertRaisesRegex(AttestationError, "statement must be bytes"):
+            verify(b"x" * 32, "not-bytes", b"x" * 64)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(AttestationError, "private key"):
+            sign(b"short", b"msg")
+        with self.assertRaisesRegex(AttestationError, "statement must be bytes"):
+            sign(b"x" * 32, "not-bytes")  # type: ignore[arg-type]
+
+        orig_import = builtins.__import__
+
+        def block_crypto(name, *args, **kwargs):
+            if name.startswith("cryptography"):
+                raise ImportError("missing")
+            return orig_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=block_crypto):
+            with self.assertRaisesRegex(AttestationError, "cryptography package required"):
+                generate_keypair()
+            with self.assertRaisesRegex(AttestationError, "cryptography package required"):
+                sign(b"x" * 32, b"msg")
