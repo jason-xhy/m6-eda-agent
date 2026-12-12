@@ -160,3 +160,72 @@ class KeyRevocationAndRotationTests(unittest.TestCase):
         ):
             with self.subTest(bad=bad), self.assertRaises(s.SupervisorError):
                 s.revoke_evaluator_key(self.db, **bad)
+
+    def test_revocation_matches_final_attempt_only_and_allows_escalation_to_invalidate(self):
+        # Task with attempt 1 (changes_requested by key-1) and attempt 2 (passed by key-other)
+        s.create_task(
+            self.db, task_id="MULTI-1", project_id="demo", kind="engineering",
+            title="multi", objective="o", acceptance_criteria=["ok"], max_attempts=2, now=100,
+        )
+        s.claim_next(self.db, builder_id="builder-a", workspace_id="wt-b", now=101)
+        b1 = reports(attempt=1, status="failed")
+        s.submit_for_evaluation(self.db, task_id="MULTI-1", builder_id="builder-a", evidence=b1, now=102)
+        e1 = reports(attempt=1, role="eval", status="failed")
+        att1 = attest(
+            self.priv1, "key-1", project_id="demo", task_id="MULTI-1", attempt=1,
+            candidate_commit="a" * 40, evaluator_id="evaluator-a",
+            evaluator_workspace_id="wt-e", verdict="changes_requested", evidence=e1,
+        )
+        s.evaluate_task(
+            self.db, task_id="MULTI-1", evaluator_id="evaluator-a",
+            evaluator_workspace_id="wt-e", verdict="changes_requested",
+            evidence=e1, now=103, attestation=att1,
+        )
+
+        # Attempt 2 completed by key-other
+        s.claim_next(self.db, builder_id="builder-a", workspace_id="wt-b", now=104)
+        b2 = reports(attempt=2)
+        b2["architecture_review"] = arch_report("builder", "builder-a", "wt-b", "MULTI-1", 2, "a" * 40)
+        s.submit_for_evaluation(self.db, task_id="MULTI-1", builder_id="builder-a", evidence=b2, now=105)
+        for off, role in ((0, "builder"), (1, "evaluator")):
+            with patch.object(s, "verify_run", return_value=reports(attempt=2, role="builder" if role == "builder" else "eval")):
+                s.verify_iteration_ci(self.db, task_id="MULTI-1", attempt=2, role=role, run_id=90 + off, now=106)
+        e2 = reports(attempt=2, role="eval")
+        e2["architecture_review"] = arch_report("evaluator", "evaluator-b", "wt-e", "MULTI-1", 2, "a" * 40)
+        att2 = attest(
+            self.priv2, "key-other", project_id="demo", task_id="MULTI-1", attempt=2,
+            candidate_commit="a" * 40, evaluator_id="evaluator-b",
+            evaluator_workspace_id="wt-e", verdict="passed", evidence=e2,
+        )
+        self.assertEqual(
+            s.evaluate_task(
+                self.db, task_id="MULTI-1", evaluator_id="evaluator-b",
+                evaluator_workspace_id="wt-e", verdict="passed",
+                evidence=e2, now=107, attestation=att2,
+            )["status"],
+            "completed",
+        )
+
+        # Revoking key-1 with invalidate_signed_completions=True must NOT invalidate MULTI-1
+        out1 = s.revoke_evaluator_key(
+            self.db, project_id="demo", key_id="key-1",
+            reason_code="KEY_LEAK", actor_id="owner-1",
+            invalidate_signed_completions=True, now=108,
+        )
+        self.assertEqual(out1["invalidated_task_ids"], [])
+        self.assertEqual(s.get_task(self.db, "MULTI-1")["evidence_invalidations"], [])
+
+        # Escalating key-other from False -> True with same reason invalidates MULTI-1
+        out2 = s.revoke_evaluator_key(
+            self.db, project_id="demo", key_id="key-other",
+            reason_code="KEY_LEAK", actor_id="owner-1",
+            invalidate_signed_completions=False, now=109,
+        )
+        self.assertEqual(out2["invalidated_task_ids"], [])
+        out3 = s.revoke_evaluator_key(
+            self.db, project_id="demo", key_id="key-other",
+            reason_code="KEY_LEAK", actor_id="owner-1",
+            invalidate_signed_completions=True, now=110,
+        )
+        self.assertEqual(out3["invalidated_task_ids"], ["MULTI-1"])
+        self.assertEqual(len(s.get_task(self.db, "MULTI-1")["evidence_invalidations"]), 1)

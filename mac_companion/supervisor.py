@@ -1435,26 +1435,19 @@ def revoke_evaluator_key(path: Path | OwnedLedger, *, project_id: str, key_id: s
         if existing is not None:
             if existing[0] != reason_code:
                 raise SupervisorError("evaluator key already revoked")
-            revoked_at = existing[2]
-            existing_actor = existing[1]
-            return {
-                "project_id": project_id,
-                "key_id": key_id,
-                "reason_code": reason_code,
-                "actor_id": existing_actor,
-                "revoked_at": revoked_at,
-                "invalidated_task_ids": [],
-            }
-        db.execute(
-            """INSERT INTO evaluator_key_revocations(project_id, key_id, reason_code, actor_id, revoked_at)
-               VALUES (?, ?, ?, ?, ?)""",
-            (project_id, key_id, reason_code, actor_id, stamp),
-        )
+            out_actor, out_revoked_at = existing[1], existing[2]
+        else:
+            db.execute(
+                """INSERT INTO evaluator_key_revocations(project_id, key_id, reason_code, actor_id, revoked_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (project_id, key_id, reason_code, actor_id, stamp),
+            )
+            out_actor, out_revoked_at = actor_id, stamp
         if invalidate_signed_completions:
             rows = db.execute(
                 """SELECT DISTINCT t.task_id, t.attempt_count
                    FROM evaluation_attestations ea
-                   JOIN tasks t ON t.task_id = ea.task_id
+                   JOIN tasks t ON t.task_id = ea.task_id AND ea.attempt = t.attempt_count
                    WHERE t.project_id=? AND ea.key_id=? AND t.status='completed'
                    ORDER BY t.task_id""",
                 (project_id, key_id),
@@ -1469,8 +1462,8 @@ def revoke_evaluator_key(path: Path | OwnedLedger, *, project_id: str, key_id: s
         "project_id": project_id,
         "key_id": key_id,
         "reason_code": reason_code,
-        "actor_id": actor_id,
-        "revoked_at": stamp,
+        "actor_id": out_actor,
+        "revoked_at": out_revoked_at,
         "invalidated_task_ids": invalidated_task_ids,
     }
 
