@@ -239,6 +239,16 @@ def _connect(path: Path | OwnedLedger, *, retry_initialization: bool = False) ->
             checker_version TEXT NOT NULL,
             PRIMARY KEY(project_id, checker_id)
         );
+        CREATE TABLE IF NOT EXISTS evidence_invalidations (
+            invalidation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL REFERENCES tasks(task_id),
+            attempt INTEGER NOT NULL,
+            reason_code TEXT NOT NULL,
+            evidence_ref TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            UNIQUE(task_id, attempt, reason_code, evidence_ref)
+        );
         CREATE INDEX IF NOT EXISTS idx_tasks_schedule
             ON tasks(status, priority DESC, created_at);
         CREATE INDEX IF NOT EXISTS idx_events_task
@@ -281,6 +291,55 @@ def _event(db: sqlite3.Connection, task_id: str, actor_id: str,
     )
 
 
+def _upstream_tasks(db: sqlite3.Connection, task_id: str) -> list[str]:
+    visited: set[str] = set()
+    queue = [
+        row[0]
+        for row in db.execute("SELECT depends_on FROM dependencies WHERE task_id=? ORDER BY depends_on", (task_id,))
+    ]
+    order: list[str] = []
+    while queue:
+        current = queue.pop(0)
+        if current in visited:
+            continue
+        visited.add(current)
+        order.append(current)
+        for (parent,) in db.execute(
+            "SELECT depends_on FROM dependencies WHERE task_id=? ORDER BY depends_on", (current,)
+        ):
+            if parent not in visited:
+                queue.append(parent)
+    return order
+
+
+def _downstream_tasks(db: sqlite3.Connection, task_id: str) -> list[str]:
+    visited: set[str] = set()
+    queue = [
+        row[0]
+        for row in db.execute("SELECT task_id FROM dependencies WHERE depends_on=? ORDER BY task_id", (task_id,))
+    ]
+    order: list[str] = []
+    while queue:
+        current = queue.pop(0)
+        if current in visited:
+            continue
+        visited.add(current)
+        order.append(current)
+        for (child,) in db.execute(
+            "SELECT task_id FROM dependencies WHERE depends_on=? ORDER BY task_id", (current,)
+        ):
+            if child not in visited:
+                queue.append(child)
+    return order
+
+
+def _has_upstream_invalidation(db: sqlite3.Connection, task_id: str) -> bool:
+    for upstream in _upstream_tasks(db, task_id):
+        if db.execute("SELECT 1 FROM evidence_invalidations WHERE task_id=? LIMIT 1", (upstream,)).fetchone():
+            return True
+    return False
+
+
 def _refresh_readiness(db: sqlite3.Connection, stamp: float) -> None:
     rows = db.execute(
         "SELECT task_id FROM tasks WHERE status='queued'"
@@ -298,6 +357,12 @@ def _refresh_readiness(db: sqlite3.Connection, stamp: float) -> None:
                 (stamp, task_id),
             )
             _event(db, task_id, "supervisor", "dependency_blocked", {}, stamp)
+        elif _has_upstream_invalidation(db, task_id):
+            db.execute(
+                "UPDATE tasks SET status='blocked', last_error_code='UPSTREAM_EVIDENCE_INVALIDATED', updated_at=? WHERE task_id=?",
+                (stamp, task_id),
+            )
+            _event(db, task_id, "supervisor", "upstream_evidence_invalidated", {}, stamp)
         elif all(state == "completed" for state in states):
             db.execute(
                 "UPDATE tasks SET status='ready', updated_at=? WHERE task_id=?",
@@ -1084,6 +1149,8 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                 evaluator_arch, limit=65_536, field="evaluator architecture review",
             )
 
+        if verdict == "passed" and _has_upstream_invalidation(db, task_id):
+            raise SupervisorError("upstream evidence invalidated; no acceptance")
         semantic_verdict_sha256: str | None = None
         if submission is not None:
             builder_reports = _iteration_reports(builder_evidence, attempts,
@@ -1240,6 +1307,81 @@ def cancel_task(path: Path | OwnedLedger, *, task_id: str, actor_id: str,
     return get_task(path, task_id)
 
 
+def invalidate_evidence(path: Path | OwnedLedger, *, task_id: str, reason_code: str,
+                        evidence_ref: str, actor_id: str, now: float | None = None) -> dict:
+    """Trusted local provisioning only. Records append-only invalidation; actor is not authenticated."""
+    if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+        raise SupervisorError("invalid task_id")
+    if not isinstance(reason_code, str) or not re.fullmatch(r"^[A-Z][A-Z0-9_]{2,63}$", reason_code):
+        raise SupervisorError("invalid invalidation reason_code")
+    if not isinstance(evidence_ref, str) or not evidence_ref.strip() or len(evidence_ref) > 300:
+        raise SupervisorError("invalid evidence_ref")
+    if (not isinstance(actor_id, str) or not _ACTOR_ID.fullmatch(actor_id)
+            or actor_id in {"supervisor", "builder", "evaluator"}):
+        raise SupervisorError("invalid actor_id")
+    stamp = _stamp(now)
+    with _write(path) as db:
+        row = db.execute("SELECT status, attempt_count FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+        if row is None:
+            raise SupervisorError("unknown task_id")
+        status, attempt = row
+        if status != "completed":
+            raise SupervisorError("only completed tasks can have evidence invalidated")
+        existing = db.execute(
+            """SELECT invalidation_id, task_id, attempt, reason_code, evidence_ref, actor_id, created_at
+               FROM evidence_invalidations
+               WHERE task_id=? AND attempt=? AND reason_code=? AND evidence_ref=?""",
+            (task_id, attempt, reason_code, evidence_ref),
+        ).fetchone()
+        if existing is not None:
+            keys = ("invalidation_id", "task_id", "attempt", "reason_code", "evidence_ref", "actor_id", "created_at")
+            return dict(zip(keys, existing))
+        cur = db.execute(
+            """INSERT INTO evidence_invalidations(task_id, attempt, reason_code, evidence_ref, actor_id, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (task_id, attempt, reason_code, evidence_ref, actor_id, stamp),
+        )
+        invalidation_id = cur.lastrowid
+        _event(db, task_id, actor_id, "evidence_invalidated", {
+            "invalidation_id": invalidation_id,
+            "attempt": attempt,
+            "reason_code": reason_code,
+            "evidence_ref": evidence_ref,
+        }, stamp)
+        for downstream_id in _downstream_tasks(db, task_id):
+            d_row = db.execute("SELECT status FROM tasks WHERE task_id=?", (downstream_id,)).fetchone()
+            if d_row is None:
+                continue
+            d_status = d_row[0]
+            if d_status in {"queued", "ready", "waiting_approval"}:
+                db.execute(
+                    "UPDATE tasks SET status='blocked', last_error_code='UPSTREAM_EVIDENCE_INVALIDATED', updated_at=? WHERE task_id=?",
+                    (stamp, downstream_id),
+                )
+                _event(db, downstream_id, actor_id, "upstream_evidence_invalidated", {
+                    "upstream_task_id": task_id,
+                    "invalidation_id": invalidation_id,
+                    "reason_code": reason_code,
+                    "new_status": "blocked",
+                }, stamp)
+            elif d_status in {"running", "awaiting_evaluation", "completed"}:
+                _event(db, downstream_id, actor_id, "upstream_evidence_invalidated", {
+                    "upstream_task_id": task_id,
+                    "invalidation_id": invalidation_id,
+                    "reason_code": reason_code,
+                    "new_status": d_status,
+                }, stamp)
+    return {
+        "invalidation_id": invalidation_id,
+        "task_id": task_id,
+        "attempt": attempt,
+        "reason_code": reason_code,
+        "evidence_ref": evidence_ref,
+        "actor_id": actor_id,
+        "created_at": stamp,
+    }
+
+
 def get_task(path: Path | OwnedLedger, task_id: str, *, include_payload: bool = False,
              read_only: bool = False, exclusive_project_task: bool = False) -> dict | None:
     connection = (sqlite3.connect(_storage_path(path).absolute().as_uri() + "?mode=ro", uri=True)
@@ -1257,6 +1399,21 @@ def get_task(path: Path | OwnedLedger, task_id: str, *, include_payload: bool = 
         ).fetchone()
         if row is not None and exclusive_project_task:
             _check_exclusive_project_task(db, row[1], task_id)
+        invalidations = (
+            [
+                dict(zip(
+                    ("invalidation_id", "task_id", "attempt", "reason_code", "evidence_ref", "actor_id", "created_at"),
+                    inv,
+                ))
+                for inv in db.execute(
+                    """SELECT invalidation_id, task_id, attempt, reason_code, evidence_ref, actor_id, created_at
+                       FROM evidence_invalidations WHERE task_id=? ORDER BY invalidation_id""",
+                    (task_id,),
+                ).fetchall()
+            ]
+            if row is not None and row[13] == "completed"
+            else None
+        )
     if row is None:
         return None
     keys = ("task_id", "project_id", "kind", "title", "objective",
@@ -1269,6 +1426,8 @@ def get_task(path: Path | OwnedLedger, task_id: str, *, include_payload: bool = 
     for index in (5, 6, 7, 9, 19):
         values[index] = json.loads(values[index]) if values[index] is not None else None
     result = dict(zip(keys, values))
+    if invalidations is not None:
+        result["evidence_invalidations"] = invalidations
     if not include_payload:
         result.pop("payload", None)
     else:
