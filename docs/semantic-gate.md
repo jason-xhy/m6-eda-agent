@@ -12,7 +12,7 @@
 
 ## 2. 确定性判据原则与钉住流程
 
-- **严禁将模型/LLM 裁判注册为 semantic checker**。判据必须是确定性 oracle（当前内置示例为 `synthetic.line_count` v1，复用 `mac_companion.synthetic_lines.expected_result`）。
+- **代码级禁止模型/LLM 裁判**：`mac_companion/semantic_checkers.py` 维护经审查的确定性判据白名单 `APPROVED_DETERMINISTIC_CHECKERS`（当前为 `synthetic.line_count` 与 `m6eda.named_connectivity`），`configure_semantic_checkers` 与 `evaluate_task` 均在代码层拒绝未列入白名单的 `checker_id`。判据必须是确定性 oracle，且各判据自身校验 `checker_version`。
 - 可信本地配置通过 `configure_semantic_checkers(db, project_id=..., checkers={checker_id: version})` 不可变钉住项目允许的判据版本。
 - 任务 `payload["semantic_contract"]` 声明 `checker_id`、`checker_version` 与 `inputs`。`evaluate_task(..., verdict="passed", semantic_checkers=...)` 在事务内强制校验合约、已钉住版本、`trusted_result_reader` 返回的权威字节及判据结论；`mismatch` 或 `unavailable` 均保持 `awaiting_evaluation` 阻断。
 

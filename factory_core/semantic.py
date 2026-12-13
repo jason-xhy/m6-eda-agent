@@ -73,7 +73,7 @@ def validate_semantic_verdict(verdict_obj: object, *, contract: dict, project_id
     if (not isinstance(result_sha256, str) or not _SHA256.fullmatch(result_sha256)
             or verdict_obj["result_sha256"] != result_sha256):
         raise ValueError("semantic verdict result_sha256 mismatch")
-    if verdict_obj["verdict"] not in _VERDICTS:
+    if not isinstance(verdict_obj["verdict"], str) or verdict_obj["verdict"] not in _VERDICTS:
         raise ValueError("invalid semantic verdict value")
     details = verdict_obj["details"]
     if not isinstance(details, list) or len(details) > 50:

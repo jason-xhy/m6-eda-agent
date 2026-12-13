@@ -1,6 +1,7 @@
 """Canonical evaluation attestation statement and signature envelope."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 
@@ -50,6 +51,24 @@ def evaluation_statement(*, project_id: str, task_id: str, attempt: int,
     }
     return json.dumps(payload, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def canonical_json(value: object, *, limit: int, field: str) -> tuple[str, str]:
+    """Serialize value as canonical UTF-8 JSON and return (encoded, sha256_hex)."""
+    try:
+        encoded = json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field} must be JSON-compatible data") from exc
+    raw = encoded.encode("utf-8")
+    if len(raw) > limit:
+        raise ValueError(f"{field} exceeds size limit")
+    return encoded, hashlib.sha256(raw).hexdigest()
 
 
 def parse_attestation(att: object) -> tuple[str, bytes]:

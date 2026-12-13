@@ -63,6 +63,8 @@ def validate_architecture_report(report: object, *, role: str, task_id: str, att
     cand = report["candidate_commit"]
     if not isinstance(cand, str) or not _COMMIT.fullmatch(cand) or cand != candidate_commit:
         raise ValueError("architecture report candidate_commit mismatch")
+    if base_commit == cand:
+        raise ValueError("architecture report base_commit must differ from candidate_commit")
     rules = report["rules_sha256"]
     if not isinstance(rules, str) or not _SHA256.fullmatch(rules) or rules != rules_sha256:
         raise ValueError("architecture report rules_sha256 mismatch")
@@ -90,7 +92,12 @@ def validate_architecture_report(report: object, *, role: str, task_id: str, att
 
 
 def architecture_passed(report: dict) -> bool:
-    """Return True only when all six F005 items pass/are justified N/A with zero residual violations."""
+    """Return True when residual_violations is empty, no item fails, and at least one passes.
+
+    Per AGENTS.md F005, ``residual_violations`` holds blocking violations while
+    ``uncovered`` is a mandatory non-blocking disclosure of unexamined boundaries.
+    """
     if report["residual_violations"]:
         return False
-    return all(report["items"][name]["verdict"] in ("passed", "not_applicable") for name in CHECK_ITEMS)
+    verdicts = [report["items"][name]["verdict"] for name in CHECK_ITEMS]
+    return all(v in ("passed", "not_applicable") for v in verdicts) and any(v == "passed" for v in verdicts)

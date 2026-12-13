@@ -42,8 +42,10 @@ def named_connectivity_checker(
         }
 
     def check(binding: ResultBinding, body: bytes, contract: dict) -> dict:
-        inputs = contract["inputs"]
-        if set(inputs) != _REQUIRED_INPUTS:
+        if contract.get("checker_version") != EDA_NAMED_CONNECTIVITY_VERSION:
+            return _verdict(binding, body, contract, "unavailable", ["unsupported checker_version"])
+        inputs = contract.get("inputs")
+        if not isinstance(inputs, dict) or set(inputs) != _REQUIRED_INPUTS:
             return _verdict(binding, body, contract, "unavailable", ["invalid EDA contract inputs"])
         sch_sha = inputs["schematic_sha256"]
         pcb_sha = inputs["pcb_sha256"]

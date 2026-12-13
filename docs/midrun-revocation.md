@@ -18,8 +18,8 @@
   - `heartbeat` / `save_checkpoint` 因租约被清空自动拒绝。
   - `submit_for_evaluation` 对已撤权 attempt 明确拒绝（`"attempt lease revoked; late submission rejected"`）。
   - `verify_iteration_ci` 与 `evaluate_task` 对已撤权 attempt 拒绝（`"revoked attempt cannot enter evaluation"`）。
-- **已准入 D004 调用与冷读保留**：
-  - 已经进入事务的 D004 `finish_call` 仍记录其副作用回执（`d004_admissions`），新的 D004 调用则因任务不再处于 `running` 被立即拒绝。
-  - `read_local_result` 冷取证读取不受影响。
+- **已准入 D004 调用与冷读边界**：
+  - 已经进入事务的 D004 `finish_call` 仍记录其副作用回执（`d004_admissions`，可通过 `read_scope` / `read_receipts` 查阅），撤权后不允许再新建 `seal`；新的 D004 调用因任务不再处于 `running` 被立即拒绝。
+  - 在撤权前已完成 `owner.seal` 的作用域，其 `read_local_result` 冷取证读取不受撤权及后续 `resume` 推进 `attempt_count` 影响。
 - **恢复路径**：
   - Owner/Operator 通过 `reconcile_interrupted(..., decision="resume")` 恢复后，旧 attempt 1 的迟到提交仍被永久拒绝，新 `claim_next` 开启 attempt 2 并可正常完成验收。

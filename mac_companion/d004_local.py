@@ -137,10 +137,10 @@ def read_local_result(tasks, result_store, *, binding: ResultBinding):
     """Cold-read one sealed local result backed by a native receipt."""
     owner = D004AttemptOwner(tasks, binding.task_id, binding.attempt, backend=LOCAL_BACKEND)
     task = get_task(owner.tasks, binding.task_id, include_payload=True, read_only=True)
-    if task is None or task["attempt_count"] != binding.attempt:
+    if task is None or type(binding.attempt) is not int or not 1 <= binding.attempt <= task["attempt_count"]:
         raise ValueError("local D004 result attempt is unavailable")
     payload = task["payload"]
-    actual = ResultBinding(task["project_id"], task["task_id"], task["attempt_count"],
+    actual = ResultBinding(task["project_id"], task["task_id"], binding.attempt,
                            payload["source_commit_sha"])
     if binding != actual:
         raise ValueError("local D004 result task binding mismatch")

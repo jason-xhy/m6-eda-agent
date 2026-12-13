@@ -119,6 +119,18 @@ class ArchitectureReportTests(unittest.TestCase):
 
         rep = self._valid(residual_violations=["leaked global"])
         self.assertFalse(architecture_passed(rep))
+        rep_un = self._valid(uncovered=["out of scope boundary"])
+        self.assertTrue(architecture_passed(rep_un))
+        rep_all_na = self._valid()
+        for name in CHECK_ITEMS:
+            rep_all_na["items"][name] = {"verdict": "not_applicable", "reason": "na", "evidence": ["e"]}
+        self.assertFalse(architecture_passed(rep_all_na))
+        rep_same_commit = self._valid(base="a" * 40)
+        with self.assertRaisesRegex(ValueError, "must differ"):
+            validate_architecture_report(
+                rep_same_commit, role="builder", task_id="TASK-1", attempt=1,
+                candidate_commit="a" * 40, rules_sha256=RULES_SHA256,
+            )
         for verdict in ("failed", "blocked"):
             rep = self._valid()
             rep["items"]["independence"]["verdict"] = verdict
@@ -545,3 +557,14 @@ class AttestationCliTests(unittest.TestCase):
                 generate_keypair()
             with self.assertRaisesRegex(AttestationError, "cryptography package required"):
                 sign(b"x" * 32, b"msg")
+
+    def test_evaluator_attestation_does_not_import_supervisor(self):
+        import ast
+        path = Path(evaluator_attestation.__file__)
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    self.assertNotIn("supervisor", alias.name)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                self.assertNotIn("supervisor", node.module)

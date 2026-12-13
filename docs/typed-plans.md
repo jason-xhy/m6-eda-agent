@@ -16,5 +16,5 @@
 ## 2. Fail-Closed 执行器（`mac_companion/typed_plan_runner.py`）
 
 - 明确拒绝 R4 §4.4 “flagged 仍继续执行” 的退让策略：若配置了 `screener`，仅当返回 `{"verdict": "approved", "flags": []}` 时才允许执行；任何 `flagged`、非空 `flags` 或筛选器异常一律 fail closed（`SCREENER_BLOCKED` / `SCREENER_UNAVAILABLE`）。
-- 每步执行前调用 `check_active()`（可直接组合 G5 `supervisor.check_attempt_active`），发现运行中撤权或租约失效立即中止剩余步骤（`ATTEMPT_INACTIVE`）。
+- 每步执行前调用 `check_active()`（可直接组合 G5 `supervisor.check_attempt_active`），无论是抛出异常还是返回 `False` 均立即 fail closed 中止剩余步骤（`ATTEMPT_INACTIVE`）。
 - 单步执行失败立即停止且不盲目重试（`STEP_EXECUTION_FAILED`），并校验工具输出满足声明的 `output_type`（`OUTPUT_TYPE_MISMATCH`）。

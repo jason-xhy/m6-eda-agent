@@ -79,6 +79,7 @@ class SemanticContractUnitTests(unittest.TestCase):
             {"candidate_commit": "c" * 40},
             {"result_sha256": "d" * 64},
             {"verdict": "unknown"},
+            {"verdict": ["match"]},
             {"details": "not-a-list"},
             {"details": ["  "]},
             {"details": ["x" * 501]},
@@ -155,12 +156,25 @@ class SemanticGateSupervisorTests(unittest.TestCase):
         with self.assertRaisesRegex(s.SupervisorError, "already pinned"):
             s.configure_semantic_checkers(self.db, project_id="demo", checkers={"synthetic.line_count": "2"})
         for bad_args in (
-            dict(project_id="bad id!", checkers={"a.b": "1"}),
+            dict(project_id="bad id!", checkers={"synthetic.line_count": "1"}),
             dict(project_id="demo", checkers={}),
             dict(project_id="demo", checkers={"Bad": "1"}),
+            dict(project_id="demo", checkers={"llm.judge": "1"}),
         ):
             with self.subTest(bad_args=bad_args), self.assertRaises(s.SupervisorError):
                 s.configure_semantic_checkers(self.db, **bad_args)
+
+        # Direct checker version & non-dict inputs checks
+        checker = line_count_checker(lambda _: self.raw_input)
+        binding = ResultBinding("demo", "SEM-1", 1, "a" * 40)
+        self.assertEqual(
+            checker(binding, b"{}", {"checker_id": SYNTHETIC_LINE_COUNT, "checker_version": "2", "inputs": {}})["verdict"],
+            "unavailable",
+        )
+        self.assertEqual(
+            checker(binding, b"{}", {"checker_id": SYNTHETIC_LINE_COUNT, "checker_version": "1", "inputs": []})["verdict"],
+            "unavailable",
+        )
 
     def test_matching_body_completes_and_unlocks_dependent(self):
         good = synthetic_lines.expected_result(self.raw_input, synthetic_lines.NONEMPTY)

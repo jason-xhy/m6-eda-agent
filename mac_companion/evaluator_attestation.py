@@ -12,7 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-from factory_core.attestation import evaluation_statement
+from factory_core.attestation import canonical_json, evaluation_statement
 
 
 class AttestationError(ValueError):
@@ -82,10 +82,8 @@ def _cmd_keygen(args: argparse.Namespace) -> int:
 
 
 def _cmd_statement(args: argparse.Namespace) -> int:
-    from mac_companion.supervisor import _canonical
-
     evidence = json.loads(Path(args.evidence_file).read_text(encoding="utf-8"))
-    _, evidence_sha256 = _canonical(evidence, limit=65_536, field="evaluation evidence")
+    _, evidence_sha256 = canonical_json(evidence, limit=65_536, field="evaluation evidence")
     stmt = evaluation_statement(
         project_id=args.project_id,
         task_id=args.task_id,

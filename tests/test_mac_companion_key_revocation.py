@@ -103,6 +103,18 @@ class KeyRevocationAndRotationTests(unittest.TestCase):
                 self.db, project_id="other-proj", new_key_id="key-x",
                 evaluator_id="evaluator-a", public_key=pub.hex(), actor_id="owner-1",
             )
+        # Duplicate public key in initial configure_governance_policy rejected
+        with self.assertRaisesRegex(s.SupervisorError, "duplicate evaluator public key"):
+            s.configure_governance_policy(
+                self.db, project_id="dup-proj", rules_sha256=RULES_SHA256,
+                evaluators={"k1": ("eval-1", self.pub1.hex()), "k2": ("eval-2", self.pub1.hex())},
+            )
+        # Reusing active or revoked public_key in rotate_evaluator_key rejected
+        with self.assertRaisesRegex(s.SupervisorError, "already registered or revoked"):
+            s.rotate_evaluator_key(
+                self.db, project_id="demo", new_key_id="key-1-reborn",
+                evaluator_id="evaluator-a", public_key=self.pub1.hex(), actor_id="owner-1",
+            )
         # Active limit is 10 (currently 2 active: key-1, key-other). Add 8 more -> 10, 9th fails.
         for i in range(8):
             _, p = generate_keypair()
@@ -229,3 +241,8 @@ class KeyRevocationAndRotationTests(unittest.TestCase):
         )
         self.assertEqual(out3["invalidated_task_ids"], ["MULTI-1"])
         self.assertEqual(len(s.get_task(self.db, "MULTI-1")["evidence_invalidations"]), 1)
+        with self.assertRaisesRegex(s.SupervisorError, "already registered or revoked"):
+            s.rotate_evaluator_key(
+                self.db, project_id="demo", new_key_id="key-other-reborn",
+                evaluator_id="evaluator-b", public_key=self.pub2.hex(), actor_id="owner-1",
+            )

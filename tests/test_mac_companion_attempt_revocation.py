@@ -9,11 +9,15 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from d004_contract.receipt_scope import attempt_scope, canonical_bytes, digest
+from factory_core.result import ResultBinding
 from mac_companion import supervisor as s
 from mac_companion.ci_evidence import Policy
 from mac_companion.d004_execution import ExecutionDenied, ExecutionGuard
+from mac_companion.d004_local import LOCAL_BACKEND, read_local_result
 from mac_companion.d004_owner import D004AttemptOwner
 from mac_companion.d004_receipts import read_scope
+from mac_companion.d004_result_store import body_path, save_body
 from mac_companion.evaluator_attestation import generate_keypair
 from tests.d004_execution_fixture import ARGS, DOC, active_task
 from tests.governance_fixture import RULES_SHA256, arch_report, attest
@@ -180,3 +184,38 @@ class AttemptRevocationTests(unittest.TestCase):
         with closing(sqlite3.connect(d004_db)) as conn:
             cnt = conn.execute("SELECT COUNT(*) FROM d004_admissions WHERE scope=?", (scope,)).fetchone()[0]
         self.assertEqual(cnt, 1)
+
+    def test_sealed_d004_result_remains_cold_readable_after_revoke_and_attempt2_claim(self):
+        d004_db = self.db.parent / "d004_cold.sqlite3"
+        store = self.db.parent / "store_cold"
+        store.mkdir(mode=0o700)
+        payload = {
+            "session_backend": LOCAL_BACKEND,
+            "manifest_sha256": "c" * 64,
+            "source_commit_sha": "a" * 40,
+            "mode": "read_only",
+            "allowed_tools": ["companion.eda.doc_api"],
+            "expires_at": "2099-01-01T00:00:00Z",
+            "max_tool_calls": 2,
+            "max_runtime_minutes": 10,
+            "approved_call": {"tool": "companion.eda.doc_api", "parameters_sha256": digest(ARGS)},
+        }
+        s.create_task(
+            d004_db, task_id="D004-COLD-1", project_id="demo", kind="engineering",
+            title="cold read", objective="test", acceptance_criteria=["ok"],
+            payload=payload, required_capabilities=["companion.eda.doc_api"],
+            max_attempts=2, now=1000,
+        )
+        s.claim_next(d004_db, builder_id="builder-a", workspace_id="wt-a", now=1001, lease_seconds=300)
+        scope = attempt_scope("D004-COLD-1", 1, "c" * 64, "a" * 40)
+        owner = D004AttemptOwner(d004_db, "D004-COLD-1", 1, clock=lambda: 1002, backend=LOCAL_BACKEND)
+        res = ExecutionGuard(owner).invoke(scope, "companion.eda.doc_api", ARGS, lambda: DOC)
+        save_body(body_path(store, scope, res["d004_receipt"]["call"]["call_id_sha256"]), DOC)
+        owner.seal(scope)
+
+        s.revoke_attempt(d004_db, task_id="D004-COLD-1", expected_attempt=1, reason_code="STOP", actor_id="owner", now=1003)
+        s.reconcile_interrupted(d004_db, task_id="D004-COLD-1", decision="resume", actor_id="owner", now=1004)
+        s.claim_next(d004_db, builder_id="builder-b", workspace_id="wt-b", now=1005, lease_seconds=300)
+
+        cold = read_local_result(d004_db, store, binding=ResultBinding("demo", "D004-COLD-1", 1, "a" * 40))
+        self.assertEqual(cold, canonical_bytes(DOC))

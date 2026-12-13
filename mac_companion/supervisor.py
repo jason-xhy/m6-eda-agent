@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from factory_core.architecture import architecture_passed, validate_architecture_report
-from factory_core.attestation import evaluation_statement, parse_attestation
+from factory_core.attestation import canonical_json, evaluation_statement, parse_attestation
 from factory_core.evaluation import TEST_SUITES as _TEST_SUITES
 from factory_core.evaluation import both_passed as _both_passed
 from factory_core.evaluation import iteration_reports
@@ -41,6 +41,7 @@ from mac_companion.evaluator_attestation import AttestationError
 from mac_companion.evaluator_attestation import verify as verify_attestation
 from mac_companion.f006_supervisor_checkpoint import OwnedLedger
 from mac_companion.f006_supervisor_projection import commit_identity
+from mac_companion.semantic_checkers import APPROVED_DETERMINISTIC_CHECKERS
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -65,14 +66,9 @@ def _stamp(value: float | None = None) -> float:
 
 def _canonical(value: Any, *, limit: int, field: str) -> tuple[str, str]:
     try:
-        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True,
-                             separators=(",", ":"), allow_nan=False)
-    except (TypeError, ValueError) as exc:
-        raise SupervisorError(f"{field} must be JSON-compatible data") from exc
-    raw = encoded.encode("utf-8")
-    if len(raw) > limit:
-        raise SupervisorError(f"{field} exceeds size limit")
-    return encoded, hashlib.sha256(raw).hexdigest()
+        return canonical_json(value, limit=limit, field=field)
+    except ValueError as exc:
+        raise SupervisorError(str(exc)) from exc
 
 
 def _storage_path(path: Path | OwnedLedger) -> Path:
@@ -222,7 +218,8 @@ def _connect(path: Path | OwnedLedger, *, retry_initialization: bool = False) ->
             key_id TEXT NOT NULL,
             evaluator_id TEXT NOT NULL,
             public_key TEXT NOT NULL,
-            PRIMARY KEY(project_id, key_id)
+            PRIMARY KEY(project_id, key_id),
+            UNIQUE(project_id, public_key)
         );
         CREATE TABLE IF NOT EXISTS evaluation_attestations (
             statement_sha256 TEXT PRIMARY KEY,
@@ -847,6 +844,8 @@ def configure_governance_policy(path: Path | OwnedLedger, *, project_id: str,
                 or not isinstance(public_key, str) or not _SHA256.fullmatch(public_key)):
             raise SupervisorError("invalid evaluator identity or public key")
         normalized[key_id] = (evaluator_id, public_key)
+    if len({pub for _, pub in normalized.values()}) != len(normalized):
+        raise SupervisorError("duplicate evaluator public key")
     with _write(path) as db:
         old_policy = db.execute(
             "SELECT rules_sha256 FROM governance_policies WHERE project_id=?",
@@ -888,6 +887,8 @@ def configure_semantic_checkers(path: Path | OwnedLedger, *, project_id: str,
             validate_semantic_contract({"checker_id": checker_id, "checker_version": version, "inputs": {}})
         except ValueError as exc:
             raise SupervisorError(str(exc)) from exc
+        if checker_id not in APPROVED_DETERMINISTIC_CHECKERS:
+            raise SupervisorError(f"semantic checker {checker_id!r} is not in reviewed deterministic allowlist")
         normalized[checker_id] = version
     with _write(path) as db:
         old = {
@@ -1222,6 +1223,8 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                         contract = validate_semantic_contract(payload["semantic_contract"])
                     except ValueError as exc:
                         raise SupervisorError(str(exc)) from exc
+                    if contract["checker_id"] not in APPROVED_DETERMINISTIC_CHECKERS:
+                        raise SupervisorError("semantic checker is not in reviewed deterministic allowlist")
                     pinned_checker = db.execute(
                         "SELECT checker_version FROM semantic_checkers WHERE project_id=? AND checker_id=?",
                         (project, contract["checker_id"]),
@@ -1526,6 +1529,11 @@ def rotate_evaluator_key(path: Path | OwnedLedger, *, project_id: str, new_key_i
             (project_id, new_key_id),
         ).fetchone():
             raise SupervisorError("evaluator key_id already exists")
+        if db.execute(
+            "SELECT 1 FROM evaluator_keys WHERE project_id=? AND public_key=?",
+            (project_id, public_key),
+        ).fetchone():
+            raise SupervisorError("evaluator public key already registered or revoked")
         active_count = db.execute(
             """SELECT COUNT(*) FROM evaluator_keys ek
                WHERE ek.project_id=?

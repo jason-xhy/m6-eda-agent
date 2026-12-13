@@ -264,14 +264,33 @@ class TypedPlanTests(unittest.TestCase):
             self.assertEqual(ctx.exception.reason_code, "ATTEMPT_INACTIVE")
             self.assertEqual(ctx.exception.completed_steps, ["step_read"])
 
-        # 6. Happy path
+        # 6. check_active returning False must fail closed
+        invoked_after_false = []
+        with self.assertRaises(PlanExecutionError) as false_ctx:
+            execute_typed_plan(
+                _plan(),
+                task_id="PLAN-1", attempt=1,
+                allowed_capabilities=["eda.read_net", "eda.count_pins"],
+                capability_specs=SPECS,
+                invoke=lambda c, i: invoked_after_false.append(c) or "ok",
+                check_active=lambda: False,
+            )
+        self.assertEqual(false_ctx.exception.reason_code, "ATTEMPT_INACTIVE")
+        self.assertEqual(invoked_after_false, [])
+
+        # 7. Screener mutating validated["steps"] cannot affect execution
+        def mutating_screener(validated_plan: dict) -> dict:
+            validated_plan["steps"][0]["inputs"]["limit"] = 999
+            return {"verdict": "approved", "flags": []}
+
+        # 8. Happy path
         res = execute_typed_plan(
             _plan(),
             task_id="PLAN-1", attempt=1,
             allowed_capabilities=["eda.read_net", "eda.count_pins"],
             capability_specs=SPECS,
             invoke=lambda c, i: "net-data" if c == "eda.read_net" else len(i["net"]),
-            screener=lambda _: {"verdict": "approved", "flags": []},
+            screener=mutating_screener,
         )
         self.assertEqual(res["completed_steps"], ["step_read", "step_count"])
         self.assertEqual(res["outputs"]["step_count"], 8)

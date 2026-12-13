@@ -28,7 +28,11 @@ def execute_typed_plan(
     screener: Callable[[dict], dict] | None = None,
     max_budget: int = 20,
 ) -> dict[str, Any]:
-    """Validate, screen, and execute a typed plan strictly fail-closed."""
+    """Validate, screen, and execute a typed plan strictly fail-closed.
+
+    If ``check_active`` is supplied, it is invoked before every step; raising an
+    exception or returning ``False`` aborts execution with ``ATTEMPT_INACTIVE``.
+    """
     try:
         validated = validate_typed_plan(
             plan,
@@ -59,11 +63,15 @@ def execute_typed_plan(
     for step_id in validated["execution_order"]:
         if check_active is not None:
             try:
-                check_active()
+                active = check_active()
             except Exception as exc:
                 raise PlanExecutionError(
                     "ATTEMPT_INACTIVE", str(exc), completed_steps=completed,
                 ) from exc
+            if active is False:
+                raise PlanExecutionError(
+                    "ATTEMPT_INACTIVE", "check_active returned False", completed_steps=completed,
+                )
         step = steps_by_id[step_id]
         resolved_inputs: dict[str, Any] = {}
         for pname, raw_val in step["inputs"].items():

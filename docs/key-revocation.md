@@ -12,5 +12,5 @@
 ## 2. 轮换与不可变配置边界
 
 - `rotate_evaluator_key(path, *, project_id, new_key_id, evaluator_id, public_key, actor_id, now=None)`：
-  - 要求项目已配置 `governance_policies`，`new_key_id` 未曾存在（含已撤权），且轮换后活跃密钥总数 ≤ 10。
+  - 要求项目已配置 `governance_policies`，`new_key_id` 未曾存在（含已撤权），`public_key` 在本项目内从未注册（永久禁止复用现役或已撤权公钥），且轮换后活跃密钥总数 ≤ 10。
   - `configure_governance_policy` 保持不可变：轮换是唯一合法的密钥追加通道（轮换后若再次以初始集合调用 `configure_governance_policy`，会因全集变化而触发 `already pinned` 拒绝）。

@@ -24,9 +24,11 @@ def pin_policy(db, project_id: str, *, evaluator_id: str = "evaluator",
 
 
 def arch_report(role: str, reviewer_id: str, workspace_id: str, task_id: str,
-                attempt: int, candidate: str, *, base: str = "a" * 40,
+                attempt: int, candidate: str, *, base: str | None = None,
                 rules: str = RULES_SHA256, **overrides) -> dict:
     """Build a valid F005 architecture review report covering all six AGENTS.md items."""
+    if base is None:
+        base = "9" * 40 if candidate == "0" * 40 else "0" * 40
     items = {
         name: {
             "verdict": "passed",

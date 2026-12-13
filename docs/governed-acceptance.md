@@ -16,7 +16,7 @@ Builder（提交在 `submit_for_evaluation` 的 `evidence["architecture_review"]
   5. `independence`（安全与验收独立性）
   6. `maintainability`（可维护性与可替换性）
 - 每项包含 `verdict`（`passed` / `failed` / `blocked` / `not_applicable`）、非空 `reason`（≤ 2000 字符）和至少 1 条 `evidence`（1..50 条）；`not_applicable` 无证据一律拒绝。
-- `architecture_passed` 仅当六项均为 `passed` 或 `not_applicable` 且 `residual_violations == []` 时为真。
+- `base_commit` 必须与 `candidate_commit` 不同；`architecture_passed` 要求 `residual_violations == []`、六项均为 `passed` 或 `not_applicable` 且至少有一项为 `passed`（拒绝全 `not_applicable` 空过）。按 `AGENTS.md` F005，`residual_violations` 记录阻断项，`uncovered` 为强制非阻断边界披露字段。
 - Builder 与 Evaluator 报告的 `base_commit` 必须一致，且各自 `reviewer_id`/`workspace_id` 与任务当前身份绑定一致。
 
 ## 2. Evaluator 签名声明（`factory_core/attestation.py` & `mac_companion/evaluator_attestation.py`）

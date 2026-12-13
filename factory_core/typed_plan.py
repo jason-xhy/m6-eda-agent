@@ -173,4 +173,12 @@ def validate_typed_plan(
     if len(execution_order) != len(declared_order):
         raise ValueError("typed plan dependency cycle detected")
 
-    return {**plan, "execution_order": execution_order}
+    copied_steps = [
+        {
+            **st,
+            "inputs": {k: dict(v) if isinstance(v, dict) else v for k, v in st["inputs"].items()},
+            "after": list(st["after"]),
+        }
+        for st in steps
+    ]
+    return {**plan, "steps": copied_steps, "execution_order": execution_order}

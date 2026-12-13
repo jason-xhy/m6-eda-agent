@@ -174,3 +174,12 @@ class EdaSemanticCheckerTests(unittest.TestCase):
             checker(self.binding, b"{}", self._contract(_sha(bad_net), _sha(sch), "false"))["verdict"],
             "unavailable",
         )
+        # Unsupported version or non-dict inputs -> unavailable
+        self.assertEqual(
+            checker(self.binding, b"{}", {"checker_id": EDA_NAMED_CONNECTIVITY, "checker_version": "2", "inputs": {}})["verdict"],
+            "unavailable",
+        )
+        self.assertEqual(
+            checker(self.binding, b"{}", {"checker_id": EDA_NAMED_CONNECTIVITY, "checker_version": "1", "inputs": []})["verdict"],
+            "unavailable",
+        )

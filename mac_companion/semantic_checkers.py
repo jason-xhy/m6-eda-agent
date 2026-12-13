@@ -13,6 +13,7 @@ from mac_companion import synthetic_lines
 
 SYNTHETIC_LINE_COUNT = "synthetic.line_count"
 SYNTHETIC_LINE_COUNT_VERSION = "1"
+APPROVED_DETERMINISTIC_CHECKERS = frozenset({SYNTHETIC_LINE_COUNT, "m6eda.named_connectivity"})
 _ALLOWED_ACTIONS = frozenset({synthetic_lines.NONEMPTY, synthetic_lines.LF_TERMINATED})
 
 
@@ -34,8 +35,10 @@ def line_count_checker(read_input: Callable[[str], bytes]) -> Callable[[ResultBi
         }
 
     def check(binding: ResultBinding, body: bytes, contract: dict) -> dict:
-        inputs = contract["inputs"]
-        if set(inputs) != {"input_sha256", "action"}:
+        if contract.get("checker_version") != SYNTHETIC_LINE_COUNT_VERSION:
+            return _verdict(binding, body, contract, "unavailable", ["unsupported checker_version"])
+        inputs = contract.get("inputs")
+        if not isinstance(inputs, dict) or set(inputs) != {"input_sha256", "action"}:
             return _verdict(binding, body, contract, "unavailable", ["invalid contract inputs"])
         input_sha256 = inputs["input_sha256"]
         action = inputs["action"]
