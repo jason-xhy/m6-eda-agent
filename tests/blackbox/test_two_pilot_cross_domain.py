@@ -65,7 +65,7 @@ def _pilot2_catalog() -> list[ApprovedTool]:
         ApprovedTool(
             tool_id="run_test",
             description="Run project unittest suite",
-            fixed_argv=(sys.executable, "-m", "unittest", "discover", "-s", "tests"),
+            fixed_argv=(sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"),
             doc_commands=("python -m unittest", "python -m unittest discover -s tests"),
             mode="read_only",
             kind="command",
@@ -460,7 +460,7 @@ class TwoPilotCrossDomainBlackboxTests(unittest.TestCase):
                         "tool": "write_file",
                         "arguments": {
                             "relpath": "calc.py",
-                            "content": "def add(a: int, b: int) -> int:\n    return a + b\n",
+                            "content": "def add(a: int, b: int) -> int:\n    # repaired\n    return a + b\n",
                         },
                     }
                 if len(events) == 2:
@@ -488,7 +488,11 @@ class TwoPilotCrossDomainBlackboxTests(unittest.TestCase):
             self.assertEqual(snapshot_tree_manifest(proj), before_src)
             self.assertEqual(Path(res["workspace"]).stat().st_mode & 0o777, 0o700)
             self.assertNotEqual(res["workflow"]["events"][0]["result"]["exit_code"], 0)
-            self.assertEqual(res["workflow"]["events"][2]["result"]["exit_code"], 0)
+            self.assertEqual(
+                res["workflow"]["events"][2]["result"]["exit_code"],
+                0,
+                res["workflow"]["events"][2]["result"],
+            )
             self.assertTrue(res["evaluation"]["both_passed"])
             binding = ResultBinding(**res["result_binding"])
             verified = verify_result_body(
