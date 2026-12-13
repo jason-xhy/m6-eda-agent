@@ -103,12 +103,15 @@ class DaemonTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             state = Path(tmp)
             ledger = state / "ledger.sqlite3"
-            from mac_companion.runner import _claim_task, _mark_task_executed, _mark_task_published, _sha
+            from mac_companion.runner import (
+                _claim_task, _mark_task_executed, _mark_task_published, _reserve_publication, _sha,
+            )
             digest = hashlib.sha256(self.raw).hexdigest()
             _claim_task(ledger, self.task_id, digest)
             result_path = state / f"{self.task_id}.json"
             result_path.write_text('{"task_id":"A-DAEMON-001"}')
             _mark_task_executed(ledger, self.task_id, result_path, _sha(result_path.read_bytes()))
+            self.assertTrue(_reserve_publication(ledger, self.task_id))
             _mark_task_published(ledger, self.task_id)
             result = poll_once(state, github_call=self.github)
             self.assertEqual(result["published"], [])

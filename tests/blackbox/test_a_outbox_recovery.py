@@ -26,7 +26,7 @@ class OutboxRecoveryContract(unittest.TestCase):
         outbox = {}
         executions = []
         uploads = []
-        reject_upload = True
+        outbox_unreadable = True
         fail_inbox = True
 
         def github(method, endpoint, body=None):
@@ -43,13 +43,11 @@ class OutboxRecoveryContract(unittest.TestCase):
                         "parents": [{"sha": PARENT}]}
             if endpoint == f"repos/{REPO}/contents/outbox/a/{TASK}.json" and method == "PUT":
                 uploads.append(body["content"])
-                if reject_upload:
-                    raise ProbeError("synthetic failed publication")
                 outbox["content"] = body["content"]
-                return {"commit": {"sha": "c" * 40}}
+                raise ProbeError("synthetic lost publication acknowledgement")
             if endpoint == f"repos/{REPO}/contents/outbox/a/{TASK}.json?ref=main":
-                if not outbox:
-                    raise ProbeError("synthetic missing result")
+                if outbox_unreadable:
+                    raise ProbeError("synthetic unreadable result")
                 return outbox
             if endpoint == f"repos/{REPO}/contents/inbox/a?ref=main":
                 if fail_inbox:
@@ -66,7 +64,7 @@ class OutboxRecoveryContract(unittest.TestCase):
             with self.assertRaises(ProbeError):
                 run_once(TASK, COMMIT, hashlib.sha256(raw).hexdigest(), state,
                          github_call=github, run=eda)
-            reject_upload = False
+            outbox_unreadable = False
             result = poll_once(state, github_call=github, max_tasks=2)
             self.assertEqual(result["status"], "partial")
             self.assertEqual(result["published"], [{
@@ -76,13 +74,12 @@ class OutboxRecoveryContract(unittest.TestCase):
             self.assertEqual(result["discovery_error"], {"error_type": "ProbeError"})
             self.assertNotIn("private details", json.dumps(result))
             self.assertEqual(executions, ["eda.invoke_help"])
-            self.assertEqual(len(uploads), 2)
-            self.assertEqual(uploads[0], uploads[1])
+            self.assertEqual(len(uploads), 1)
             self.assertEqual(json.loads(base64.b64decode(outbox["content"]))["task_id"], TASK)
             fail_inbox = False
             next_result = poll_once(state, github_call=github, max_tasks=2)
             self.assertEqual(next_result["status"], "ok")
             self.assertEqual(next_result["published"], [])
             self.assertNotIn("discovery_error", next_result)
-            self.assertEqual(len(uploads), 2)
+            self.assertEqual(len(uploads), 1)
             self.assertEqual(executions, ["eda.invoke_help"])

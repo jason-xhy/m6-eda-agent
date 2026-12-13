@@ -106,13 +106,14 @@ def poll_once(state: Path, *, github_call=github, max_tasks: int = 10) -> dict:
     ledger = state / "ledger.sqlite3"
     states = _ledger_states(ledger)
     skip_ids = {task_id for task_id, status in states.items()
-                if status in {"published", "completed", "claimed", "executed"}}
+                if status in {"published", "completed", "claimed", "executed",
+                              "publish_ready", "publish_unknown"}}
     published, duplicates = [], []
     blocked = [{"task_id": task_id, "error_type": "TaskRecoveryRequired"}
                for task_id, status in states.items() if status == "claimed"]
     # Drain bounded local outbox work independently of cloud inbox availability.
     recovery_ids = sorted(task_id for task_id, status in states.items()
-                          if status == "executed")[:max_tasks]
+                          if status in {"executed", "publish_ready", "publish_unknown"})[:max_tasks]
     for task_id in recovery_ids:
         try:
             result = recover_executed_result(state, task_id, github_call=github_call)

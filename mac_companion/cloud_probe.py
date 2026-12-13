@@ -20,7 +20,7 @@ from urllib.parse import quote
 from mac_companion.protocol import parse_task, TaskError, TASK_ID, SHA
 from mac_companion.runner import (
     _atomic_json, _claim_task, _mark_task_executed, _mark_task_published,
-    _read_executed_claim, _sha,
+    _read_executed_claim, _reserve_publication, _sha,
 )
 from mac_companion.tools import bridge_flags, bridge_health, run_readonly_operation
 
@@ -200,7 +200,6 @@ def _load_executed_result(state: Path, claim: dict, task_id: str,
 
 
 def _publish_result(task_id: str, payload: bytes, github_call=github) -> None:
-    verify_control(github_call)
     path = f"outbox/a/{task_id}.json"
     content = base64.b64encode(payload).decode()
     body = {
@@ -213,22 +212,21 @@ def _publish_result(task_id: str, payload: bytes, github_call=github) -> None:
         if not isinstance(response, dict) or not isinstance(response.get("commit"), dict):
             raise ProbeError("result upload acknowledgement missing")
         return
-    except ProbeError as upload_error:
-        # A lost HTTP response can occur after GitHub accepted the write.
-        # Treat an existing byte-identical result as success; never overwrite conflicts.
-        try:
-            existing = github_call(
-                "GET", f"repos/{REPO}/contents/{path}?ref={quote(BRANCH, safe='')}"
-            )
-        except Exception:
-            raise upload_error
-        try:
-            existing_raw = base64.b64decode("".join(existing["content"].split()), validate=True)
-        except Exception as exc:
-            raise ProbeError("existing outbox result cannot be verified") from exc
-        if existing_raw != payload:
-            raise ProbeError("outbox already contains a conflicting result")
-        return
+    except ProbeError:
+        _confirm_result(task_id, payload, github_call)
+
+
+def _confirm_result(task_id: str, payload: bytes, github_call) -> None:
+    path = f"outbox/a/{task_id}.json"
+    existing = github_call(
+        "GET", f"repos/{REPO}/contents/{path}?ref={quote(BRANCH, safe='')}"
+    )
+    try:
+        existing_raw = base64.b64decode("".join(existing["content"].split()), validate=True)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise ProbeError("existing outbox result cannot be verified") from exc
+    if existing_raw != payload:
+        raise ProbeError("outbox already contains a conflicting result")
 
 
 def recover_executed_result(state: Path, task_id: str, *,
@@ -253,7 +251,11 @@ def recover_executed_result(state: Path, task_id: str, *,
     result, raw = _load_executed_result(state, claim, task_id, digest)
     if expected_commit is not None and result["task_commit"] != expected_commit:
         raise ProbeError("recovery task commit mismatch")
-    _publish_result(task_id, raw, github_call)
+    verify_control(github_call)
+    if _reserve_publication(ledger, task_id):
+        _publish_result(task_id, raw, github_call)
+    else:
+        _confirm_result(task_id, raw, github_call)
     _mark_task_published(ledger, task_id)
     return result
 
