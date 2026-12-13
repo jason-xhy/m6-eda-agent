@@ -213,7 +213,7 @@ class DaemonTests(unittest.TestCase):
                 result = poll_once(state, github_call=lambda m, e, b=None: [] if "/contents/inbox/a?ref=" in e else self.github(m, e, b), max_tasks=1)
             run.assert_not_called()
             self.assertEqual(result["published"], [])
-            self.assertEqual(_ledger_states(ledger)[self.task_id], "executed")
+            self.assertEqual(_ledger_states(ledger)[self.task_id], "publish_ready")
             self.assertEqual(len(self.uploads), 0)
 
 

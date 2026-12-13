@@ -293,3 +293,28 @@ class CloudProbeTests(unittest.TestCase):
         run.assert_called_once()
         self.assertIsNone(recover_executed_result(self.state, self.task_id,
                                                   github_call=lost_ack))
+
+    def test_legacy_executed_row_reconciles_without_resending_put(self):
+        import sqlite3
+        from contextlib import closing
+        from mac_companion.runner import _atomic_json, _claim_task, _ledger_states, _mark_task_executed, _sha
+        self.setup_task()
+        ledger = self.state / "ledger.sqlite3"
+        _claim_task(ledger, self.task_id, self.digest)
+        path = self.state / f"{self.task_id}.json"
+        payload = safe_result(self.task_id, self.commit, self.digest,
+                              {"status": "success", "exit_code": 0}, self.operation)
+        _atomic_json(path, payload)
+        raw = path.read_bytes()
+        _mark_task_executed(ledger, self.task_id, path, _sha(raw))
+        with closing(sqlite3.connect(ledger)) as db, db:
+            db.execute("UPDATE tasks SET status='executed' WHERE task_id=?", (self.task_id,))
+        self.uploads.append(("preexisting", {"content": base64.b64encode(raw).decode()}))
+        def readback_only(method, endpoint, body=None):
+            if method == "PUT":
+                raise AssertionError("legacy executed row must not send PUT without non-send proof")
+            return self.github(method, endpoint, body)
+        recovered = recover_executed_result(self.state, self.task_id, github_call=readback_only)
+        self.assertEqual(recovered, payload)
+        self.assertEqual(_ledger_states(ledger)[self.task_id], "published")
+        self.assertEqual(len(self.uploads), 1)
