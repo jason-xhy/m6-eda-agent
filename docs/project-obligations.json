@@ -1,0 +1,224 @@
+{
+  "schema": "project-obligations-v1",
+  "covered_documents": [
+    "AGENTS.md",
+    "README.md",
+    "ROADMAP.md",
+    "docs/acceptance.md",
+    "docs/agent-protocol.md",
+    "docs/architecture-reviews/F005-D004-B-FOREGROUND-001.md",
+    "docs/architecture-reviews/F005-D004-B-OCR-CENTER-CROP-001.md",
+    "docs/architecture-reviews/F005-D004-B-OCR-COMPOSER-MATCH-001.md",
+    "docs/architecture-reviews/F005-D004-B-OCR-MONITOR-DIAG-001.md",
+    "docs/architecture-reviews/F005-D004-B-OCR-OBSERVER-001.md",
+    "docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md",
+    "docs/architecture-reviews/F005-D004-B-POLL-CONTRACT-001.md",
+    "docs/architecture-reviews/F005-D004-B-SESSION-LOCATOR-001.md",
+    "docs/architecture-reviews/F005-D004-B-SESSION-OBSERVE-001.md",
+    "docs/architecture-reviews/F005-D004-B-SESSION-REGISTRY-001.md",
+    "docs/architecture-reviews/F005-D004-B-UI-001.md",
+    "docs/architecture.md",
+    "docs/autonomous-development-supervisor.md",
+    "docs/backup-boundary.md",
+    "docs/connectivity.md",
+    "docs/contest-compliance.md",
+    "docs/d004-visual-automation.md",
+    "docs/decoupling.md",
+    "docs/development-log.md",
+    "docs/doc-binding-adapter.md",
+    "docs/eprj3-live-acceptance.md",
+    "docs/evidence-approval.md",
+    "docs/evidence-invalidation.md",
+    "docs/f006-observability.md",
+    "docs/factory-core-charter.md",
+    "docs/factory-testing.md",
+    "docs/final-delivery-index.md",
+    "docs/governed-acceptance.md",
+    "docs/h001-readonly-integration.md",
+    "docs/key-revocation.md",
+    "docs/mac-companion-daemon-design.md",
+    "docs/mac-companion-daemon.md",
+    "docs/mac-companion-mcp.md",
+    "docs/mac-companion-orchestrator-b.md",
+    "docs/mac-companion-prototype-handoff.md",
+    "docs/mac-companion-self-update.md",
+    "docs/mac-companion-ui-session-creation.md",
+    "docs/mac-handoff.md",
+    "docs/midrun-revocation.md",
+    "docs/model-adapter.md",
+    "docs/release-alpha.md",
+    "docs/release-steward.md",
+    "docs/reliable-messaging.md",
+    "docs/revision-plan.md",
+    "docs/semantic-gate.md",
+    "docs/snapshot-contract.md",
+    "docs/two-pilot-acceptance.md",
+    "docs/typed-plans.md",
+    "docs/unattended-merge.md",
+    "docs/web-adapter.md",
+    "examples/eprj3/case1_component_audit/README.md",
+    "examples/eprj3/case2_sch_pcb_consistency/README.md",
+    "examples/eprj3/case3_controlled_revision/README.md",
+    "skills/m6-eda-agent/SKILL.md"
+  ],
+  "obligations": [
+    {
+      "id": "OB-FACTORY-CORE",
+      "status": "verified",
+      "source_docs": [
+        "AGENTS.md",
+        "docs/factory-core-charter.md",
+        "docs/architecture.md",
+        "docs/decoupling.md",
+        "docs/typed-plans.md",
+        "docs/semantic-gate.md",
+        "docs/governed-acceptance.md",
+        "docs/evidence-approval.md",
+        "docs/evidence-invalidation.md",
+        "docs/key-revocation.md",
+        "docs/midrun-revocation.md",
+        "docs/doc-binding-adapter.md",
+        "docs/two-pilot-acceptance.md",
+        "docs/final-delivery-index.md",
+        "docs/factory-testing.md",
+        "docs/release-steward.md",
+        "docs/unattended-merge.md"
+      ],
+      "code_paths": [
+        "factory_core/__init__.py",
+        "factory_core/workflow.py",
+        "factory_core/typed_plan.py",
+        "factory_core/semantic.py",
+        "factory_core/architecture.py",
+        "factory_core/attestation.py",
+        "factory_adapter/pilot_runner.py"
+      ],
+      "test_paths": [
+        "tests/blackbox/test_two_pilot_cross_domain.py",
+        "tests/blackbox/test_final_platform_soak_and_faults.py",
+        "tests/test_final_platform_regression.py"
+      ],
+      "evidence_paths": [
+        "docs/final-delivery-index.md",
+        "docs/two-pilot-acceptance.md"
+      ],
+      "depends_on": []
+    },
+    {
+      "id": "OB-MAC-RUNTIME",
+      "status": "verified",
+      "source_docs": [
+        "docs/autonomous-development-supervisor.md",
+        "docs/reliable-messaging.md",
+        "docs/mac-companion-daemon.md",
+        "docs/mac-companion-daemon-design.md",
+        "docs/mac-companion-mcp.md",
+        "docs/mac-companion-orchestrator-b.md",
+        "docs/mac-companion-self-update.md",
+        "docs/mac-companion-ui-session-creation.md",
+        "docs/mac-companion-prototype-handoff.md",
+        "docs/mac-handoff.md",
+        "docs/d004-visual-automation.md",
+        "docs/backup-boundary.md",
+        "docs/snapshot-contract.md"
+      ],
+      "code_paths": [
+        "mac_companion/supervisor.py",
+        "mac_companion/delivery.py",
+        "mac_companion/updater.py",
+        "mac_companion/update_controller.py",
+        "mac_orchestrator/dispatch_once.py"
+      ],
+      "test_paths": [
+        "tests/test_mac_companion_daemon.py",
+        "tests/test_final_platform_regression.py"
+      ],
+      "evidence_paths": [
+        "docs/final-delivery-index.md"
+      ],
+      "depends_on": ["OB-FACTORY-CORE"]
+    },
+    {
+      "id": "OB-M6EDA-EPRJ3-CASES",
+      "status": "verified",
+      "source_docs": [
+        "README.md",
+        "ROADMAP.md",
+        "docs/acceptance.md",
+        "docs/eprj3-live-acceptance.md",
+        "docs/h001-readonly-integration.md",
+        "docs/connectivity.md",
+        "docs/revision-plan.md",
+        "docs/model-adapter.md",
+        "docs/web-adapter.md",
+        "docs/agent-protocol.md",
+        "docs/release-alpha.md",
+        "docs/development-log.md",
+        "examples/eprj3/case1_component_audit/README.md",
+        "examples/eprj3/case2_sch_pcb_consistency/README.md",
+        "examples/eprj3/case3_controlled_revision/README.md",
+        "skills/m6-eda-agent/SKILL.md"
+      ],
+      "code_paths": [
+        "m6eda/eprj3.py",
+        "m6eda/eprj3_revision.py",
+        "m6eda/lceda_cli.py",
+        "m6eda/cli_provider.py",
+        "m6eda/__main__.py"
+      ],
+      "test_paths": [
+        "tests/test_eprj3_adapter.py",
+        "tests/blackbox/test_eprj3_cases_cli.py"
+      ],
+      "evidence_paths": [
+        "examples/eprj3/case1_component_audit/Case1Audit.eprj3",
+        "examples/eprj3/case2_sch_pcb_consistency/Case2Consistency.eprj3",
+        "examples/eprj3/case3_controlled_revision/Case3Revision.eprj3",
+        "docs/eprj3-live-acceptance.md"
+      ],
+      "depends_on": ["OB-FACTORY-CORE"]
+    },
+    {
+      "id": "OB-F006-LOCAL-TOWER",
+      "status": "verified",
+      "source_docs": [
+        "docs/f006-observability.md"
+      ],
+      "code_paths": [
+        "f006_export/journal.py",
+        "f006_tower/projection.py",
+        "f006_tower/ui.py",
+        "f006_tower/server.py",
+        "f006_tower/__main__.py"
+      ],
+      "test_paths": [
+        "tests/test_f006_tower.py",
+        "tests/blackbox/test_f006_tower_blackbox.py"
+      ],
+      "evidence_paths": [
+        "docs/eprj3-live-acceptance.md"
+      ],
+      "depends_on": ["OB-MAC-RUNTIME"]
+    },
+    {
+      "id": "OB-CONTEST-DEMO-VIDEO",
+      "status": "hard_blocked",
+      "boundary_category": "human_physical_media",
+      "source_docs": [
+        "docs/contest-compliance.md"
+      ],
+      "prohibition_ref": "docs/contest-compliance.md#强制验收",
+      "depends_on": ["OB-M6EDA-EPRJ3-CASES"]
+    },
+    {
+      "id": "OB-F006-CLOUD-DEPLOYMENT",
+      "status": "hard_blocked",
+      "boundary_category": "paid_or_private_prohibition",
+      "source_docs": [
+        "docs/f006-observability.md"
+      ],
+      "prohibition_ref": "docs/f006-observability.md#14",
+      "depends_on": ["OB-F006-LOCAL-TOWER"]
+    }
+  ]
+}

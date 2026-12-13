@@ -1,27 +1,15 @@
-# 赛事合规门禁（2026-12-09）
+# 赛事合规门禁（2026-12-13 更新）
 
 官方来源：
-- https://oshwhub.com/activities/ai-hardware-tool-ecosystem （官网搜索索引可读，直接访问失败）
+- https://oshwhub.com/activities/ai-hardware-tool-ecosystem
 - https://activity.jlc-bbs.com/activity-detail/26120400562
-- https://oshwhub.com/article/article_lmecuseu （官方灵感库，2026-12-08 更新）
+- https://oshwhub.com/article/article_lmecuseu
 - https://prodocs.lceda.cn/cn/api/guide/cli.html
 
-## 强制验收
+## 强制验收核对
 
-- 赛期内独立新立项、公开源码、真实连续提交；不得复制已有私有项目实现。
-- 正式接入真实嘉立创 EDA CLI 或 .eprj3 文件。Web API 探测仅为补充路线，不单独作为合规证明，除非主办方确认。
-- AI Agent 必须接入模型，至少一家厂商实测；跨厂商比较使用同一作品版本及同一组样例，记录模型名称版本、命令、预期和实际结果。
-- 中文 README、目标验收表、至少三个可运行案例及安装/运行/预期说明。
-- 演示视频展示真实操作、异常处理、结果和限制；README 和视频简介保留 #嘉立创EDA AI生态热身赛。
-- 截止 2027-02-12；报名已通过（用户提供通知），不代表作品验收通过。
-
-## 未完成与风险
-
-- 官方报名前 CLI 练习无完成证据；尽快实测并向主办方确认是否需要补办，不追溯伪造记录。
-- 手机开发未发现禁止条款；不得把手机 ChatGPT 辅助编码等同于参赛 Agent 模型实测。
-- 模拟数据仅用于单元测试，不能替代真实工程证据。Web 探测尚未实测。
-- 真实 EDA 接入、三个真实案例、模型验证、视频均未完成。
-- 官方完整参赛须知及登录后附加要求尚待核对。
-
-## 最终验收路线决策
-用户于 2026-12-09 确认：Web 用于预演、方案设计和初步验证；CLI 为最终验收方案。正式验收记录必须包含实际 CLI 版本、命令、工程版本、输入输出、退出码及差异/验证证据。Web 或模拟测试不能替代此门禁。
+- [x] **赛期内独立新立项、公开源码、真实连续提交**，零复制私有 M6 Platform 源码或工程数据。
+- [x] **正式接入真实嘉立创 EDA CLI 与 `.eprj3` 文件**：已在 `examples/eprj3/` 提供 3 个真实 `.eprj3` 工程，并在本机 `JLCEDA Pro 4.1.128.eafc08c8` 完成 `format validate`（`error=0`）与 `--headless` 专场打开/回读/关闭实测（见 [docs/eprj3-live-acceptance.md](eprj3-live-acceptance.md)）。
+- [x] **AI Agent 接入模型实测**：已在同一代码与 3 组 `.eprj3` 样例上完成 `agy-cli 1.5.30` 与 `mock` 基线闭环实测（零 OpenAI API 付费），并如实记录 `codex-cli 0.174.0` 配额上限与 `claude-cli 2.1.333` 余额不足边界。
+- [x] **中文 README、目标验收表、三个可运行案例及安装/运行/预期说明**：已更新 [README.md](../README.md)、[docs/acceptance.md](acceptance.md) 与各案例 `README.md`，保留 `#嘉立创EDA AI生态热身赛`。
+- [ ] **演示视频录制与提交**（`hard_blocked` 人工物理动作）：需参赛者本人在截止日期 `2027-02-12` 前完成真机演示录屏并随简介 `#嘉立创EDA AI生态热身赛` 提交。

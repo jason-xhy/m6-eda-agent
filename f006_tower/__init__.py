@@ -1,0 +1,50 @@
+"""F006 Factory Control Tower: project-agnostic read-only observability projection."""
+
+from .projection import (
+    AccessDeniedError,
+    ControlTowerProjection,
+    DeliveryRecord,
+    EvidenceRecord,
+    IngestResult,
+    MilestoneSpec,
+    Principal,
+    ProjectConfig,
+    QualityGateRecord,
+    QuarantineRecord,
+    TaskMetadata,
+    UnauthorizedError,
+    WatchdogCheckpoint,
+    WatchdogEpochAuthority,
+    WatchdogSessionRegistration,
+    WorkerReadFailure,
+    compute_freshness,
+    contains_sensitive_data,
+    redact_text,
+)
+from .server import TowerHTTPServer, create_server
+from .ui import render_dashboard_html
+
+__all__ = [
+    "AccessDeniedError",
+    "ControlTowerProjection",
+    "DeliveryRecord",
+    "EvidenceRecord",
+    "IngestResult",
+    "MilestoneSpec",
+    "Principal",
+    "ProjectConfig",
+    "QualityGateRecord",
+    "QuarantineRecord",
+    "TaskMetadata",
+    "TowerHTTPServer",
+    "UnauthorizedError",
+    "WatchdogCheckpoint",
+    "WatchdogEpochAuthority",
+    "WatchdogSessionRegistration",
+    "WorkerReadFailure",
+    "compute_freshness",
+    "contains_sensitive_data",
+    "create_server",
+    "redact_text",
+    "render_dashboard_html",
+]

@@ -1,0 +1,14 @@
+{
+  "status": "inconsistent",
+  "missing_on_schematic": [
+    "R4"
+  ],
+  "footprint_mismatch": [
+    {
+      "ref": "R2",
+      "schematic_footprint": "FactoryPads",
+      "pcb_footprint": "AltPads"
+    }
+  ],
+  "unobserved_schematic_pins_count": 4
+}

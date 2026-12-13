@@ -1,0 +1,9 @@
+{
+  "expected_rules": [
+    "invalid_value_format",
+    "missing_value",
+    "missing_on_pcb",
+    "footprint_mismatch_sch_pcb"
+  ],
+  "notes": "R1 is clean; R2 has TBD on schematic, missing_value on PCB, and footprint mismatch; R3 has '?' value and is missing on PCB."
+}
