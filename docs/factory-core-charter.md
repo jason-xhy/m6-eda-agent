@@ -1,6 +1,6 @@
 # AI Engineering Factory — Product Charter
 
-Status: target architecture and extraction plan. A reusable, project-agnostic Factory Core has not yet been extracted or independently validated.
+Status: implemented and governed-verified on `main` across two domains (`factory-core` + `factory_adapter` + M6 EDA & synthetic ordinary software pilots); external production deployment, live cloud transport, live ChatGPT UI execution, and private M6 data remain separately gated.
 
 ## 1. Product definition
 
@@ -105,24 +105,22 @@ The architecture should keep the model/session backend replaceable, but a backen
 
 ## 9. Current implementation reality
 
-Already present in this repository (verify per commit before reuse):
-- M6 EDA offline audit/planning prototype.
-- Mac Companion one-shot and foreground polling source.
-- Private GitHub inbox/outbox transport and local SQLite task ledger.
-- Read-only local MCP service source.
-- Signed updater manifest validation and updater contract tests; full production activation lifecycle remains gated.
-- Daemon B task manifest/registry and blank ChatGPT New Chat UI helper.
-- F002 durable delivery queue and transient GET retry; queue not yet wired to B's actual prompt sender.
+Already implemented, independently evaluated, and merged to `main` under F004 + F005 + Ed25519 attestation:
+- `factory_core/` zero-dependency standalone package (`pyproject.toml` `factory-core`, 9 stdlib-only modules covering task intake, workflow, result binding, evaluation, architecture F005, attestation, semantic gate, and fail-closed typed plans).
+- `factory_adapter/` domain-neutral project-documentation-to-approved-tool binding and isolated `0700` workspace runner.
+- M6 EDA offline audit/planning prototype, C-sample conversion, X1 named-connectivity semantic checker (`m6eda.named_connectivity` v1), and `typed_plan` execution.
+- Two-pilot cross-domain acceptance (`m6eda` Pilot 1 + unseen synthetic ordinary software Pilot 2) on the identical frozen `factory_core` SHA-256 baseline (`docs/two-pilot-acceptance.md`).
+- Mac Companion durable local SQLite task ledger, D004 execution guard/sealed evidence, symlink-safe `cloud_probe` durability (`DEC-032 A`), Daemon B local queue/reconciliation (`DEC-032 B` + §8), and isolated two-stage signed updater activation/health-check/rollback (`DEC-031` + `DEC-034`).
+- Governed engineering pipeline (`gov-1`..`gov-10`): F005 machine gates, Ed25519 evaluator attestation, evidence invalidation propagation, key rotation/revocation, mid-run attempt revocation, `UID 504` deterministic Release Steward, and GitHub App CAS auto-merge (`docs/unattended-merge.md`).
 
-Not yet demonstrated end to end:
-- Persistent, approved installation of Daemon A.
-- Fully autonomous Daemon A self-update and rollback on Mac.
-- ChatGPT prompt submission/reconciliation in B.
-- A/B task session orchestration and MCP tool use inside a newly created ChatGPT conversation.
-- Real .eprj3 extraction and schematic/PCB consistency acceptance.
-- A second, non-EDA application built by the same Factory Core.
+Remaining external Owner-boundary / deployment items (not bypassed in offline tests):
+- Persistent production installation of Daemon A (`launchd`) and production trust roots.
+- Live external GitHub cloud inbox/outbox target repository & budget authorization (`§6`).
+- Live interactive ChatGPT UI prompt submission/reconciliation and MCP roundtrip (`§8`, `§10.2`).
+- Live interactive EasyEDA `.eprj3` extraction beyond the approved C synthetic snapshot (`§9`, `§10.3`).
+- Private M6 platform data and `F006.3` (`§7`).
 
-A design, mock, or CI contract test is not a deployed runtime feature.
+A design, mock, or CI contract test is not a deployed production runtime feature.
 
 ## 10. Extraction roadmap
 
