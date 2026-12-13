@@ -1,6 +1,7 @@
 """Fail-closed typed plan execution runner (R4)."""
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from typing import Any
 
@@ -47,7 +48,7 @@ def execute_typed_plan(
 
     if screener is not None:
         try:
-            screen = screener(validated)
+            screen = screener(copy.deepcopy(validated))
         except Exception as exc:
             raise PlanExecutionError("SCREENER_UNAVAILABLE", str(exc)) from exc
         if (not isinstance(screen, dict)

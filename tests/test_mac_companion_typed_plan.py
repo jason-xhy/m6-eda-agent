@@ -278,19 +278,24 @@ class TypedPlanTests(unittest.TestCase):
         self.assertEqual(false_ctx.exception.reason_code, "ATTEMPT_INACTIVE")
         self.assertEqual(invoked_after_false, [])
 
-        # 7. Screener mutating validated["steps"] cannot affect execution
+        # 7. Screener mutating validated_plan cannot affect execution
         def mutating_screener(validated_plan: dict) -> dict:
-            validated_plan["steps"][0]["inputs"]["limit"] = 999
+            validated_plan["execution_order"].reverse()
+            for st in validated_plan["steps"]:
+                st["inputs"]["limit"] = 999
+                st["capability"] = "eda.write_report"
             return {"verdict": "approved", "flags": []}
 
         # 8. Happy path
+        seen_inputs = []
         res = execute_typed_plan(
             _plan(),
             task_id="PLAN-1", attempt=1,
             allowed_capabilities=["eda.read_net", "eda.count_pins"],
             capability_specs=SPECS,
-            invoke=lambda c, i: "net-data" if c == "eda.read_net" else len(i["net"]),
+            invoke=lambda c, i: (seen_inputs.append((c, dict(i))), "net-data" if c == "eda.read_net" else len(i["net"]))[1],
             screener=mutating_screener,
         )
         self.assertEqual(res["completed_steps"], ["step_read", "step_count"])
+        self.assertEqual(seen_inputs[1][1]["limit"], 10)
         self.assertEqual(res["outputs"]["step_count"], 8)

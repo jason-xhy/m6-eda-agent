@@ -42,7 +42,7 @@ def line_count_checker(read_input: Callable[[str], bytes]) -> Callable[[ResultBi
             return _verdict(binding, body, contract, "unavailable", ["invalid contract inputs"])
         input_sha256 = inputs["input_sha256"]
         action = inputs["action"]
-        if action not in _ALLOWED_ACTIONS:
+        if not isinstance(input_sha256, str) or not isinstance(action, str) or action not in _ALLOWED_ACTIONS:
             return _verdict(binding, body, contract, "unavailable", ["unsupported action"])
         try:
             raw = read_input(input_sha256)

@@ -50,7 +50,9 @@ def named_connectivity_checker(
         sch_sha = inputs["schematic_sha256"]
         pcb_sha = inputs["pcb_sha256"]
         allow_unobserved = inputs["allow_unobserved"]
-        if not (_SHA256.fullmatch(sch_sha) and _SHA256.fullmatch(pcb_sha)) or allow_unobserved not in {"true", "false"}:
+        if (not all(isinstance(v, str) for v in (sch_sha, pcb_sha, allow_unobserved))
+                or not (_SHA256.fullmatch(sch_sha) and _SHA256.fullmatch(pcb_sha))
+                or allow_unobserved not in {"true", "false"}):
             return _verdict(binding, body, contract, "unavailable", ["invalid EDA contract input format"])
 
         loaded: dict[str, bytes] = {}

@@ -51,7 +51,7 @@ def validate_architecture_report(report: object, *, role: str, task_id: str, att
         raise ValueError("invalid architecture report fields")
     if report["schema_version"] != "1":
         raise ValueError("unsupported architecture report schema_version")
-    if report["role"] not in _ROLES or report["role"] != role:
+    if not isinstance(report["role"], str) or report["role"] not in _ROLES or report["role"] != role:
         raise ValueError("architecture report role mismatch")
     if report["task_id"] != task_id:
         raise ValueError("architecture report task_id mismatch")
@@ -80,7 +80,7 @@ def validate_architecture_report(report: object, *, role: str, task_id: str, att
         entry = items[name]
         if not isinstance(entry, dict) or set(entry) != _ITEM_FIELDS:
             raise ValueError(f"invalid architecture check item: {name}")
-        if entry["verdict"] not in VERDICTS:
+        if not isinstance(entry["verdict"], str) or entry["verdict"] not in VERDICTS:
             raise ValueError(f"invalid verdict for architecture check item: {name}")
         reason = entry["reason"]
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
