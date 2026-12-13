@@ -53,6 +53,10 @@ class CloudProbeTests(unittest.TestCase):
         if method == "PUT":
             self.uploads.append((endpoint, body))
             return {"commit": {"sha": "c" * 40}}
+        if endpoint == f"repos/{REPO}/contents/outbox/a/{self.task_id}.json?ref=main":
+            if not self.uploads:
+                raise ProbeError("outbox result unavailable")
+            return {"content": self.uploads[-1][1]["content"]}
         raise AssertionError(endpoint)
 
     def test_round_trip_only_publishes_allowlisted_fields(self):
@@ -166,14 +170,14 @@ class CloudProbeTests(unittest.TestCase):
                     raise ProbeError("temporary upload failure")
             return self.github(method, endpoint, body)
 
-        with self.assertRaisesRegex(ProbeError, "temporary upload"):
+        with self.assertRaisesRegex(ProbeError, "outbox result unavailable"):
             run_once(self.task_id, self.commit, self.digest, self.state,
                      github_call=flaky_github, run=run)
-        result = run_once(self.task_id, self.commit, self.digest, self.state,
-                          github_call=flaky_github, run=run)
-        self.assertEqual(result["execution_status"], "success")
+        with self.assertRaisesRegex(ProbeError, "outbox result unavailable"):
+            run_once(self.task_id, self.commit, self.digest, self.state,
+                     github_call=flaky_github, run=run)
         run.assert_called_once()
-        self.assertEqual(attempts["put"], 2)
+        self.assertEqual(attempts["put"], 1)
 
     def test_github_cli_environment_excludes_model_api_tokens(self):
         from mac_companion import cloud_probe
@@ -232,6 +236,9 @@ class CloudProbeTests(unittest.TestCase):
         run = Mock(return_value={"status": "success", "exit_code": 0})
         def outage(method, endpoint, body=None):
             if method == "PUT":
+                self.github(method, endpoint, body)
+                raise ProbeError("acknowledgement lost")
+            if "/outbox/" in endpoint:
                 raise ProbeError("temporary outage")
             return self.github(method, endpoint, body)
         with self.assertRaisesRegex(ProbeError, "temporary outage"):
@@ -286,3 +293,28 @@ class CloudProbeTests(unittest.TestCase):
         run.assert_called_once()
         self.assertIsNone(recover_executed_result(self.state, self.task_id,
                                                   github_call=lost_ack))
+
+    def test_legacy_executed_row_reconciles_without_resending_put(self):
+        import sqlite3
+        from contextlib import closing
+        from mac_companion.runner import _atomic_json, _claim_task, _ledger_states, _mark_task_executed, _sha
+        self.setup_task()
+        ledger = self.state / "ledger.sqlite3"
+        _claim_task(ledger, self.task_id, self.digest)
+        path = self.state / f"{self.task_id}.json"
+        payload = safe_result(self.task_id, self.commit, self.digest,
+                              {"status": "success", "exit_code": 0}, self.operation)
+        _atomic_json(path, payload)
+        raw = path.read_bytes()
+        _mark_task_executed(ledger, self.task_id, path, _sha(raw))
+        with closing(sqlite3.connect(ledger)) as db, db:
+            db.execute("UPDATE tasks SET status='executed' WHERE task_id=?", (self.task_id,))
+        self.uploads.append(("preexisting", {"content": base64.b64encode(raw).decode()}))
+        def readback_only(method, endpoint, body=None):
+            if method == "PUT":
+                raise AssertionError("legacy executed row must not send PUT without non-send proof")
+            return self.github(method, endpoint, body)
+        recovered = recover_executed_result(self.state, self.task_id, github_call=readback_only)
+        self.assertEqual(recovered, payload)
+        self.assertEqual(_ledger_states(ledger)[self.task_id], "published")
+        self.assertEqual(len(self.uploads), 1)

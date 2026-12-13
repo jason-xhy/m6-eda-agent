@@ -80,7 +80,7 @@ def _claim_task(ledger: Path, task_id: str, task_digest: str) -> dict:
             old_digest, status, result_path, result_sha256 = row
             if old_digest != task_digest:
                 raise TaskError("task ID reused with a different manifest")
-            if status == "executed" and result_path and result_sha256:
+            if status in {"executed", "publish_ready", "publish_unknown"} and result_path and result_sha256:
                 return {"status": "executed", "result_path": result_path,
                         "result_sha256": result_sha256}
             if status in {"published", "completed"}:
@@ -111,7 +111,7 @@ def _read_executed_claim(ledger: Path, task_id: str) -> dict | None:
         _ensure_ledger(db)
         row = db.execute(
             "SELECT task_digest, result_path, result_sha256 FROM tasks "
-            "WHERE task_id=? AND status='executed'", (task_id,),
+            "WHERE task_id=? AND status IN ('executed', 'publish_ready', 'publish_unknown')", (task_id,),
         ).fetchone()
     if row is None:
         return None
@@ -124,7 +124,7 @@ def _mark_task_executed(ledger: Path, task_id: str, result_path: Path,
         raise TaskError("invalid executed result reference")
     with closing(sqlite3.connect(ledger, timeout=10)) as db, db:
         cursor = db.execute(
-            "UPDATE tasks SET status='executed', result_path=?, result_sha256=? "
+            "UPDATE tasks SET status='publish_ready', result_path=?, result_sha256=? "
             "WHERE task_id=? AND status='claimed'",
             (str(result_path), result_sha256, task_id),
         )
@@ -132,10 +132,20 @@ def _mark_task_executed(ledger: Path, task_id: str, result_path: Path,
             raise TaskError("task ledger state changed before execution record")
 
 
+def _reserve_publication(ledger: Path, task_id: str) -> bool:
+    with closing(sqlite3.connect(ledger, timeout=10)) as db, db:
+        cursor = db.execute(
+            "UPDATE tasks SET status='publish_unknown' WHERE task_id=? AND status='publish_ready'",
+            (task_id,),
+        )
+        return cursor.rowcount == 1
+
+
 def _mark_task_published(ledger: Path, task_id: str) -> None:
     with closing(sqlite3.connect(ledger, timeout=10)) as db, db:
         cursor = db.execute(
-            "UPDATE tasks SET status='published' WHERE task_id=? AND status='executed'",
+            "UPDATE tasks SET status='published' WHERE task_id=? "
+            "AND status IN ('executed', 'publish_unknown', 'published')",
             (task_id,),
         )
         if cursor.rowcount != 1:
