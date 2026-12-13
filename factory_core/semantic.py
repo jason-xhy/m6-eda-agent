@@ -24,6 +24,7 @@ _INPUT_KEY = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _VERDICTS = frozenset({"match", "mismatch", "unavailable"})
+APPROVED_DETERMINISTIC_CHECKERS = frozenset({"synthetic.line_count", "m6eda.named_connectivity"})
 
 
 def validate_semantic_contract(contract: object) -> dict:

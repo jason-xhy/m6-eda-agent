@@ -27,6 +27,7 @@ from factory_core.evaluation import both_passed as _both_passed
 from factory_core.evaluation import iteration_reports
 from factory_core.result import ResultBinding
 from factory_core.semantic import (
+    APPROVED_DETERMINISTIC_CHECKERS as _APPROVED_CHECKERS,
     semantic_passed,
     validate_semantic_contract,
     validate_semantic_verdict,
@@ -41,7 +42,6 @@ from mac_companion.evaluator_attestation import AttestationError
 from mac_companion.evaluator_attestation import verify as verify_attestation
 from mac_companion.f006_supervisor_checkpoint import OwnedLedger
 from mac_companion.f006_supervisor_projection import commit_identity
-from mac_companion.semantic_checkers import APPROVED_DETERMINISTIC_CHECKERS
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -887,7 +887,7 @@ def configure_semantic_checkers(path: Path | OwnedLedger, *, project_id: str,
             validate_semantic_contract({"checker_id": checker_id, "checker_version": version, "inputs": {}})
         except ValueError as exc:
             raise SupervisorError(str(exc)) from exc
-        if checker_id not in APPROVED_DETERMINISTIC_CHECKERS:
+        if checker_id not in _APPROVED_CHECKERS:
             raise SupervisorError(f"semantic checker {checker_id!r} is not in reviewed deterministic allowlist")
         normalized[checker_id] = version
     with _write(path) as db:
@@ -1223,7 +1223,7 @@ def evaluate_task(path: Path | OwnedLedger, *, task_id: str, evaluator_id: str,
                         contract = validate_semantic_contract(payload["semantic_contract"])
                     except ValueError as exc:
                         raise SupervisorError(str(exc)) from exc
-                    if contract["checker_id"] not in APPROVED_DETERMINISTIC_CHECKERS:
+                    if contract["checker_id"] not in _APPROVED_CHECKERS:
                         raise SupervisorError("semantic checker is not in reviewed deterministic allowlist")
                     pinned_checker = db.execute(
                         "SELECT checker_version FROM semantic_checkers WHERE project_id=? AND checker_id=?",

@@ -9,11 +9,11 @@ import json
 from collections.abc import Callable
 
 from factory_core.result import ResultBinding
+from factory_core.semantic import APPROVED_DETERMINISTIC_CHECKERS
 from mac_companion import synthetic_lines
 
 SYNTHETIC_LINE_COUNT = "synthetic.line_count"
 SYNTHETIC_LINE_COUNT_VERSION = "1"
-APPROVED_DETERMINISTIC_CHECKERS = frozenset({SYNTHETIC_LINE_COUNT, "m6eda.named_connectivity"})
 _ALLOWED_ACTIONS = frozenset({synthetic_lines.NONEMPTY, synthetic_lines.LF_TERMINATED})
 
 
