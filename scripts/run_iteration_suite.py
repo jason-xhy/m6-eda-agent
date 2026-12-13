@@ -38,7 +38,8 @@ def _load(suite):
         for pattern in ("test_mac_companion*.py", "test_mac_orchestrator*.py", "test_ci_evidence.py",
                         "test_coverage_gate.py", "test_iteration_suite_runner.py",
                         "test_named_connectivity.py", "test_generated_capability.py",
-                        "test_factory_adapter*.py")
+                        "test_factory_adapter*.py", "test_factory_core*.py",
+                        "test_two_pilot*.py")
     ])
 
 
