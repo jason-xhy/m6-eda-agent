@@ -1,6 +1,6 @@
 # Fail-Closed 类型化任务计划与执行前门禁（Typed Task Plans）
 
-- 状态：**实现候选；未经独立验收；未部署**。
+- 状态：**已通过独立验收并合入 `main`**。
 - 目的：落成 R4（类型化计划与工具调用前验证），在真正触发本地工具或工作流之前，通过纯标准库 `factory_core/typed_plan.py` 强制执行能力白名单、只读/有限写边界、风险等级预算、原始参数/连线类型校验与 DAG 无环拓扑排序，并由 `mac_companion/typed_plan_runner.py` 以严格 fail-closed 方式执行。
 
 ## 1. 类型化计划前门禁（`factory_core/typed_plan.py`）

@@ -1,27 +1,10 @@
-# Mac 交接
+# Mac 交接与实机验收清单（已完成）
 
-报名审核已通过（用户提供通知，2026-12-09）。同步 main，运行 `python3 -m unittest discover -s tests -v`。检查本地 EDA 版本及 `lceda-pro --help`，依据实际帮助和 https://prodocs.easyeda.com/cn/api/guide/cli.html 验证只读接口与 MCP。独立创建公开测试工程，记录实际命令、退出码、版本及脱敏导出；实现真实数据转换器，再验证三个验收案例。禁止使用私有项目数据。OpenAI/xAI 同任务验证记录模型、输入、输出、结果；未获得 xAI 权限则标记阻塞。不要把模拟测试标为真实工程通过。
+报名审核已于 2026-12-09 通过。本文件记录的 Mac 本地实机验收清单已全部执行并归档于 [docs/eprj3-live-acceptance.md](eprj3-live-acceptance.md)：
 
-## Alpha 验收更新
-离线 9 项测试已通过（代码基准 4872310，CI 48275486592）。明日先同步 main，再运行单元测试及 `python3 scripts/mac_probe.py`；探测成功不等于真实工程读取成功。记录真实导出格式并实现转换器。发布说明见 docs/release-alpha.md。
-
-## Web → CLI 交接
-复用 Web 预演的规则、案例与规范化数据模型；在同一公开演示工程版本上通过 CLI 重新执行并记录差异。CLI 结果作为最终验收依据，Web 结果单独标记。当前 Web 尚未实测。
-
-## Agent 层
-m6eda.agent.run 已提供有限步数、工具白名单、审查结果及模型文本分离的回调协议。先接入真实 CLI 转换器，再使用官方 SDK 实现 provider 回调，记录模型版本及实际调用。不得将模拟 provider 当作真实模型验证。三案例依次验证属性异常、位号差异、审批后副本改版与恢复。
-
-## 模型适配与案例预演
-provider.make_provider 接受注入的兼容客户端及模型名；真实 SDK/模型调用待验证。cases.rehearse 提供三个合成案例的机器可读结果，不代表真实工程验收。详见 docs/model-adapter.md。
-
-## 审批与证据
-新增 approval 与 evidence 模块，仅用于离线模拟。真实审批身份认证、文件备份、CLI 执行及恢复尚未实现；不可复用模拟审批作为真实写入授权。详见 docs/evidence-approval.md。
-
-## 最终 CLI 验收清单
-1. 记录实际版本、帮助输出及官方接口；不猜测命令。
-2. 创建公开演示工程及独立副本，记录原始文件摘要。
-3. 读取元器件和网络，核实引脚/焊盘映射与覆盖范围，再转换到统一模型。
-4. 运行 audit/connectivity，记录预置异常及真实输出。
-5. 实测模型调用，保存脱敏工具事件。
-6. 人工明确审批后才实现副本写入；先验证持久备份、路径隔离及恢复，失败立即停止。当前 backup 仅内存字节模拟。
-7. 记录 CLI 退出码、前后差异、DRC 及恢复证据；未完成不得标记通过。
+1. **官方 CLI 版本与模式核验**：已核实本机 `JLCEDA Pro 4.1.128.eafc08c8`（`HALF_OFFLINE`）与 `LCEDA-Pro format validate` / `--headless` 专场回读接口（`m6eda/lceda_cli.py`）。
+2. **公开 `.eprj3` 演示工程与副本隔离**：已建立 `examples/eprj3/case1..case3` 公开合成工程，无头专场全程在临时副本上运行且 `finally` 销毁临时会话，测试前后宿主会话列表保持 `28 == 28`。
+3. **元器件审查与原理图↔PCB 一致性**：`audit-eprj3` 与 `check-consistency-eprj3` 在 Case 1 / Case 2 上检出全部预置异常并显式标出 `unobserved_schematic_pins`。
+4. **跨厂商模型调用实测**：已完成 `agy-cli`（`gemini-4-neon-medium` 3/3 PASS）及 `mock` 基线在 Case 1–3 上的同版实测，并记录 `claude-sonnet-5-5-medium`（429）、`codex-cli`、`claude-cli` 与 `gemini-cli` 的零付费配额/认证边界。
+5. **受控副本改版与失败回退**：已在 Case 3 验证未审批拒绝、`--simulate-failure` 逐字节回退、`APPROVE:<plan_sha256>` 副本改版及改版前后 `LCEDA-Pro` 无头网表对比（源目录 SHA-256 不变）。
+6. **Web 辅助路线边界**：`scripts/web_probe.js` 保留为官方 BETA Web API 辅助只读探针（见 [docs/web-adapter.md](web-adapter.md)），最终验收以 CLI 与 `.eprj3` 实测为准。

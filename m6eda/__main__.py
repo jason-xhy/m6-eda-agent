@@ -52,7 +52,11 @@ def main(argv=None):
     parser.add_argument("--validate-only", action="store_true", help="only run format validate in lceda-inspect")
     parser.add_argument("--binary", help="LCEDA-Pro binary path override")
     parser.add_argument("--task", help="task description for agent-run")
-    parser.add_argument("--provider", default="mock", choices=["mock", "claude-cli", "codex-cli", "agy-cli", "stdio-json"])
+    parser.add_argument(
+        "--provider",
+        default="mock",
+        choices=["mock", "claude-cli", "codex-cli", "agy-cli", "gemini-cli", "stdio-json"],
+    )
     parser.add_argument("--model", help="model name for CLI provider")
     parser.add_argument("--command", help="custom CLI command for stdio-json provider")
     parser.add_argument("--max-steps", type=int, default=5)

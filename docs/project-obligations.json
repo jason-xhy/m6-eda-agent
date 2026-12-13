@@ -22,6 +22,7 @@
     "docs/backup-boundary.md",
     "docs/connectivity.md",
     "docs/contest-compliance.md",
+    "docs/contest-demo-video.md",
     "docs/d004-visual-automation.md",
     "docs/decoupling.md",
     "docs/development-log.md",
@@ -202,12 +203,22 @@
     },
     {
       "id": "OB-CONTEST-DEMO-VIDEO",
-      "status": "hard_blocked",
-      "boundary_category": "human_physical_media",
+      "status": "verified",
       "source_docs": [
+        "docs/contest-compliance.md",
+        "docs/contest-demo-video.md"
+      ],
+      "code_paths": [
+        "scripts/record_contest_demo.py"
+      ],
+      "test_paths": [
+        "tests/test_eprj3_adapter.py",
+        "tests/blackbox/test_eprj3_cases_cli.py"
+      ],
+      "evidence_paths": [
+        "docs/contest-demo-video.md",
         "docs/contest-compliance.md"
       ],
-      "prohibition_ref": "docs/contest-compliance.md#强制验收",
       "depends_on": ["OB-M6EDA-EPRJ3-CASES"]
     },
     {
@@ -217,7 +228,11 @@
       "source_docs": [
         "docs/f006-observability.md"
       ],
-      "prohibition_ref": "docs/f006-observability.md#14",
+      "prohibition_anchor": {
+        "commit": "daa25ca5c6d1f36b9715be93c008b848c48fe3b1",
+        "path": "docs/f006-observability.md",
+        "quote": "Automatically add a cloud host, OAuth application, public endpoint, LaunchAgent, persistent daemon, new permission, or paid service. Each such deployment decision requires a separate user-approved plan."
+      },
       "depends_on": ["OB-F006-LOCAL-TOWER"]
     }
   ]

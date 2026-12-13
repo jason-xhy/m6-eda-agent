@@ -59,10 +59,12 @@
 
 | Provider / 模型通道 | CLI 版本 | Case 1 | Case 2 | Case 3 | 工具调用轨迹与实测结论 |
 |---|---|---|---|---|---|
-| `agy-cli`（Antigravity 本地订阅 CLI） | `1.5.30` | **PASS**（exit `0`） | **PASS**（exit `0`） | **PASS**（exit `0`） | Case 1 自动调用 `eprj3_audit` 准确汇总 5 项异常；Case 2 调用 `eprj3_consistency` 定位 `R4`/`R2` 差异；Case 3 依次调用 `eprj3_audit` + `eprj3_consistency` 确认基线一致。 |
+| `agy-cli`（`gemini-4-neon-medium` / Google） | `1.5.30` | **PASS**（exit `0`） | **PASS**（exit `0`） | **PASS**（exit `0`） | 默认与显式 `--model gemini-4-neon-medium` 均跑通 3 案例，零 OpenAI API 计费。 |
 | `mock`（确定性基线） | `Python 3.11.16` | **PASS**（exit `0`） | **PASS**（exit `0`） | **PASS**（exit `0`） | 依次调用 `eprj3_audit` 与 `eprj3_consistency`，作为可重复回归基线。 |
+| `agy-cli`（`claude-sonnet-5-5-medium` / Anthropic） | `1.5.30` | `blocked`（exit `2`） | `blocked`（exit `2`） | `blocked`（exit `2`） | 实测返回 `RESOURCE_EXHAUSTED (code 429): Third-party quota reached`（149h48m 冷却），未绕过或降级付费 API。 |
 | `codex-cli`（ChatGPT OAuth） | `codex-cli 0.174.0` | `blocked`（exit `2`） | `blocked`（exit `2`） | `blocked`（exit `2`） | 实测触发账户配额上限（`You've hit your usage limit ... try again at Dec 19th, 2026`），未绕过或降级付费 API。 |
 | `claude-cli` | `2.1.333` | `blocked`（exit `2`） | `blocked`（exit `2`） | `blocked`（exit `2`） | 实测返回 `API Error: 402 Insufficient Balance`，未启用付费余额。 |
+| `gemini-cli`（Google CLI） | `0.72.0` | `blocked`（OAuth） | `blocked`（OAuth） | `blocked`（OAuth） | 无 `GEMINI_API_KEY` 时弹出浏览器 OAuth 交互登录提示，按零付费及非交互原则保持 `fail-closed`。 |
 
 ---
 

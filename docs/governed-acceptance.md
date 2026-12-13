@@ -1,6 +1,6 @@
 # 受治理验收契约（Governed Acceptance）
 
-- 状态：**实现候选；未经独立验收；未部署**。
+- 状态：**已通过独立验收并合入 `main`（见 `docs/unattended-merge.md` 与 `docs/release-steward.md`）**。
 - 目的：在 F003 `evaluate_task` 完成门禁中强制绑定双角色 F005 架构审查报告与 Owner 预钉住公钥的独立 Evaluator Ed25519 签名声明，消除自报字符串和自评自批通道。
 
 ## 1. F005 架构审查报告契约（`factory_core/architecture.py`）
@@ -55,13 +55,13 @@ Builder（提交在 `submit_for_evaluation` 的 `evidence["architecture_review"]
    python -m mac_companion.evaluator_attestation sign --private /path/to/evaluator.key --statement-file statement.bin
    ```
 
-## 5. 尚未覆盖项（后续细节）
+## 5. 关联能力索引
 
-- 密钥撤权与轮换已由 G4 候选提供，详见 [key-revocation.md](key-revocation.md)。
+- 密钥撤权与轮换已由 `gov-4` 合并交付，详见 [key-revocation.md](key-revocation.md)。
 - 面向业务内容的确定性语义门（`ResultPolicy` 生产实现）已扩展至 EDA 领域，详见 [semantic-gate.md](semantic-gate.md)。
-- 运行中任务撤权（mid-run revocation）已由 G5 候选提供，详见 [midrun-revocation.md](midrun-revocation.md)。
-- Fail-closed 类型化任务计划与执行前门禁已由 G7 候选提供，详见 [typed-plans.md](typed-plans.md)。
-- Builder 主体签名认证与策略规则局部摘要。
+- 运行中任务撤权（mid-run revocation）已合并交付，详见 [midrun-revocation.md](midrun-revocation.md)。
+- Fail-closed 类型化任务计划与执行前门禁已合并交付，详见 [typed-plans.md](typed-plans.md)。
+- 确定性 Release Steward 与 GitHub App CAS 自动合并已合并交付，详见 [release-steward.md](release-steward.md) 与 [unattended-merge.md](unattended-merge.md)。
 
 ## 6. 确定性语义门扩展（G2 候选）
 

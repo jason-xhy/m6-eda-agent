@@ -73,8 +73,8 @@ python scripts/run_iteration_suite.py --suite whitebox --output /tmp/wb.json
 ## 当前边界与待办说明
 
 - 本仓库已通过全部离线单测、黑白盒契约测试、`LCEDA-Pro 4.1.128` 实测、零付费 `agy-cli 1.5.30` Agent 实测与 `f006_tower` 本地只读看板实测。
-- **仍保留的物理/授权边界**（详见 `docs/project-obligations.json`）：
-  1. **参赛演示视频录制与提交**（需参赛者在 `2027-02-12` 前录制真机操作与异常处理视频）；
-  2. **F006.3 公网/云端部署**（按 `docs/f006-observability.md` §14 未授权云主机/公网暴露，当前严格限于本地回环只读运行）；
-  3. **私有 M6 Platform 数据**（按《产品章程》§7 永久排除于公开仓库与测试之外）；
-  4. **单模型通道配额边界**：`codex-cli 0.174.0`（账号额度至 12/19 受限）与 `claude-cli 2.1.333`（返回 402 余额不足）已按零付费原则如实记录，未绕过或调用付费 API。
+- **仍保留的授权/账号边界**（详见 `docs/project-obligations.json`）：
+  1. **F006.3 公网/云端部署**（按 `docs/f006-observability.md` §14 未授权云主机/公网暴露，当前严格限于本地回环只读运行）；
+  2. **私有 M6 Platform 数据**（按《产品章程》§7 永久排除于公开仓库与测试之外）；
+  3. **多模型外部配额边界**：`agy-cli`（`gemini-4-neon-medium`）与 `mock` 已跑通 3/3 案例；`agy-cli`（`claude-sonnet-5-5-medium` 429 第三方配额耗尽）、`codex-cli 0.174.0`（12/19 限额）、`claude-cli 2.1.333`（402 余额不足）与 `gemini-cli 0.72.0`（未登录 OAuth）已按零付费原则如实记录，未绕过或调用付费 API。
+- **演示视频复现**：`python scripts/record_contest_demo.py --output m6-eda-agent-contest-demo.mp4`（详见 [演示视频说明](docs/contest-demo-video.md) 与 Release `v1.0.0`）。

@@ -227,3 +227,4 @@ Builder review: docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md. Indep
 - 完成零 OpenAI API 付费约束下的 `agy-cli 1.5.30` 与 `mock` 基线跨 3 案例闭环实测，并如实记录 `codex-cli 0.174.0` 配额受限与 `claude-cli 2.1.333` 402 余额不足边界。
 - 交付 `f006_tower/` 本地只读状态投影与 `127.0.0.1` 移动端自适应只读 HTTP 看板，覆盖 `docs/f006-observability.md` §13 全部 16 项黑盒与白盒故障注入用例。
 - 同步建立 `docs/project-obligations.json` 与 `tests/test_project_obligations_closure.py` 实现全树 `git ls-files` 规范文档闭环核查；`factory_core/*.py`（9 文件）与 TCB 路径保持 0 diff。
+- 新增 `scripts/record_contest_demo.py`、`docs/contest-demo-video.md` 与 `m6eda/cli_provider.py` `gemini-cli` 通道；完成 1080p 隐私安全版参赛演示视频生成、跨模型零计费实测对比（`agy-cli` `gemini-4-neon-medium` 与 `mock` 3/3 PASS；`claude-sonnet-5-5-medium` 429、`codex-cli`、`claude-cli` 与 `gemini-cli` 边界如实归档）及全仓 58 份规范文档一致性收口。

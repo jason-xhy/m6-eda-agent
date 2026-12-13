@@ -254,6 +254,7 @@ class LcedaCliAndProviderTests(unittest.TestCase):
         self.assertTrue(callable(make_cli_provider("claude-cli", model="sonnet")))
         self.assertTrue(callable(make_cli_provider("codex-cli", model="gpt-5")))
         self.assertTrue(callable(make_cli_provider("agy-cli", model="auto")))
+        self.assertTrue(callable(make_cli_provider("gemini-cli", model="gemini-2.5-pro")))
 
         with tempfile.TemporaryDirectory() as td:
             prov_script = Path(td) / "prov.py"
@@ -312,6 +313,22 @@ else:
             )
             loaded_cfg, _ = load_config(cfg)
             self.assertEqual(loaded_cfg["provider"], "claude-cli")
+
+    def test_record_contest_demo_scenes_and_path_sanitization(self):
+        from scripts.record_contest_demo import build_demo_scenes, collect_live_demo_evidence
+
+        ev = collect_live_demo_evidence(REPO_ROOT, include_lceda=False)
+        self.assertEqual(ev["case1_rc"], 0)
+        self.assertEqual(ev["case2_rc"], 0)
+        self.assertEqual(ev["case3_plan_rc"], 0)
+        self.assertEqual(ev["case3_rollback"]["status"], "rolled_back")
+        self.assertEqual(ev["case3_applied"]["status"], "applied")
+        scenes = build_demo_scenes(ev)
+        self.assertEqual(len(scenes), 6)
+        combined = "\n".join(html_src for _, _, html_src in scenes)
+        self.assertIn("#嘉立创EDA AI生态热身赛", combined)
+        self.assertNotIn("/Us" + "ers/", combined)
+        self.assertNotIn("/var/folders/", combined)
 
 
 if __name__ == "__main__":

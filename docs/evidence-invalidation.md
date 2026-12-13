@@ -1,6 +1,6 @@
 # 完成后证据失效与传播（Post-Completion Evidence Invalidation）
 
-- 状态：**实现候选；未经独立验收；未部署**。
+- 状态：**已通过独立验收并合入 `main`（无生产部署）**。
 - 目的：当已 `completed` 任务的证据事后被发现失效时，以追加写方式登记失效记录并沿 `dependencies` 传递阻断，防止下游继续消费或交付（R0/R1）。
 
 ## 1. 不重写历史原则
@@ -17,4 +17,4 @@
 
 ## 3. 信任边界
 
-- `invalidate_evidence` 为可信本地配置入口；当前 `actor_id` 仅为非保留字字符串记录，尚未绑定密码学签名（后续细节可扩展签名失效声明）。
+- `invalidate_evidence` 为可信本地配置入口；当前 `actor_id` 为非保留字字符串记录，密码学签核由 `factory_core/attestation.py` 与 `tools/release_steward/` 独立承担。

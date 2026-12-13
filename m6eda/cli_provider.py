@@ -7,9 +7,11 @@ import shlex
 import subprocess
 from typing import Any, Callable
 
-_SUPPORTED_PROVIDERS = frozenset({"mock", "claude-cli", "codex-cli", "agy-cli", "stdio-json"})
+_SUPPORTED_PROVIDERS = frozenset({"mock", "claude-cli", "codex-cli", "agy-cli", "gemini-cli", "stdio-json"})
 _SCRUB_ENV_KEYS = (
     "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
 )
 
 
@@ -85,6 +87,11 @@ def _build_command(
         return cmd
     if provider_name == "agy-cli":
         cmd = ["agy", "--disable-slash-commands", "--output-format", "json"]
+        if model:
+            cmd.extend(["--model", model])
+        return cmd
+    if provider_name == "gemini-cli":
+        cmd = ["gemini", "-o", "json"]
         if model:
             cmd.extend(["--model", model])
         return cmd
