@@ -39,7 +39,8 @@ def _load(suite):
                         "test_coverage_gate.py", "test_iteration_suite_runner.py",
                         "test_named_connectivity.py", "test_generated_capability.py",
                         "test_factory_adapter*.py", "test_factory_core*.py",
-                        "test_two_pilot*.py")
+                        "test_two_pilot*.py", "test_eprj3_adapter.py",
+                        "test_f006_tower.py", "test_project_obligations_closure.py")
     ])
 
 

@@ -1,0 +1,22 @@
+{
+  "operations": [
+    {
+      "op": "set_component_value",
+      "side": "schematic",
+      "ref": "R1",
+      "value": "22k"
+    },
+    {
+      "op": "set_component_value",
+      "side": "pcb",
+      "ref": "R1",
+      "value": "22k"
+    },
+    {
+      "op": "set_pcb_pad_net",
+      "ref": "R1",
+      "pad": "1",
+      "net": "FACTORY_OUT"
+    }
+  ]
+}

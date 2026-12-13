@@ -1,6 +1,6 @@
 # F006 — Factory Control Tower：任务状态可观测平台
 
-Status: architecture and requirements contract only. No dashboard, cloud service, event collector, API, notification integration, or persistent deployment is implemented by this document.
+Status: F006.1 architecture contract, F006.2 local read-only export (`f006_export/`), and local loopback-only read-only projection & mobile-first dashboard (`f006_tower/`) are implemented. No cloud service, public URL, persistent LaunchAgent, or notification transport is deployed by this document (§14 remains unauthorized without separate approval).
 
 Owner of authoritative execution state: Mac-local F003 supervisor.
 Primary audience: the project owner, using iPhone, Mac, or web.

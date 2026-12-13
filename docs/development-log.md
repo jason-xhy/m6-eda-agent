@@ -219,3 +219,11 @@ Builder review: docs/architecture-reviews/F005-D004-B-OCR-REGIONAL-001.md. Indep
 - F004 run 48522881268: black-box 46 pass; white-box 348 pass/10 skipped; main suite 423 tests/12 skipped; MCP 14; updater 17; aggregate 90.09%/81.25%; visual observer 89.07%/85.19%. Artifacts 16391812727, 16393636425, 16392039570. Downloaded ZIP SHA-256: 24bb7c5ff9ea7e23d9c8964b34747ac716b11c27cba9a54ddeeb66afd8b5d597, 5e7828240b5da315f94529360a8d4f56d9527fc488556578bce082fc25bd4b0d, 16fbb3838bf327bf7ebace3b3c194e4a383b358fbe79d0b1999eba4545456929. Evidence JSONs bind to exact candidate/run.
 - Initial run 48522648074 failed one white-box fixture after the region became smaller. Corrected test only; no production limits lowered. Fresh full run 48522881268 passed.
 - No UI action, prompt send, API, session binding, F003/F002 write, package or permission change. Independent Evaluator and Mac runtime on this exact crop pending.
+
+## 2026-12-13 — M6 EDA `.eprj3` 适配器、实机 CLI / 零付费模型验证与 F006 本地只读控制塔
+
+- 交付 `m6eda/eprj3.py`、`m6eda/eprj3_revision.py`、`m6eda/lceda_cli.py`、`m6eda/cli_provider.py` 与 3 个公开合成 `.eprj3` 工程案例（`examples/eprj3/case1_component_audit`、`case2_sch_pcb_consistency`、`case3_controlled_revision`）。
+- 本机实测 `JLCEDA Pro 4.1.128.eafc08c8`（`HALF_OFFLINE`）完成全部 3 个案例的 `format validate`（`error=0`）、`--headless` 专场打开/图页激活/只读回读/关闭及 Case 3 改版前后网表与阻值对比（宿主已有会话 `28 == 28` 零扰动，源目录 SHA-256 不变），详见 `docs/eprj3-live-acceptance.md`。
+- 完成零 OpenAI API 付费约束下的 `agy-cli 1.5.30` 与 `mock` 基线跨 3 案例闭环实测，并如实记录 `codex-cli 0.174.0` 配额受限与 `claude-cli 2.1.333` 402 余额不足边界。
+- 交付 `f006_tower/` 本地只读状态投影与 `127.0.0.1` 移动端自适应只读 HTTP 看板，覆盖 `docs/f006-observability.md` §13 全部 16 项黑盒与白盒故障注入用例。
+- 同步建立 `docs/project-obligations.json` 与 `tests/test_project_obligations_closure.py` 实现全树 `git ls-files` 规范文档闭环核查；`factory_core/*.py`（9 文件）与 TCB 路径保持 0 diff。

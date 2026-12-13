@@ -39,6 +39,13 @@ TARGETS = (
     "factory_adapter/pilot_runner.py",
     "factory_core/result.py",
     "factory_core/workflow.py",
+    "m6eda/eprj3.py",
+    "m6eda/eprj3_revision.py",
+    "m6eda/lceda_cli.py",
+    "m6eda/cli_provider.py",
+    "f006_tower/projection.py",
+    "f006_tower/ui.py",
+    "f006_tower/server.py",
 )
 # Keep the approved floor independent of the editable collection list above.
 # Additional collection targets must also meet the existing coverage thresholds.

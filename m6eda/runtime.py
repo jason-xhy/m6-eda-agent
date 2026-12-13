@@ -30,3 +30,43 @@ def execute(config_path,data_path,task, *, registry=None):
     return {"verification":"synthetic-only","config_sha256":fingerprint(config),
             "capability_schema_sha256":fingerprint(schemas),"task_sha256":fingerprint(task),
             "config":config,"policy":policy,"result":result}
+
+
+def run_eprj3_agent(
+    project_dir,
+    task,
+    *,
+    provider_name="mock",
+    model=None,
+    command=None,
+    max_steps=5,
+    allowed_tools=None,
+):
+    """Run a bounded agent workflow over an .eprj3 project using factory_core.workflow.run_workflow."""
+    from factory_core.workflow import run_workflow
+    from m6eda.capabilities import eprj3_tools
+    from m6eda.cli_provider import make_cli_provider
+
+    bundle = eprj3_tools(project_dir)
+    tools = bundle["tools"]
+    selected = [t["name"] for t in tools] if allowed_tools is None else list(allowed_tools)
+    provider = make_cli_provider(provider_name, model=model, command=command)
+    policy_obj = {"schema": "m6-eprj3-policy-v1", "allowed_tools": sorted(selected), "max_steps": max_steps}
+    result = run_workflow(
+        task,
+        provider,
+        capabilities=tools,
+        allowed_tools=selected,
+        max_steps=max_steps,
+        invoke=bundle["invoke"],
+        base_sha256=bundle["base_sha256"],
+        policy_sha256=fingerprint(policy_obj),
+    )
+    return {
+        "schema": "m6-eprj3-agent-run-v1",
+        "provider": provider_name,
+        "base_sha256": bundle["base_sha256"],
+        "capability_schema_sha256": fingerprint(tools),
+        "task_sha256": fingerprint(task),
+        "result": result,
+    }

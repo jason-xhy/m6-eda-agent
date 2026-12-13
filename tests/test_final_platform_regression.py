@@ -19,7 +19,7 @@ class FinalPlatformRegressionWhiteboxTests(unittest.TestCase):
             for p in sorted((ROOT / "factory_core").glob("*.py"))
         }
         self.assertEqual(actual, FROZEN_CORE_SHA256)
-        self.assertEqual(len(TARGETS), 31)
+        self.assertEqual(len(TARGETS), 38)
         self.assertEqual(len(REQUIRED_TARGETS), 19)
 
     def test_charter_and_final_delivery_docs_present_and_privacy_clean(self) -> None:
