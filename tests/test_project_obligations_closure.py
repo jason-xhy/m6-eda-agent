@@ -53,8 +53,13 @@ class ProjectObligationsClosureTests(unittest.TestCase):
                 for rel in refs:
                     self.assertTrue((ROOT / rel).exists(), f"{ob['id']} missing {rel}")
             else:
-                ref_file = ob["prohibition_ref"].split("#", 1)[0]
-                self.assertTrue((ROOT / ref_file).exists(), f"{ob['id']} missing {ref_file}")
+                if "prohibition_anchor" in ob:
+                    anchor = ob["prohibition_anchor"]
+                    self.assertTrue((ROOT / anchor["path"]).exists(), f"{ob['id']} missing {anchor['path']}")
+                    self.assertTrue(anchor.get("quote"), ob["id"])
+                else:
+                    ref_file = ob["prohibition_ref"].split("#", 1)[0]
+                    self.assertTrue((ROOT / ref_file).exists(), f"{ob['id']} missing {ref_file}")
 
         for rel in ("README.md", "ROADMAP.md", "docs/acceptance.md", "skills/m6-eda-agent/SKILL.md", "docs/f006-observability.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")

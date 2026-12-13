@@ -1,6 +1,6 @@
 # 确定性语义验收门（Deterministic Semantic Gate）
 
-- 状态：**实现候选；未经独立验收；未部署**。
+- 状态：**已通过独立验收并合入 `main`**。
 - 目的：在 F003 `evaluate_task` 门禁中接入确定性语义判据，防止“schema 合法、绑定一致、摘要匹配但业务语义错误”的结果通过验收（R2 §6：用 LLM 裁判反而使错误提交率升至 0.333）。
 
 ## 1. 四类事实分离
@@ -22,6 +22,6 @@
   - 仅位于 `m6eda` 项目应用层，通过 `evaluate_task(..., semantic_checkers={EDA_NAMED_CONNECTIVITY: ...})` 注入；`factory_core`、`mac_companion`、`mac_orchestrator`、`d004_contract` 与 `f006_export` 保持零 `m6eda` 导入。
   - 严格校验 `schematic_sha256`、`pcb_sha256`、`allow_unobserved`（`"true"`/`"false"`）与提交结果 JSON 是否与权威 oracle 完全一致，发现引脚不匹配、空端点、禁用 `unobserved` 或伪造报告均判 `mismatch`。
 
-## 4. 尚未覆盖项
+## 4. 适用边界
 
-- 无确定性判据的开放式任务仍需人工与独立 Evaluator 复核。
+- 无确定性判据的开放式任务仍需人工审批与独立 Evaluator 复核。

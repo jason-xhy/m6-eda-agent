@@ -115,6 +115,18 @@ elif args[:2] == ["session", "close"]:
         perr = self.run_cli("agent-run", str(CASE1))
         self.assertEqual(perr.returncode, 2)
 
+        pdemo = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts/record_contest_demo.py"), "--skip-lceda", "--dry-run", "--output", str(CASE1 / "unused.mp4")],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(pdemo.returncode, 0, pdemo.stderr)
+        demo_meta = json.loads(pdemo.stdout)
+        self.assertTrue(demo_meta["dry_run"])
+        self.assertEqual(len(demo_meta["scenes"]), 6)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,3 +1,6 @@
 # Agent 工具协议
 
-run 接收规范化工程、任务及 provider 回调。回调返回单个 {tool, arguments} 或 {final}。只允许 audit 与 plan；无 Shell、网络、文件写入、EDA 写入。最大步数 1–20。工具结果与模型文本分离，模型文本不作为验收证据。当前仅有模拟 provider 测试，尚无 OpenAI/xAI API 实测；正式模型适配及 CLI 验收待完成。
+- `m6eda/agent.py` 与 `m6eda/runtime.py`（`run_eprj3_agent`）接收工程目录、任务描述、受控工具白名单与 provider 回调。
+- 回调每次仅允许返回单个 `{"tool": str, "arguments": dict}` 或 `{"final": str}`；最大步数限制为 `1..20`。
+- 工具执行结果与模型最终文本严格分离，确定性审查结论均以结构化工具输出与摘要为准，模型文本不替代校验器裁决。
+- 已完成 `agy-cli`（`gemini-4-neon-medium` 全 3 案例 exit `0`）及 `mock` 基线的真实 `.eprj3` 三案例闭环验证，并如实记录 `claude-sonnet-5-5-medium`（429）/ `codex-cli` / `claude-cli` / `gemini-cli` 的配额与认证边界，详见 [docs/eprj3-live-acceptance.md](eprj3-live-acceptance.md)。

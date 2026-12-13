@@ -1,6 +1,16 @@
-# 初始架构
+# 工程架构（已落地基线）
 
-EDA 真实导出 → 待实现的版本化转换器 → 规范化数据（schematic/pcb 元器件列表，每项 ref、footprint）→ 确定性审查 → Agent 解释。当前仅实现位号及属性检查；网络、引脚、真实导出转换及受控修改待实现。传输层仅接受可信调用者提供的参数，不是面向模型的任意命令工具。默认只读。
+当前已实现并经 F004 / F005 / Ed25519 独立验收合入 `main`：
 
-## 双阶段接入
-Web API（预演/方案验证）与 CLI/MCP（最终验收）分别经适配器进入统一规范化数据模型和审查引擎。记录来源、工程版本、覆盖范围和接口版本；禁止将局部 Web 数据当作完整工程。真实转换器与跨接口一致性验证待实现。
+- **通用核心层 `factory_core/`**：零三方依赖独立包 `factory-core`，包含任务契约、类型化执行计划（`typed_plan.py`）、工作流引擎（`workflow.py`）、确定性语义门（`semantic.py`）、F005 六维架构门禁（`architecture.py`）与 Ed25519 鉴证（`attestation.py`）。
+- **M6 EDA 适配器层 `m6eda/`**：
+  - 原生 `.eprj3` 离线解析、元器件审查（`audit_eprj3`）与原理图↔PCB 一致性核查（`check_eprj3_consistency`）；
+  - 审批令牌（`APPROVE:<plan_sha256>`）受控改版与失败逐字节回滚（`m6eda/eprj3_revision.py`）；
+  - `LCEDA-Pro 4.1.128` 实机格式校验与 `--headless` 专场只读回读桥接（`m6eda/lceda_cli.py`）；
+  - 零 API 计费 CLI 模型适配器（`m6eda/cli_provider.py`）。
+- **F006 可观测层 `f006_export/` + `f006_tower/`**：Mac 本地只读导出、状态投影与 `127.0.0.1` 回环移动端自适应看板。
+
+## 双阶段接入边界
+
+- **CLI / `.eprj3` 主验收路线**：`m6eda/lceda_cli.py` 与 `m6eda/eprj3.py` 已完成真实 `JLCEDA Pro 4.1.128.eafc08c8`（`HALF_OFFLINE`）3 案例实测，见 [docs/eprj3-live-acceptance.md](eprj3-live-acceptance.md)。
+- **Web API 预演脚本（`scripts/web_probe.js`）**：按 2026-12-09 路线决策保留为辅助只读探测脚本，最终验收以 CLI 与 `.eprj3` 实测为准（见 [docs/web-adapter.md](web-adapter.md)）。

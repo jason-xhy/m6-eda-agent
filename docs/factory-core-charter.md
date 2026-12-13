@@ -117,7 +117,7 @@ Remaining external Owner-boundary / deployment items (not bypassed in offline te
 - Persistent production installation of Daemon A (`launchd`) and production trust roots.
 - Live external GitHub cloud inbox/outbox target repository & budget authorization (`§6`).
 - Live interactive ChatGPT UI prompt submission/reconciliation and MCP roundtrip (`§8`, `§10.2`).
-- Live interactive EasyEDA `.eprj3` extraction beyond the approved C synthetic snapshot (`§9`, `§10.3`).
+- Live interactive EasyEDA `.eprj3` extraction & headless validation completed on `JLCEDA Pro 4.1.128.eafc08c8` (`m6eda/lceda_cli.py`, `examples/eprj3/case1..case3`, `docs/eprj3-live-acceptance.md`).
 - Private M6 platform data and `F006.3` (`§7`).
 
 A design, mock, or CI contract test is not a deployed production runtime feature.
