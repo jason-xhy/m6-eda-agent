@@ -1,0 +1,3 @@
+# Optional cross-platform visual automation dependency.
+# Install Tesseract OCR separately using the platform package manager.
+mss>=10.2,<12

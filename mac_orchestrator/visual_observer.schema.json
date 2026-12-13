@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:m6-eda-agent:d004-visual-observation:v2",
+  "title": "D004 OCR-first Visual Observation v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status",
+    "visual_signature",
+    "new_chat_anchor",
+    "composer_placeholder",
+    "composer_empty",
+    "chat_mode",
+    "session_ref",
+    "session_ref_verified",
+    "prompt_submitted",
+    "api_call_made",
+    "ui_action_performed",
+    "screenshot_persisted",
+    "raw_ocr_returned",
+    "composer_match_tier"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "2"
+    },
+    "status": {
+      "enum": [
+        "ui_candidate",
+        "partial",
+        "not_detected",
+        "error"
+      ]
+    },
+    "error_code": {
+      "enum": [
+        "INVALID_MONITOR_INDEX",
+        "MSS_NOT_INSTALLED",
+        "MONITOR_NOT_FOUND",
+        "SCREEN_DIMENSION_UNSUPPORTED",
+        "INVALID_SCREENSHOT_BUFFER",
+        "SCREEN_CAPTURE_FAILED",
+        "INVALID_CAPTURE_GEOMETRY",
+        "INVALID_FRAME",
+        "INVALID_OCR_LANGUAGE",
+        "INVALID_OCR_TIMEOUT",
+        "INVALID_OCR_CONFIDENCE",
+        "TESSERACT_NOT_INSTALLED",
+        "OCR_TIMEOUT",
+        "OCR_LAUNCH_FAILED",
+        "OCR_ENGINE_FAILED",
+        "OCR_OUTPUT_LIMIT",
+        "OCR_INVALID_ENCODING",
+        "OCR_INVALID_TSV",
+        "OCR_WORD_LIMIT",
+        "INVALID_CAPTURE_REGIONS",
+        "CAPTURE_CONFIRMATION_REQUIRED",
+        "LOCAL_GUI_REQUIRED",
+        "SCREEN_ENUMERATION_FAILED"
+      ]
+    },
+    "visual_signature": {
+      "enum": [
+        "chatgpt_like",
+        "unknown"
+      ]
+    },
+    "new_chat_anchor": {
+      "enum": [
+        "visible",
+        "not_detected"
+      ]
+    },
+    "composer_placeholder": {
+      "enum": [
+        "visible",
+        "not_detected"
+      ]
+    },
+    "composer_empty": {
+      "enum": [
+        "placeholder_visible",
+        "unverified"
+      ]
+    },
+    "chat_mode": {
+      "const": "unknown"
+    },
+    "session_ref": {
+      "type": "null"
+    },
+    "session_ref_verified": {
+      "const": false
+    },
+    "prompt_submitted": {
+      "const": false
+    },
+    "api_call_made": {
+      "const": false
+    },
+    "ui_action_performed": {
+      "const": false
+    },
+    "screenshot_persisted": {
+      "const": false
+    },
+    "raw_ocr_returned": {
+      "const": false
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capture",
+        "ocr"
+      ],
+      "properties": {
+        "capture": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "monitor_count",
+                "selected_monitor_index",
+                "selected_monitor",
+                "regions"
+              ],
+              "properties": {
+                "monitor_count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16
+                },
+                "selected_monitor_index": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                },
+                "selected_monitor": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "left",
+                    "top",
+                    "width",
+                    "height"
+                  ],
+                  "properties": {
+                    "left": {
+                      "type": "integer"
+                    },
+                    "top": {
+                      "type": "integer"
+                    },
+                    "width": {
+                      "type": "integer"
+                    },
+                    "height": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "regions": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "navigation",
+                    "composer"
+                  ],
+                  "properties": {
+                    "navigation": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "left",
+                        "top",
+                        "width",
+                        "height",
+                        "pixel_width",
+                        "pixel_height"
+                      ],
+                      "properties": {
+                        "left": {
+                          "type": "integer"
+                        },
+                        "top": {
+                          "type": "integer"
+                        },
+                        "width": {
+                          "type": "integer"
+                        },
+                        "height": {
+                          "type": "integer"
+                        },
+                        "pixel_width": {
+                          "type": "integer"
+                        },
+                        "pixel_height": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "composer": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "left",
+                        "top",
+                        "width",
+                        "height",
+                        "pixel_width",
+                        "pixel_height"
+                      ],
+                      "properties": {
+                        "left": {
+                          "type": "integer"
+                        },
+                        "top": {
+                          "type": "integer"
+                        },
+                        "width": {
+                          "type": "integer"
+                        },
+                        "height": {
+                          "type": "integer"
+                        },
+                        "pixel_width": {
+                          "type": "integer"
+                        },
+                        "pixel_height": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "ocr": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "navigation",
+            "composer"
+          ],
+          "properties": {
+            "navigation": {
+              "$ref": "#/$defs/regionOcr"
+            },
+            "composer": {
+              "$ref": "#/$defs/regionOcr"
+            }
+          }
+        }
+      }
+    },
+    "composer_match_tier": {
+      "enum": [
+        "matched_at_65",
+        "matched_at_50",
+        "not_matched"
+      ]
+    }
+  },
+  "$defs": {
+    "regionOcr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "word_count",
+        "confidence_buckets"
+      ],
+      "properties": {
+        "word_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4096
+        },
+        "confidence_buckets": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "below_65",
+            "65_to_84",
+            "85_plus"
+          ],
+          "properties": {
+            "below_65": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "65_to_84": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "85_plus": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "pixel_activity": {
+          "enum": [
+            "near_black",
+            "sparse",
+            "moderate",
+            "dense"
+          ]
+        }
+      }
+    }
+  }
+}

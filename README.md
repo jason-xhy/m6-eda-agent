@@ -13,11 +13,21 @@
 
 ## 文档
 
+- [AI Engineering Factory 通用核心产品章程](docs/factory-core-charter.md)
+- [F006 Factory Control Tower：任务状态可观测平台](docs/f006-observability.md)
 - [开发约定](AGENTS.md)
 - [路线图](ROADMAP.md)
 - [验收草案](docs/acceptance.md)
 - [Skill 草案](skills/m6-eda-agent/SKILL.md)
 - [开发记录](docs/development-log.md)
+- [H001 真实 EDA 只读接入](docs/h001-readonly-integration.md)
+- [Mac Companion 守护进程安全设计](docs/mac-companion-daemon-design.md)
+- [可靠消息与任务交付 F002](docs/reliable-messaging.md)
+- [自主研发调度器 F003](docs/autonomous-development-supervisor.md)
+- [Daemon A 私有 Inbox 轮询器](docs/mac-companion-daemon.md)
+- [Mac Companion 本地 MCP 服务](docs/mac-companion-mcp.md)
+- [Mac Companion 自更新协议 D003](docs/mac-companion-self-update.md)
+- [多会话任务编排器 D004（守护进程 B）](docs/mac-companion-orchestrator-b.md)
 
 ## 当前限制
 

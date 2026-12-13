@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:m6-eda-agent:d004-inbox-poll-result:v1",
+  "title": "D004 Inbox Poll Result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1"
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "error"
+      ]
+    },
+    "error_type": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "accepted_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "duplicate_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "accepted": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/task"
+      }
+    },
+    "duplicates": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/task"
+      }
+    },
+    "sessions_created": {
+      "const": 0
+    }
+  },
+  "$defs": {
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "backend",
+        "manifest_sha256",
+        "source_commit_sha",
+        "supervisor_status"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "backend": {
+          "const": "chatgpt_ui"
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source_commit_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "supervisor_status": {
+          "enum": [
+            "waiting_approval",
+            "queued",
+            "ready",
+            "running",
+            "awaiting_evaluation",
+            "interrupted",
+            "blocked",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        }
+      }
+    }
+  }
+}
