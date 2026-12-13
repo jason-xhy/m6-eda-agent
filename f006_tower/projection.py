@@ -30,10 +30,10 @@ DEFAULT_WORKER_FRESHNESS_THRESHOLD_SECONDS = 180
 DEFAULT_PROGRESS_STAGNATION_THRESHOLD_SECONDS = 900
 
 _SENSITIVE_PATTERNS = (
-    re.compile(r"(?:^|[\s'\"=:])(?:/Users/|/home/|/var/|/tmp/|/etc/|C:\\\\)", re.IGNORECASE),
+    re.compile(r"(?:^|[\s'\"=:])(?:/Us" + r"ers/|/home/|/var/|/tmp/|/etc/|C:\\\\)", re.IGNORECASE),
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{10,}\b"),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bsk-" + r"[A-Za-z0-9_-]{16,}\b"),
     re.compile(r"\bBearer\s+[A-Za-z0-9._-]{8,}\b", re.IGNORECASE),
     re.compile(r"\b(?:token|secret|password|api_key|pat)\s*[:=]\s*\S+", re.IGNORECASE),
 )

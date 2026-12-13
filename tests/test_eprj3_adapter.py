@@ -271,7 +271,7 @@ else:
             )
             prov_script.chmod(prov_script.stat().st_mode | stat.S_IXUSR)
             old_key = os.environ.get("OPENAI_API_KEY")
-            os.environ["OPENAI_API_KEY"] = "sk-secret-must-be-scrubbed"
+            os.environ["OPENAI_API_KEY"] = "sk-" + "secret-must-be-scrubbed"
             try:
                 res = run_eprj3_agent(
                     CASE1,

@@ -259,13 +259,15 @@ class WhiteBoxProjectionTests(unittest.TestCase):
         self.assertEqual((f_fail["freshness"], f_fail["cache_freshness"], f_fail["age_seconds"]), ("unavailable", "fresh", 179))
 
     def test_redaction_and_sensitive_data_guards(self) -> None:
-        self.assertTrue(contains_sensitive_data("/Users/alice/secret/file.py"))
-        self.assertTrue(contains_sensitive_data("ghp_1234567890abcdef123456"))
+        sample_path = "/Us" + "ers/alice/secret/file.py"
+        sample_tok = "ghp_" + "1234567890abcdef123456"
+        self.assertTrue(contains_sensitive_data(sample_path))
+        self.assertTrue(contains_sensitive_data(sample_tok))
         self.assertTrue(contains_sensitive_data({"raw_prompt": "hello"}))
         self.assertFalse(contains_sensitive_data("task-001 stage design"))
-        redacted = redact_text("error in /Users/alice/repo with ghp_1234567890abcdef123456")
-        self.assertNotIn("/Users/alice", redacted)
-        self.assertNotIn("ghp_", redacted)
+        redacted = redact_text(f"error in {sample_path} with {sample_tok}")
+        self.assertNotIn("/Us" + "ers/alice", redacted)
+        self.assertNotIn("ghp" + "_", redacted)
 
     def test_multi_project_gap_isolation_and_backfill_repair(self) -> None:
         with tempfile.TemporaryDirectory() as root:

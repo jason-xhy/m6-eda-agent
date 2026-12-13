@@ -60,7 +60,7 @@ class TwoPilotInvariantsWhiteboxTests(unittest.TestCase):
     def test_pyproject_zero_dependencies_and_coverage_targets(self) -> None:
         pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertEqual(pyproject["project"]["dependencies"], [])
-        self.assertEqual(len(TARGETS), 31)
+        self.assertEqual(len(TARGETS), 38)
         self.assertEqual(len(REQUIRED_TARGETS), 19)
         for expected in (
             "factory_core/result.py",
