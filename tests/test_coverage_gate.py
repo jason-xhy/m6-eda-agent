@@ -59,6 +59,10 @@ class CoverageGateTests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, path):
                     check(value)
 
+    def test_factory_core_result_and_workflow_are_coverage_targets(self):
+        self.assertIn("factory_core/result.py", TARGETS)
+        self.assertIn("factory_core/workflow.py", TARGETS)
+
     def test_visual_observer_is_an_explicit_coverage_target(self):
         self.assertIn("mac_orchestrator/visual_observer.py", TARGETS)
 
